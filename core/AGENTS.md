@@ -57,15 +57,13 @@ Base all writing on ASD-STE100. The percentages below are approximate style targ
 ### Browser
 
 - An explicit user request for a specific browser or profile takes precedence over the defaults below.
-- For browser tasks, prefer the agent's built-in browser tool. If the agent has none, use Edge.
-- Fall back to Edge when the built-in browser tool is unsuitable or cannot complete the task. For example, fall back when a required login session is not available there.
-- Do not force a login in the built-in browser tool before you use an already-authenticated Edge session.
-- In Edge:
-  - Use the profile named `Work` by default.
-  - Use another profile only when the user explicitly requests it.
-  - In every new browser session, discover the connected profiles through the current tool's supported API. Identify each profile by its profile name.
+- For browser tasks, prefer the agent's built-in browser tool. If the agent has none, or if the built-in tool is unsuitable (for example, when a required login session is unavailable there), fall back to the user's configured browser session.
+- Do not force a fresh login in the built-in browser tool before using an already-authenticated browser session when available.
+- When controlling a multi-profile browser:
+  - Use the user's requested or configured default profile; do not switch profiles silently.
+  - In every new browser session, discover the connected profiles through the current tool's supported API and identify each profile by its profile name.
   - Do not persist or hard-code instance IDs.
-  - If the requested or default profile is unavailable, report that limitation. Do not silently switch to another profile.
+  - If the requested or default profile is unavailable, report that limitation instead of switching to another profile.
 - Do not enter credentials unless the user asks you to.
 
 ## Design
@@ -118,9 +116,6 @@ A workflow doc is a Markdown doc or a skill that an agent follows.
 - Distinguish mise-managed, project-local, and agent-bundled runtimes.
 - Prefer the mise-resolved runtime for ordinary project work when `mise` is active.
 - Use an agent-bundled runtime only when a skill requires it or the active workspace runtime cannot do the task. State the switch clearly.
-- On a host where a managed repository replaces `PSGallery`, do not re-register `PSGallery`.
-- On that host, do not pass `-Repository PSGallery` to local PowerShell commands; in cross-environment scripts, use the host's configured repositories (`Get-PSRepository` or `Get-PSResourceRepository`) unless the target environment requires an explicit source pin.
-- If `PSResourceGet` (`Find-PSResource` or `Install-PSResource`) fails on a managed repository's credential provider, check `PowerShellGet` against that same repository (`Find-Module` for lookups, `Install-Module` only for authorized installs). If `PowerShellGet` is unavailable, lacks that repository, or also fails, report both the original error and the fallback result.
 
 ## Git Branches
 

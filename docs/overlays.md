@@ -8,8 +8,8 @@ Gongyu is designed as a clean, public upstream **core**. Keep machine-specific p
 | --- | --- | --- |
 | **Upstream Core (public)** | This `gongyu` repository -> installed into `~/.agents/` | `AGENTS.md`, `agents/tech-lead.md` rules, `dispatch-brief`, `maintain-local-ai-tools`, generic `herdr/templates/*.md.template`, cross-platform installers |
 | **Machine-Local State (never shared)** | `~/.agents/local/` | `dispatch-log.md`, `runs/<YYYY-MM-DD>-<topic>/`, local Role Matrix counts (`n`), local `herdr-core/templates/<harness>-<model ID>-<effort>.md`, `herdr-app/settings.json` & `programs.json` |
-| **Personal Overlay (optional, private)** | Local edits or your personal dotfiles overlay (for example, `oh-my-devenv`) | Preferred conversation language, personal shell shortcuts (`cltl` / `atl` / `ctl`), local sandbox opt-ins |
-| **Team / Enterprise Overlay (optional, private)** | Internal team repo or private onboarding pack | Internal MCP server configurations, corporate proxy/routing tools, internal VM/image setup guides, team-specific skills |
+| **Personal Overlay (optional, private)** | Local edits or your personal dotfiles overlay (for example, `oh-my-devenv`) | Preferred conversation language, default browser/profile preference, personal shell shortcuts (`cltl` / `atl` / `ctl`), local sandbox opt-ins |
+| **Team / Enterprise Overlay (optional, private)** | Internal team repo or private onboarding pack | Internal MCP server configurations, corporate proxy/routing tools, managed package or PowerShell repository rules, internal VM/image setup guides, team-specific skills |
 
 ## Recommended Workflow for Personal Preferences
 

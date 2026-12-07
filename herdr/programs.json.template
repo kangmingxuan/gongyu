@@ -1,0 +1,21 @@
+{
+  "programs": {
+    "claude-tech-lead": {
+      "name": "Claude (Tech Lead)",
+      "icon": "icons/claude.svg",
+      "tint": false,
+      "run": ["claude", "--agent", "tech-lead", "--model", "<claude-lead-model>"]
+    },
+    "antigravity-tech-lead": {
+      "name": "Antigravity (Tech Lead)",
+      "icon": "icons/antigravity.svg",
+      "tint": false,
+      "run": ["agy", "--agent", "tech-lead", "--model", "<agy-lead-model>"]
+    },
+    "copilot-tech-lead": {
+      "name": "Copilot (Tech Lead)",
+      "icon": "icons/copilot.svg",
+      "run": ["copilot", "--agent", "tech-lead", "--model", "<copilot-lead-model>", "--reasoning-effort", "<effort>"]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# Local scratch & OS artifacts
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+.local/
+tmp/

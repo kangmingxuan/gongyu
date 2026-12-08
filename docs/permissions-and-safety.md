@@ -1,6 +1,6 @@
 # Permissions, Sandboxes, and Safety Boundaries
 
-Gongyu separates **non-negotiable safety structure** from **per-machine permission knobs**. Every machine starts conservative; lower-friction settings and delegation require explicit owner opt-in.
+Gongyu separates **non-negotiable safety structure** from **per-machine permission knobs**. Harness permission modes start conservative (lower-friction auto modes, callback grants, and any approval scope beyond the safe in-scope default require explicit owner opt-in), while safe in-scope worker prompt delegation after `hc read <t>` is enabled by default and can be disabled per machine.
 
 ## Four Layers of Safety
 
@@ -16,7 +16,7 @@ Gongyu separates **non-negotiable safety structure** from **per-machine permissi
 | Non-negotiable skeleton | Per-machine tunable knobs |
 | --- | --- |
 | Scoped briefs, isolated parallel writers, read-only reviewers | Worktree root, local paths, fonts, terminal layout, GUI menu entries |
-| Explicit owner opt-in for local prompt handling; hard human gate for external or irreversible actions | Sandbox mode, classifier instructions, scoped file grants, trusted folder lists |
+| Explicit owner opt-in for lower-friction harness modes and any delegation beyond the safe in-scope default; hard human gate for persistent trust, external, or irreversible actions | Sandbox mode, classifier instructions, scoped file grants, trusted folder lists, `Delegation override` (`DEFAULT` / `DISABLED`) |
 | Cross-family verification relative to the last substantive editor, plus real build/test/readback evidence | Specific model IDs, reasoning effort levels, context sizes, shell shortcuts |
 | Observable worker terminals, literal parent callback, distinct per-round results, ownership-based cleanup | Direct CLI launches vs. local `<harness>-<model ID>-<effort>.md` templates, visible panes |
 
@@ -72,10 +72,12 @@ On personal macOS or Linux machines (unlike disposable isolated VMs), prefer kee
 | Codex (owner opt-in) | `<effective Codex home>/rules/default.rules` `prefix_rule(["hc", "send"], "allow")` | User-level rule affecting Codex sessions that inherit user rules; permits `hc send` to any `hc` terminal and cannot block `--force` after positional args. |
 | `agy` (owner opt-in) | `~/.gemini/antigravity-cli/settings.json` `permissions.allow` `"command(hc send)"` | User-level setting affecting `agy` sessions that inherit user settings; permits `hc send` to any `hc` terminal and cannot block trailing `--force`. Does not bypass folder-trust prompts. |
 
-## User-Granted Delegation
+## Safe In-Scope Delegation
 
-`core/sources/tech-lead.md` ships with **User-granted delegation disabled by default**.
+`core/sources/tech-lead.md` enables **safe in-scope worker prompt delegation by default** (overridable in `~/.agents/local/tech-lead.md`):
 
-- Only if the machine owner explicitly enables it may the Tech Lead read a blocked worker screen with `hc read <t>` and approve safe, in-scope prompts (one-time folder trust, worktree repo writes, local shell commands) via `hc keys <t> ...`.
-- Note that approving persistent folder trust modifies local harness config (`trustedWorkspaces` in `agy`, `~/.copilot/config.json`, or `[projects.*]` in Codex).
-- **Hard stops even with delegation enabled:** never use `hc send --force`, never enter credentials, never touch terminals started by another session, and always ask the owner before pushes, external/production changes, or irreversible actions.
+- **Allowed by default (after `hc read <t>`):** the Tech Lead may approve safe, in-scope prompts (**one-time folder trust**, **authorized worktree/repo writes**, and **routine in-scope local shell commands**) via `hc keys <t> ...`.
+- **Opt-out & legacy precedence:** owners who prefer manual confirmation for every worker prompt can set `` - **Delegation override**: `DISABLED` `` in `~/.agents/local/tech-lead.md`. On upgraded hosts whose overlay still carries a legacy `User-granted delegation` entry (`DISABLED` or an explicit scope) without `Delegation override`, that legacy entry remains in effect until the owner replaces it.
+- **Hard stops (never covered by delegated worker approval):**
+  - **Prohibited under delegation:** never use `hc send --force`, never enter credentials, and never touch terminals started by another session.
+  - **Requires explicit human approval naming the specific action and target:** persistent folder trust (which modifies global harness config such as `trustedWorkspaces` in `agy`, `~/.copilot/config.json`, or `[projects.*]` in Codex — only when the owner's grant explicitly names that folder and persistent change), live host/router/DNS/provider changes, pushes, and irreversible or out-of-scope actions.

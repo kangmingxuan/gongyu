@@ -361,7 +361,12 @@ path_key() {
 }
 
 sh_quote() {
-  printf "'%s'" "${1//\'/\'\\\'\'}"
+  local s="$1" out="" sq="'"
+  while [[ "$s" == *"$sq"* ]]; do
+    out="${out}${s%%"$sq"*}'\\''"
+    s="${s#*"$sq"}"
+  done
+  printf "'%s'" "${out}${s}"
 }
 
 NORMALIZED_PATH=""
@@ -371,16 +376,8 @@ normalize_abs_path() {
   if [[ "$raw" != /* ]]; then
     return 1
   fi
-  local p="$raw"
-  while [[ "$p" == *"//"* ]]; do
-    p="${p//"//"/"/"}"
-  done
-  p="${p%/}"
-  if [[ -z "$p" ]]; then
-    return 1
-  fi
-  local rest="${p#/}"
-  local seg
+  local rest="${raw#/}"
+  local seg norm=""
   while [[ -n "$rest" ]]; do
     if [[ "$rest" == */* ]]; then
       seg="${rest%%/*}"
@@ -389,11 +386,18 @@ normalize_abs_path() {
       seg="$rest"
       rest=""
     fi
+    if [[ -z "$seg" ]]; then
+      continue
+    fi
     if [[ "$seg" == "." || "$seg" == ".." ]]; then
       return 1
     fi
+    norm="${norm}/${seg}"
   done
-  NORMALIZED_PATH="$p"
+  if [[ -z "$norm" ]]; then
+    return 1
+  fi
+  NORMALIZED_PATH="$norm"
   return 0
 }
 

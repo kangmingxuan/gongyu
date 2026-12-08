@@ -10,9 +10,11 @@ set -euo pipefail
 #   checks in --dry-run and real apply; --dry-run writes zero files to disk).
 # - Rejects symlinks or non-directory entries at ancestor directories (including
 #   pre-existing Herdr skill directories) and rejects symlinks or non-regular
-#   entries at core file destinations, generated SKILL.md targets,
-#   ~/.agents/local/dispatch-log.md, and ~/.claude/CLAUDE.md, even when
-#   --force-core is passed.
+#   entries at core file destinations, generated SKILL.md targets, and
+#   ~/.agents/local/dispatch-log.md, even when --force-core is passed.
+# - Never modifies user-owned global instructions (~/.agents/AGENTS.md,
+#   ~/.claude/CLAUDE.md, ~/.gemini/AGENTS.md, ~/.codex/AGENTS.md, or
+#   ~/.copilot/copilot-instructions.md).
 # - Checks nearest existing writable ancestor directories during preflight
 #   (concurrent state changes or exotic ACLs can still surface during apply).
 # - Never overwrites an existing ~/.agents/local/dispatch-log.md or differing
@@ -41,8 +43,9 @@ Options:
                        (existing regular manuals are still linked unless --skip-herdr is also passed).
   --skip-herdr         Exclude Herdr completely: skip hc/herdr-app binary lookups, manual generation,
                        skill links, missing-manual warnings, and Herdr next-step hints.
-  --all-harnesses      Create symlinks for all four harnesses (copilot, codex, claude, agy) even if
-                       a CLI is not currently found on PATH. Cannot combine with --harnesses.
+  --all-harnesses      Install Tech Lead role outputs for all four harnesses (copilot, codex, claude, agy;
+                       skill symlinks apply only to claude and agy) even if a CLI is not currently found on PATH.
+                       Cannot combine with --harnesses.
   --harnesses <list>   Comma-separated subset of harnesses (copilot, codex, claude, agy); may be
                        repeated. Unselected harnesses are skipped without checking or modifying their
                        directories. Fails preflight if any selected harness is missing on PATH.
@@ -267,16 +270,11 @@ resolve_harness() {
 }
 
 CORE_FILES=(
-  "sources/global.md"
   "sources/tech-lead.md"
   "scripts/sync.py"
   "scripts/audit.py"
   "skills/dispatch-brief/SKILL.md"
-  "skills/maintain-local-ai-tools/SKILL.md"
 )
-if [[ -f "$CORE_SRC/skills/maintain-local-ai-tools/agents/openai.yaml" ]]; then
-  CORE_FILES+=("skills/maintain-local-ai-tools/agents/openai.yaml")
-fi
 
 is_exec_core_file() {
   [[ "$1" == "scripts/sync.py" || "$1" == "scripts/audit.py" ]]
@@ -288,8 +286,12 @@ HC_CANDIDATE_CONTENT=""
 HERDR_APP_CANDIDATE_READY=0
 HERDR_APP_CANDIDATE_CONTENT=""
 
-if [[ "$SKIP_HERDR" -eq 1 ]]; then
+EFFECTIVE_SKIP_HERDR="$SKIP_HERDR"
+if [[ "$EFFECTIVE_SKIP_HERDR" -eq 1 ]]; then
   printf '[skip]    Herdr excluded by --skip-herdr; skipping hc and herdr-app manual generation and skill links.\n'
+elif ! type -P hc >/dev/null 2>&1 || ! type -P herdr-app >/dev/null 2>&1; then
+  EFFECTIVE_SKIP_HERDR=1
+  printf '[skip]    Herdr GUI requires both hc and herdr-app on PATH; defaulting to direct CLI mode (--skip-herdr).\n'
 elif [[ "$SKIP_SKILLS_GEN" -eq 0 ]]; then
   for pair in \
     "hc|Run, inspect, steer, and clean up persistent worker terminals." \
@@ -691,82 +693,6 @@ check_symlink_target() {
   fi
 }
 
-CLAUDE_MD="$HOME/.claude/CLAUDE.md"
-CLAUDE_ACTION="none"
-CLAUDE_HAS_BOM=0
-CLAUDE_USE_CRLF=0
-
-check_claude_import() {
-  register_planned_dest "file" "$CLAUDE_MD"
-  check_home_ancestors ".claude/CLAUDE.md"
-  [[ "$ANCESTORS_OK" -eq 0 ]] && return 0
-  if [[ -L "$CLAUDE_MD" ]]; then
-    record_conflict "$CLAUDE_MD is a symlink (update its source of truth manually to include '@~/.agents/AGENTS.md')."
-    return 0
-  elif [[ -e "$CLAUDE_MD" && ! -f "$CLAUDE_MD" ]]; then
-    record_conflict "$CLAUDE_MD exists and is not a regular file."
-    return 0
-  elif [[ -f "$CLAUDE_MD" ]]; then
-    if [[ ! -r "$CLAUDE_MD" ]]; then
-      record_conflict "$CLAUDE_MD is not readable."
-      return 0
-    fi
-    if ! command -v python3 >/dev/null 2>&1; then
-      record_conflict "python3 is required to strictly validate UTF-8 encoding of existing $CLAUDE_MD (install python3 or add '@~/.agents/AGENTS.md' manually)."
-      return 0
-    fi
-    local inspect_out=""
-    local inspect_rc=0
-    inspect_out="$(python3 - "$CLAUDE_MD" <<'PY' 2>&1
-import pathlib, re, sys
-p = pathlib.Path(sys.argv[1])
-raw = p.read_bytes()
-if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
-    sys.exit('UTF-16 BOM detected')
-if b'\x00' in raw:
-    sys.exit('NUL byte detected')
-has_bom = raw.startswith(b'\xef\xbb\xbf')
-body = raw[3:] if has_bom else raw
-try:
-    text = body.decode('utf-8')
-except UnicodeDecodeError as e:
-    sys.exit(f'invalid UTF-8: {e}')
-# Match lines strictly on LF or CRLF (case-sensitive exact line match, parity with install.ps1)
-lines = re.split(r'\r?\n', text)
-if '@~/.agents/AGENTS.md' in lines:
-    print('ok')
-else:
-    eol = 'crlf' if '\r\n' in text else 'lf'
-    print(f'prepend:{int(has_bom)}:{eol}')
-PY
-)" || inspect_rc=$?
-    if [[ "$inspect_rc" -ne 0 ]]; then
-      record_conflict "Cannot safely inspect $CLAUDE_MD ($inspect_out). Update it manually to preserve its original encoding."
-      return 0
-    fi
-    case "$inspect_out" in
-      ok)
-        CLAUDE_ACTION="ok"
-        ;;
-      prepend:0:lf|prepend:0:crlf|prepend:1:lf|prepend:1:crlf)
-        check_home_ancestors ".claude/CLAUDE.md" "writable"
-        [[ "$ANCESTORS_OK" -eq 0 ]] && return 0
-        [[ ! -w "$CLAUDE_MD" ]] && { record_conflict "$CLAUDE_MD is not writable; cannot prepend '@~/.agents/AGENTS.md'."; return 0; }
-        CLAUDE_ACTION="prepend"
-        [[ "$inspect_out" == prepend:1:* ]] && CLAUDE_HAS_BOM=1 || CLAUDE_HAS_BOM=0
-        [[ "$inspect_out" == *:crlf ]] && CLAUDE_USE_CRLF=1 || CLAUDE_USE_CRLF=0
-        ;;
-      *)
-        record_conflict "Unexpected inspection result for $CLAUDE_MD: $inspect_out"
-        ;;
-    esac
-  else
-    check_home_ancestors ".claude/CLAUDE.md" "writable"
-    [[ "$ANCESTORS_OK" -eq 0 ]] && return 0
-    CLAUDE_ACTION="create"
-  fi
-}
-
 echo "=== Phase 1: Preflight checks ==="
 for rel in "${CORE_FILES[@]}"; do
   check_core_target "$rel"
@@ -811,11 +737,51 @@ resolve_harness "codex"   "$SEL_CODEX";   HAS_CODEX="$RESOLVED_ENABLED";   REASO
 resolve_harness "claude"  "$SEL_CLAUDE";  HAS_CLAUDE="$RESOLVED_ENABLED";  REASON_CLAUDE="$RESOLVED_REASON"
 resolve_harness "agy"     "$SEL_AGY";     HAS_AGY="$RESOLVED_ENABLED";     REASON_AGY="$RESOLVED_REASON"
 
-if [[ "$SKIP_HERDR" -eq 1 ]]; then
-  SKILL_NAMES=("dispatch-brief" "maintain-local-ai-tools")
+if [[ "$EFFECTIVE_SKIP_HERDR" -eq 1 ]]; then
+  SKILL_NAMES=("dispatch-brief")
 else
-  SKILL_NAMES=("dispatch-brief" "hc" "herdr-app" "maintain-local-ai-tools")
+  SKILL_NAMES=("dispatch-brief" "hc" "herdr-app")
 fi
+
+check_custom_home_not_reserved_global() {
+  local label="$1"
+  local candidate="$2"
+  local cand_key
+  cand_key="$(path_key "$candidate")"
+  local -a reserved_paths=(
+    "$HOME/.agents/AGENTS.md"
+    "$HOME/.claude/CLAUDE.md"
+    "$HOME/.gemini/AGENTS.md"
+    "$HOME/.codex/AGENTS.md"
+    "$HOME/.copilot/copilot-instructions.md"
+  )
+  local prev_norm="$NORMALIZED_PATH"
+  if [[ "$label" == "CODEX_HOME" && -n "${COPILOT_HOME:-}" && "$COPILOT_HOME" != *$'\n'* && "$COPILOT_HOME" != *$'\r'* ]]; then
+    if normalize_abs_path "$COPILOT_HOME"; then
+      reserved_paths+=("$NORMALIZED_PATH/copilot-instructions.md")
+    fi
+  elif [[ "$label" == "COPILOT_HOME" && -n "${CODEX_HOME:-}" && "$CODEX_HOME" != *$'\n'* && "$CODEX_HOME" != *$'\r'* ]]; then
+    local raw_other="$CODEX_HOME"
+    if [[ "$raw_other" == "~" ]]; then
+      raw_other="$HOME"
+    elif [[ "$raw_other" == \~/* ]]; then
+      raw_other="$HOME/${raw_other#\~/}"
+    fi
+    if normalize_abs_path "$raw_other"; then
+      reserved_paths+=("$NORMALIZED_PATH/AGENTS.md")
+    fi
+  fi
+  NORMALIZED_PATH="$prev_norm"
+  local rpath rkey
+  for rpath in "${reserved_paths[@]}"; do
+    rkey="$(path_key "$rpath")"
+    if [[ "$cand_key" == "$rkey" || "$cand_key" == "$rkey/"* ]]; then
+      record_conflict "Custom $label must not overlap reserved global instruction path $rpath (got '$candidate')."
+      return 1
+    fi
+  done
+  return 0
+}
 
 EFFECTIVE_COPILOT_HOME="$HOME/.copilot"
 COPILOT_HOME_VALID=1
@@ -834,16 +800,15 @@ if [[ "$HAS_COPILOT" -eq 1 ]]; then
       if [[ "$_cop_key" == "$_agents_key" || "$_cop_key" == "$_agents_key/"* ]]; then
         record_conflict "Custom COPILOT_HOME must not overlap $AGENTS_HOME (got '$EFFECTIVE_COPILOT_HOME')."
         COPILOT_HOME_VALID=0
+      elif ! check_custom_home_not_reserved_global "COPILOT_HOME" "$EFFECTIVE_COPILOT_HOME"; then
+        COPILOT_HOME_VALID=0
       fi
     fi
   fi
-  if [[ "$COPILOT_HOME_VALID" -eq 1 ]]; then
-    check_symlink_target "$AGENTS_HOME/AGENTS.md" "$EFFECTIVE_COPILOT_HOME/copilot-instructions.md" "file"
-  fi
 elif [[ "$REASON_COPILOT" == "not-selected" ]]; then
-  printf '[skip]    copilot excluded by --harnesses; skipping ~/.copilot links.\n'
+  printf '[skip]    copilot excluded by --harnesses; skipping ~/.copilot role sync.\n'
 elif [[ "$REASON_COPILOT" == "not-installed" ]]; then
-  printf '[skip]    copilot CLI not found on PATH; skipping ~/.copilot links (install copilot and re-run, or pass --all-harnesses).\n'
+  printf '[skip]    copilot CLI not found on PATH; skipping ~/.copilot role sync (install copilot and re-run, or pass --all-harnesses).\n'
 fi
 
 EFFECTIVE_CODEX_HOME="$HOME/.codex"
@@ -870,21 +835,19 @@ if [[ "$HAS_CODEX" -eq 1 ]]; then
         if [[ "$_cod_key" == "$_agents_key" || "$_cod_key" == "$_agents_key/"* ]]; then
           record_conflict "Custom CODEX_HOME must not overlap $AGENTS_HOME (got '$EFFECTIVE_CODEX_HOME')."
           CODEX_HOME_VALID=0
+        elif ! check_custom_home_not_reserved_global "CODEX_HOME" "$EFFECTIVE_CODEX_HOME"; then
+          CODEX_HOME_VALID=0
         fi
       fi
     fi
   fi
-  if [[ "$CODEX_HOME_VALID" -eq 1 ]]; then
-    check_symlink_target "$AGENTS_HOME/AGENTS.md" "$EFFECTIVE_CODEX_HOME/AGENTS.md" "file"
-  fi
 elif [[ "$REASON_CODEX" == "not-selected" ]]; then
-  printf '[skip]    codex excluded by --harnesses; skipping ~/.codex links.\n'
+  printf '[skip]    codex excluded by --harnesses; skipping ~/.codex role sync.\n'
 elif [[ "$REASON_CODEX" == "not-installed" ]]; then
-  printf '[skip]    codex CLI not found on PATH; skipping ~/.codex links (install codex and re-run, or pass --all-harnesses).\n'
+  printf '[skip]    codex CLI not found on PATH; skipping ~/.codex role sync (install codex and re-run, or pass --all-harnesses).\n'
 fi
 
 if [[ "$HAS_AGY" -eq 1 ]]; then
-  check_symlink_target "$AGENTS_HOME/AGENTS.md" ".gemini/AGENTS.md" "file"
   for skill in "${SKILL_NAMES[@]}"; do
     if [[ "$skill" == "hc" || "$skill" == "herdr-app" ]]; then
       if ! skill_manual_ready "$skill"; then
@@ -894,9 +857,9 @@ if [[ "$HAS_AGY" -eq 1 ]]; then
     check_symlink_target "$AGENTS_HOME/skills/$skill" ".gemini/config/skills/$skill" "dir"
   done
 elif [[ "$REASON_AGY" == "not-selected" ]]; then
-  printf '[skip]    agy excluded by --harnesses; skipping ~/.gemini links.\n'
+  printf '[skip]    agy excluded by --harnesses; skipping ~/.gemini skill links and role sync.\n'
 elif [[ "$REASON_AGY" == "not-installed" ]]; then
-  printf '[skip]    agy CLI not found on PATH; skipping ~/.gemini links (install agy and re-run, or pass --all-harnesses).\n'
+  printf '[skip]    agy CLI not found on PATH; skipping ~/.gemini skill links and role sync (install agy and re-run, or pass --all-harnesses).\n'
 fi
 
 if [[ "$HAS_CLAUDE" -eq 1 ]]; then
@@ -908,15 +871,13 @@ if [[ "$HAS_CLAUDE" -eq 1 ]]; then
     fi
     check_symlink_target "$AGENTS_HOME/skills/$skill" ".claude/skills/$skill" "dir"
   done
-  check_claude_import
 elif [[ "$REASON_CLAUDE" == "not-selected" ]]; then
-  printf '[skip]    claude excluded by --harnesses; skipping ~/.claude links and CLAUDE.md import.\n'
+  printf '[skip]    claude excluded by --harnesses; skipping ~/.claude skill links and role sync.\n'
 elif [[ "$REASON_CLAUDE" == "not-installed" ]]; then
-  printf '[skip]    claude CLI not found on PATH; skipping ~/.claude links and CLAUDE.md import (install claude and re-run, or pass --all-harnesses).\n'
+  printf '[skip]    claude CLI not found on PATH; skipping ~/.claude skill links and role sync (install claude and re-run, or pass --all-harnesses).\n'
 fi
 
-SYNC_TARGET_LIST=("global")
-register_planned_dest "file" "$AGENTS_HOME/AGENTS.md"
+SYNC_TARGET_LIST=()
 if [[ "$HAS_CLAUDE" -eq 1 ]]; then
   SYNC_TARGET_LIST+=("claude")
   register_planned_dest "file" "$HOME/.claude/agents/tech-lead.md"
@@ -931,74 +892,101 @@ if [[ "$HAS_CODEX" -eq 1 ]]; then
 fi
 if [[ "$HAS_COPILOT" -eq 1 ]]; then
   SYNC_TARGET_LIST+=("copilot")
-  [[ "$COPILOT_HOME_VALID" -eq 1 ]] && register_planned_dest "file" "$EFFECTIVE_COPILOT_HOME/agents/tech-lead.agent.md"
+  if [[ "$COPILOT_HOME_VALID" -eq 1 ]]; then
+    register_planned_dest "file" "$EFFECTIVE_COPILOT_HOME/agents/tech-lead.agent.md"
+    register_planned_dest "reserved-alt" "$EFFECTIVE_COPILOT_HOME/agents/tech-lead.md"
+  fi
 fi
-SYNC_TARGETS="$(IFS=','; printf '%s' "${SYNC_TARGET_LIST[*]}")"
-
-SYNC_CMD_ARGS=(--home "$HOME" --only "$SYNC_TARGETS")
-if [[ "$HAS_CODEX" -eq 1 && -n "${CODEX_HOME:-}" && "$CODEX_HOME_VALID" -eq 1 ]]; then
-  SYNC_CMD_ARGS+=(--codex-home "$EFFECTIVE_CODEX_HOME")
-fi
-if [[ "$HAS_COPILOT" -eq 1 && -n "${COPILOT_HOME:-}" && "$COPILOT_HOME_VALID" -eq 1 ]]; then
-  SYNC_CMD_ARGS+=(--copilot-home "$EFFECTIVE_COPILOT_HOME")
-fi
+SYNC_TARGETS=""
+SYNC_CMD_ARGS=()
 SYNC_PLAN_OUTPUT=""
-if ! command -v python3 >/dev/null 2>&1; then
-  record_conflict "python3 (3.11+ with stdlib tomllib) is required by sync.py to generate configs for: $SYNC_TARGETS"
-elif ! python3 -B -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
-  record_conflict "Python 3.11+ with stdlib tomllib is required by sync.py (detected older python3 on PATH)."
-elif [[ ! -f "$CORE_SRC/scripts/sync.py" || -L "$CORE_SRC/scripts/sync.py" ]]; then
-  record_conflict "Missing packaged generator: $CORE_SRC/scripts/sync.py"
-elif [[ ( "$HAS_CODEX" -eq 1 && "$CODEX_HOME_VALID" -eq 0 ) || ( "$HAS_COPILOT" -eq 1 && "$COPILOT_HOME_VALID" -eq 0 ) ]]; then
-  : # Custom home conflict already recorded above.
-else
-  sync_plan_rc=0
-  SYNC_PLAN_OUTPUT="$(python3 -B "$CORE_SRC/scripts/sync.py" --global-source "$CORE_SRC/sources/global.md" --tech-lead-source "$CORE_SRC/sources/tech-lead.md" "${SYNC_CMD_ARGS[@]}" --plan 2>&1)" || sync_plan_rc=$?
-  if [[ "$sync_plan_rc" -ne 0 ]]; then
-    record_conflict "Config sync preflight failed (exit $sync_plan_rc):"$'\n'"$SYNC_PLAN_OUTPUT"
+if [[ "${#SYNC_TARGET_LIST[@]}" -gt 0 ]]; then
+  SYNC_TARGETS="$(IFS=','; printf '%s' "${SYNC_TARGET_LIST[*]}")"
+  SYNC_CMD_ARGS=(--home "$HOME" --only "$SYNC_TARGETS")
+  if [[ "$HAS_CODEX" -eq 1 && -n "${CODEX_HOME:-}" && "$CODEX_HOME_VALID" -eq 1 ]]; then
+    SYNC_CMD_ARGS+=(--codex-home "$EFFECTIVE_CODEX_HOME")
+  elif [[ "$HAS_CODEX" -eq 0 && -n "${CODEX_HOME:-}" && "$CODEX_HOME" != *$'\n'* && "$CODEX_HOME" != *$'\r'* ]]; then
+    _excl_cod="$CODEX_HOME"
+    if [[ "$_excl_cod" == "~" ]]; then
+      _excl_cod="$HOME"
+    elif [[ "$_excl_cod" == \~/* ]]; then
+      _excl_cod="$HOME/${_excl_cod#\~/}"
+    fi
+    if normalize_abs_path "$_excl_cod"; then
+      SYNC_CMD_ARGS+=(--codex-home "$NORMALIZED_PATH")
+    fi
+  fi
+  if [[ "$HAS_COPILOT" -eq 1 && -n "${COPILOT_HOME:-}" && "$COPILOT_HOME_VALID" -eq 1 ]]; then
+    SYNC_CMD_ARGS+=(--copilot-home "$EFFECTIVE_COPILOT_HOME")
+  elif [[ "$HAS_COPILOT" -eq 0 && -n "${COPILOT_HOME:-}" && "$COPILOT_HOME" != *$'\n'* && "$COPILOT_HOME" != *$'\r'* ]]; then
+    if normalize_abs_path "$COPILOT_HOME"; then
+      SYNC_CMD_ARGS+=(--copilot-home "$NORMALIZED_PATH")
+    fi
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    record_conflict "python3 (3.11+ with stdlib tomllib) is required by sync.py to generate configs for: $SYNC_TARGETS"
+  elif ! python3 -B -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+    record_conflict "Python 3.11+ with stdlib tomllib is required by sync.py (detected older python3 on PATH)."
+  elif [[ ! -f "$CORE_SRC/scripts/sync.py" || -L "$CORE_SRC/scripts/sync.py" ]]; then
+    record_conflict "Missing packaged generator: $CORE_SRC/scripts/sync.py"
+  elif [[ ( "$HAS_CODEX" -eq 1 && "$CODEX_HOME_VALID" -eq 0 ) || ( "$HAS_COPILOT" -eq 1 && "$COPILOT_HOME_VALID" -eq 0 ) ]]; then
+    : # Custom home conflict already recorded above.
   else
-    while IFS= read -r plan_line; do
-      [[ -z "$plan_line" ]] && continue
-      case "$plan_line" in
-        "[unchanged] "*) continue ;;
-      esac
-      planned_path="${plan_line#*: }"
-      if [[ -n "$planned_path" && "$planned_path" != "$plan_line" ]]; then
-        if [[ "$planned_path" =~ ^[A-Za-z]:[\\/] ]] && command -v cygpath >/dev/null 2>&1; then
-          planned_path="$(cygpath -u "$planned_path")"
+    sync_plan_rc=0
+    SYNC_PLAN_OUTPUT="$(python3 -B "$CORE_SRC/scripts/sync.py" --tech-lead-source "$CORE_SRC/sources/tech-lead.md" "${SYNC_CMD_ARGS[@]}" --plan 2>&1)" || sync_plan_rc=$?
+    if [[ "$sync_plan_rc" -ne 0 ]]; then
+      record_conflict "Config sync preflight failed (exit $sync_plan_rc):"$'\n'"$SYNC_PLAN_OUTPUT"
+    else
+      _sync_rem="$SYNC_PLAN_OUTPUT"
+      while [[ -n "$_sync_rem" ]]; do
+        if [[ "$_sync_rem" == *$'\n'* ]]; then
+          plan_line="${_sync_rem%%$'\n'*}"
+          _sync_rem="${_sync_rem#*$'\n'}"
+        else
+          plan_line="$_sync_rem"
+          _sync_rem=""
         fi
-        check_abs_ancestors "$planned_path" "writable"
-      fi
-    done <<< "$SYNC_PLAN_OUTPUT"
+        plan_line="${plan_line%$'\r'}"
+        [[ -z "$plan_line" ]] && continue
+        case "$plan_line" in
+          "[unchanged] "*) continue ;;
+        esac
+        planned_path="${plan_line#*: }"
+        if [[ -n "$planned_path" && "$planned_path" != "$plan_line" ]]; then
+          if [[ "$planned_path" =~ ^[A-Za-z]:[\\/] ]] && command -v cygpath >/dev/null 2>&1; then
+            planned_path="$(cygpath -u "$planned_path")"
+          fi
+          check_abs_ancestors "$planned_path" "writable"
+        fi
+      done
+    fi
   fi
 fi
 
-# Reject owner overlays that resolve to any planned write destination (H1 protection).
+# Reject owner overlay that resolves to any planned write destination (H1 protection).
 if command -v python3 >/dev/null 2>&1; then
-  for _ov_name in "global.md" "tech-lead.md"; do
-    _ov_path="$AGENTS_HOME/local/$_ov_name"
-    if [[ -e "$_ov_path" || -L "$_ov_path" ]]; then
-      _ov_real="$(python3 -B -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$_ov_path" 2>/dev/null || true)"
-      if [[ -n "$_ov_real" ]]; then
-        if [[ "$_ov_real" =~ ^[A-Za-z]:[\\/] ]] && command -v cygpath >/dev/null 2>&1; then
-          _ov_real="$(cygpath -u "$_ov_real")"
-        fi
-        if normalize_abs_path "$_ov_real"; then
-          _ov_key="$(path_key "$NORMALIZED_PATH")"
-          for _pe in "${PLANNED_DESTS[@]}"; do
-            _pkind="${_pe%%|*}"
-            [[ "$_pkind" == "preserved-dir" || "$_pkind" == "preserved-file" ]] && continue
-            _prest="${_pe#*|}"
-            _pk="${_prest%%|*}"
-            _pp="${_prest#*|}"
-            if [[ "$_ov_key" == "$_pk" || "$_ov_key" == "$_pk/"* || "$_pk" == "$_ov_key/"* ]]; then
-              record_conflict "Owner overlay $_ov_path resolves to planned write destination: $_pp"
-            fi
-          done
-        fi
+  _ov_path="$AGENTS_HOME/local/tech-lead.md"
+  if [[ -e "$_ov_path" || -L "$_ov_path" ]]; then
+    _ov_real="$(python3 -B -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$_ov_path" 2>/dev/null || true)"
+    if [[ -n "$_ov_real" ]]; then
+      if [[ "$_ov_real" =~ ^[A-Za-z]:[\\/] ]] && command -v cygpath >/dev/null 2>&1; then
+        _ov_real="$(cygpath -u "$_ov_real")"
+      fi
+      if normalize_abs_path "$_ov_real"; then
+        _ov_key="$(path_key "$NORMALIZED_PATH")"
+        for _pe in "${PLANNED_DESTS[@]}"; do
+          _pkind="${_pe%%|*}"
+          [[ "$_pkind" == "preserved-dir" || "$_pkind" == "preserved-file" || "$_pkind" == "reserved-alt" ]] && continue
+          _prest="${_pe#*|}"
+          _pk="${_prest%%|*}"
+          _pp="${_prest#*|}"
+          if [[ "$_ov_key" == "$_pk" || "$_ov_key" == "$_pk/"* || "$_pk" == "$_ov_key/"* ]]; then
+            record_conflict "Owner overlay $_ov_path resolves to planned write destination: $_pp"
+          fi
+        done
       fi
     fi
-  done
+  fi
 fi
 
 check_planned_collisions
@@ -1110,16 +1098,7 @@ apply_symlink() {
   fi
 }
 
-if [[ "$HAS_COPILOT" -eq 1 ]]; then
-  apply_symlink "$AGENTS_HOME/AGENTS.md" "$EFFECTIVE_COPILOT_HOME/copilot-instructions.md"
-fi
-
-if [[ "$HAS_CODEX" -eq 1 ]]; then
-  apply_symlink "$AGENTS_HOME/AGENTS.md" "$EFFECTIVE_CODEX_HOME/AGENTS.md"
-fi
-
 if [[ "$HAS_AGY" -eq 1 ]]; then
-  apply_symlink "$AGENTS_HOME/AGENTS.md" ".gemini/AGENTS.md"
   for skill in "${SKILL_NAMES[@]}"; do
     if [[ "$skill" == "hc" || "$skill" == "herdr-app" ]]; then
       if ! skill_manual_ready "$skill"; then
@@ -1145,48 +1124,22 @@ if [[ "$HAS_CLAUDE" -eq 1 ]]; then
   done
 fi
 
-case "$CLAUDE_ACTION" in
-  ok)
-    printf '[ok]      %s already imports @~/.agents/AGENTS.md\n' "$CLAUDE_MD"
-    ;;
-  prepend)
-    log_action "Prepend '@~/.agents/AGENTS.md' to regular file $CLAUDE_MD (preserving BOM, line endings, and mode)"
-    if [[ "$DRY_RUN" -eq 0 ]]; then
-      tmp="$(mktemp "$HOME/.claude/.CLAUDE.md.XXXXXX")"
-      cp -p -- "$CLAUDE_MD" "$tmp"
-      eol=$'\n'
-      [[ "$CLAUDE_USE_CRLF" -eq 1 ]] && eol=$'\r\n'
-      if [[ "$CLAUDE_HAS_BOM" -eq 1 ]]; then
-        {
-          printf '\357\273\277@~/.agents/AGENTS.md%s%s' "$eol" "$eol"
-          tail -c +4 -- "$CLAUDE_MD"
-        } > "$tmp"
-      else
-        {
-          printf '@~/.agents/AGENTS.md%s%s' "$eol" "$eol"
-          cat -- "$CLAUDE_MD"
-        } > "$tmp"
-      fi
-      mv -f -- "$tmp" "$CLAUDE_MD"
+if [[ "${#SYNC_TARGET_LIST[@]}" -eq 0 ]]; then
+  printf '[skip]    No supported harnesses detected on PATH; skipping sync.py.\n'
+elif [[ "$DRY_RUN" -eq 1 ]]; then
+  _sync_rem="$SYNC_PLAN_OUTPUT"
+  while [[ -n "$_sync_rem" ]]; do
+    if [[ "$_sync_rem" == *$'\n'* ]]; then
+      plan_line="${_sync_rem%%$'\n'*}"
+      _sync_rem="${_sync_rem#*$'\n'}"
+    else
+      plan_line="$_sync_rem"
+      _sync_rem=""
     fi
-    ;;
-  create)
-    log_action "Create $CLAUDE_MD with '@~/.agents/AGENTS.md'"
-    if [[ "$DRY_RUN" -eq 0 ]]; then
-      mkdir -p -- "$HOME/.claude"
-      (
-        set -C
-        printf '@~/.agents/AGENTS.md\n' > "$CLAUDE_MD"
-      )
-    fi
-    ;;
-esac
-
-if [[ "$DRY_RUN" -eq 1 ]]; then
-  while IFS= read -r plan_line; do
+    plan_line="${plan_line%$'\r'}"
     [[ -z "$plan_line" ]] && continue
     printf '[dry-run] sync: %s\n' "$plan_line"
-  done <<< "$SYNC_PLAN_OUTPUT"
+  done
 else
   python3 -B "$AGENTS_HOME/scripts/sync.py" "${SYNC_CMD_ARGS[@]}"
 fi
@@ -1209,7 +1162,7 @@ if [[ "${#enabled_harness_list[@]}" -gt 0 ]]; then
   enabled_harnesses="$(IFS=','; printf '%s' "${enabled_harness_list[*]}")"
   audit_followup="$audit_followup --harnesses $enabled_harnesses"
 fi
-if [[ "$SKIP_HERDR" -eq 1 ]]; then
+if [[ "$EFFECTIVE_SKIP_HERDR" -eq 1 ]]; then
   audit_followup="$audit_followup --skip-herdr"
 elif [[ -n "${HERDR_APP_HOME:-}" ]]; then
   audit_followup="$audit_followup --herdr-app-home $(sh_quote "$HERDR_APP_HOME")"
@@ -1222,16 +1175,20 @@ if [[ "$HAS_COPILOT" -eq 1 && -n "${COPILOT_HOME:-}" ]]; then
   sync_followup="$sync_followup --copilot-home $(sh_quote "$EFFECTIVE_COPILOT_HOME")"
   audit_followup="$audit_followup --copilot-home $(sh_quote "$EFFECTIVE_COPILOT_HOME")"
 fi
-if [[ "$SYNC_TARGETS" != "global,claude,agy,codex,copilot" ]]; then
+if [[ -n "$SYNC_TARGETS" && "$SYNC_TARGETS" != "claude,agy,codex,copilot" ]]; then
   sync_followup="$sync_followup --only $SYNC_TARGETS"
 fi
 audit_followup="$audit_followup --strict"
-echo "  1. Create or update $AGENTS_HOME/local/tech-lead.md (from core/templates/local-tech-lead.md.template; keep n=0 on a fresh machine or preserve earned n counts when updating) and optional $AGENTS_HOME/local/global.md, then run: $sync_followup"
-echo "  2. Verify convergence with: $audit_followup"
-if [[ "$SKIP_HERDR" -eq 0 ]]; then
-  herdr_app_display="${HERDR_APP_HOME:-~/.config/herdr-app}"
-  echo "  3. Configure ~/.config/herdr-core/config.toml, generate templates from herdr/templates/, and merge $herdr_app_display/programs.json."
-  echo "  4. Add optional shell shortcuts (cltl / atl / ctl / cxtl) to your shell profile (~/.zshrc or overlay)."
+if [[ "${#enabled_harness_list[@]}" -eq 0 ]]; then
+  echo "  1. Install a supported harness CLI (claude, agy, codex, or copilot) and re-run install.sh (or pass --all-harnesses)."
+  echo "  2. Verify convergence with: $audit_followup"
 else
-  echo "  3. Add optional shell shortcuts (cltl / atl / ctl / cxtl) to your shell profile (~/.zshrc or overlay)."
+  echo "  1. Create or update $AGENTS_HOME/local/tech-lead.md (from core/templates/local-tech-lead.md.template; keep n=0 on a fresh machine or preserve earned n counts when updating), then run: $sync_followup"
+  echo "  2. Verify convergence with: $audit_followup"
+fi
+if [[ "$EFFECTIVE_SKIP_HERDR" -eq 0 ]]; then
+  herdr_app_display="${HERDR_APP_HOME:-~/.config/herdr-app}"
+  echo "  3. Optional (see docs/advanced.md): configure ~/.config/herdr-core/config.toml, Herdr GUI templates, $herdr_app_display/programs.json, or shell shortcuts."
+else
+  echo "  3. Optional (see docs/advanced.md): add Herdr GUI integration or shell shortcuts later."
 fi

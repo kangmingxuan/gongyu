@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Compose and sync ~/.agents/sources/* + optional ~/.agents/local/* to read-only targets.
+"""Compose and sync ~/.agents/sources/tech-lead.md + optional ~/.agents/local/tech-lead.md.
 
-Generates read-only copies (0400 owner-read-only on POSIX; ReadOnly write-protected
-attribute on Windows) for:
-  - Global:      ~/.agents/AGENTS.md
+Generates read-only per-harness Tech Lead configs (0400 owner-read-only on POSIX;
+ReadOnly write-protected attribute on Windows) for:
   - Claude Code: ~/.claude/agents/tech-lead.md
   - Antigravity: ~/.gemini/config/agents/tech-lead.md
   - Codex CLI:   <effective Codex home>/tech-lead.config.toml
   - Copilot CLI: <effective Copilot home>/agents/tech-lead.agent.md
+
+Never creates or modifies user-owned global instructions (~/.agents/AGENTS.md,
+~/.claude/CLAUDE.md, ~/.gemini/AGENTS.md, ~/.codex/AGENTS.md, or
+~/.copilot/copilot-instructions.md).
 
 Tech Lead source frontmatter uses two nonempty single-line string fields (name
 and description), not general YAML. Use an ASCII space after the key's colon.
@@ -51,18 +54,15 @@ AGY_TOOLS = (
 )
 
 TECH_LEAD_TARGETS = ("claude", "agy", "codex", "copilot")
-ALL_TARGETS = ("global", *TECH_LEAD_TARGETS)
+ALL_TARGETS = TECH_LEAD_TARGETS
 UPSTREAM_CORE_RELS = (
-    "sources/global.md",
     "sources/tech-lead.md",
     "scripts/sync.py",
     "scripts/audit.py",
     "skills/dispatch-brief/SKILL.md",
-    "skills/maintain-local-ai-tools/SKILL.md",
-    "skills/maintain-local-ai-tools/agents/openai.yaml",
 )
-GLOBAL_GENERATED_MARKER = "GENERATED from ~/.agents/sources/global.md by sync.py"
 TECH_LEAD_GENERATED_MARKER = "GENERATED from ~/.agents/sources/tech-lead.md by sync.py"
+RETIRED_GLOBAL_GENERATED_MARKER = "GENERATED from ~/.agents/sources/global.md by sync.py"
 RETIRED_TECH_LEAD_GENERATED_MARKER = "GENERATED from ~/.agents/sources/tech-lead.md by sync-tech-lead.py"
 UNSUPPORTED_FRONTMATTER_CHAR = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff\ufeff\ufffe\uffff]"
@@ -97,14 +97,6 @@ def read_optional_overlay(path: Path) -> tuple[str | None, set[Path]]:
         return None, {entry, resolved}
     trimmed = text.strip("\n")
     return trimmed, {entry, resolved}
-
-
-def parse_global_source(path: Path) -> str:
-    text = read_utf8_no_bom(path)
-    body = text.strip("\n")
-    if not body.strip():
-        raise ValueError("global source body must not be empty")
-    return body + "\n"
 
 
 def compose_markdown(upstream_body: str, local_overlay: str | None) -> str:
@@ -189,10 +181,6 @@ def parse_tech_lead_source(path: Path) -> tuple[str, str, str]:
     return fields["name"], fields["description"], body
 
 
-def render_global(body: str) -> str:
-    return f"<!-- {GLOBAL_GENERATED_MARKER} — do not edit directly -->\n\n{body}"
-
-
 def render_claude(name: str, description: str, body: str) -> str:
     return (
         f"---\n"
@@ -262,8 +250,6 @@ def is_generated_file(key: str, actual: bytes) -> bool:
         lines = text.split("\n")
         if not lines:
             return False
-        if key == "global":
-            return lines[0] == f"<!-- {GLOBAL_GENERATED_MARKER} — do not edit directly -->"
         if key in ("claude", "agy", "copilot"):
             if lines[0] != "---":
                 return False
@@ -284,9 +270,21 @@ def is_generated_file(key: str, actual: bytes) -> bool:
     return False
 
 
+def is_retired_global_generated(actual: bytes) -> bool:
+    """Detect retired v0.3.x sync.py-generated ~/.agents/AGENTS.md header."""
+    try:
+        text = actual.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        return False
+    lines = text.split("\n")
+    return bool(lines) and lines[0] == f"<!-- {RETIRED_GLOBAL_GENERATED_MARKER} — do not edit directly -->"
+
+
 def is_any_generated_or_retired_output(actual: bytes) -> bool:
-    """Recognize current sync.py or retired sync-tech-lead.py generated outputs (overlay input guard only)."""
+    """Recognize current sync.py or retired v0.2/v0.3 generated outputs (overlay input guard only)."""
     if any(is_generated_file(k, actual) for k in ALL_TARGETS):
+        return True
+    if is_retired_global_generated(actual):
         return True
     try:
         text = actual.decode("utf-8").replace("\r\n", "\n")
@@ -518,6 +516,66 @@ def replace_target(target: Path, expected: bytes) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
+def reserved_global_instruction_paths(
+    home: Path,
+    codex_home: Path | None = None,
+    copilot_home: Path | None = None,
+) -> list[Path]:
+    """Return user-owned global instruction pathnames that Gongyu must never turn into directories or overwrite."""
+    paths: list[Path] = [
+        home / ".agents/AGENTS.md",
+        home / ".claude/CLAUDE.md",
+        home / ".gemini/AGENTS.md",
+        home / ".codex/AGENTS.md",
+        home / ".copilot/copilot-instructions.md",
+    ]
+    if codex_home is not None:
+        paths.append(codex_home / "AGENTS.md")
+    if copilot_home is not None:
+        paths.append(copilot_home / "copilot-instructions.md")
+    return paths
+
+
+def validate_home_not_reserved_global(
+    custom_home: Path,
+    label: str,
+    reserved: list[Path],
+) -> None:
+    for rpath in reserved:
+        if is_same_or_under(custom_home, rpath):
+            raise ValueError(
+                f"effective {label} home must not overlap reserved global instruction path {rpath}"
+            )
+
+
+def known_reserved_global_paths(
+    home: Path,
+    home_overridden: bool = False,
+    codex_home_arg: Path | None = None,
+    copilot_home_arg: Path | None = None,
+) -> list[Path]:
+    """Return default and known valid custom global instruction pathnames without failing on invalid excluded overrides."""
+    paths = reserved_global_instruction_paths(home)
+    for harness, arg, env_var, rel_name in (
+        ("codex", codex_home_arg, "CODEX_HOME", "AGENTS.md"),
+        ("copilot", copilot_home_arg, "COPILOT_HOME", "copilot-instructions.md"),
+    ):
+        cand = arg
+        if cand is None:
+            env_val = os.environ.get(env_var) if not home_overridden else None
+            if not env_val:
+                continue
+            cand = Path(env_val)
+        try:
+            if harness == "codex":
+                cand = cand.expanduser()
+            if cand.is_absolute():
+                paths.append(Path(os.path.abspath(cand)) / rel_name)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return paths
+
+
 def resolve_destinations(
     selected: list[str],
     home: Path,
@@ -526,8 +584,12 @@ def resolve_destinations(
     copilot_home_arg: Path | None,
 ) -> dict[str, Path]:
     agents_root = home / ".agents"
+    known_reserved = known_reserved_global_paths(
+        home, home_overridden, codex_home_arg, copilot_home_arg,
+    )
+    eff_codex_home: Path | None = None
+    eff_copilot_home: Path | None = None
     destinations: dict[str, Path] = {
-        "global": agents_root / "AGENTS.md",
         "claude": home / ".claude/agents/tech-lead.md",
         "agy": home / ".gemini/config/agents/tech-lead.md",
     }
@@ -542,6 +604,8 @@ def resolve_destinations(
         codex_home = Path(os.path.abspath(codex_home))
         if is_same_or_under(codex_home, agents_root):
             raise ValueError(f"effective Codex home must not be inside {agents_root}")
+        validate_home_not_reserved_global(codex_home, "Codex", known_reserved)
+        eff_codex_home = codex_home
         destinations["codex"] = codex_home / "tech-lead.config.toml"
     if "copilot" in selected:
         copilot_home = copilot_home_arg
@@ -556,7 +620,21 @@ def resolve_destinations(
         copilot_home = Path(os.path.abspath(copilot_home))
         if is_same_or_under(copilot_home, agents_root):
             raise ValueError(f"effective Copilot home must not be inside {agents_root}")
+        validate_home_not_reserved_global(copilot_home, "Copilot", known_reserved)
+        eff_copilot_home = copilot_home
         destinations["copilot"] = copilot_home / "agents/tech-lead.agent.md"
+    all_reserved = known_reserved_global_paths(
+        home, home_overridden,
+        eff_codex_home if eff_codex_home is not None else codex_home_arg,
+        eff_copilot_home if eff_copilot_home is not None else copilot_home_arg,
+    )
+    for key in selected:
+        dest = destinations[key]
+        for rpath in all_reserved:
+            if is_same_or_under(dest, rpath) or is_same_or_under(rpath, dest):
+                raise ValueError(
+                    f"planned {key} output ({dest}) overlaps reserved global instruction path {rpath}"
+                )
     return destinations
 
 
@@ -569,7 +647,6 @@ def all_managed_output_paths(
     """Return all known generated outputs and upstream core paths regardless of --only selection."""
     agents_root = home / ".agents"
     paths: list[Path] = [
-        agents_root / "AGENTS.md",
         home / ".claude/agents/tech-lead.md",
         home / ".gemini/config/agents/tech-lead.md",
         home / ".codex/tech-lead.config.toml",
@@ -613,8 +690,6 @@ def evaluate_targets(
     selected: list[str],
     home: Path,
     home_overridden: bool = False,
-    global_source: Path | None = None,
-    global_local: Path | None = None,
     tech_lead_source: Path | None = None,
     tech_lead_local: Path | None = None,
     codex_home: Path | None = None,
@@ -628,7 +703,6 @@ def evaluate_targets(
     plans: list[tuple[str, Path, bytes, str]] = []
     all_source_paths: list[Path] = []
 
-    g_loc = global_local.expanduser() if global_local else home / ".agents/local/global.md"
     tl_loc = tech_lead_local.expanduser() if tech_lead_local else home / ".agents/local/tech-lead.md"
 
     def check_overlay_not_managed(entries: set[Path]) -> None:
@@ -636,27 +710,9 @@ def evaluate_targets(
             if any(same_path_identity(ep, mp) for mp in managed_paths):
                 raise ValueError("owner overlay resolves to a managed core or generated output")
 
-    global_body: str | None = None
-    global_err: str | None = None
-    if "global" in selected:
-        g_src = global_source.expanduser() if global_source else home / ".agents/sources/global.md"
-        try:
-            check_full_ancestors(g_loc)
-            resolved_src = g_src.resolve(strict=True)
-            if not resolved_src.is_file():
-                raise ValueError("global source must be a regular file")
-            all_source_paths.extend([g_src.parent.resolve() / g_src.name, resolved_src])
-            upstream_global = parse_global_source(g_src)
-            local_global, local_entries = read_optional_overlay(g_loc)
-            check_overlay_not_managed(local_entries)
-            all_source_paths.extend(local_entries)
-            global_body = compose_markdown(upstream_global, local_global)
-        except (OSError, RuntimeError, ValueError) as exc:
-            global_err = f"conflict: source error: {sanitize_source_error(exc)}"
-
     tl_parsed: tuple[str, str, str] | None = None
     tl_err: str | None = None
-    if any(k in TECH_LEAD_TARGETS for k in selected):
+    if selected:
         tl_src = (
             tech_lead_source.expanduser()
             if tech_lead_source
@@ -677,28 +733,54 @@ def evaluate_targets(
         except (OSError, RuntimeError, ValueError) as exc:
             tl_err = f"conflict: source error: {sanitize_source_error(exc)}"
 
-    for other_overlay in (g_loc, tl_loc):
-        try:
-            os.lstat(other_overlay)
-            all_source_paths.append(other_overlay.parent.resolve() / other_overlay.name)
-            all_source_paths.append(other_overlay.resolve(strict=True))
-        except OSError:
-            pass
+    try:
+        os.lstat(tl_loc)
+        all_source_paths.append(tl_loc.parent.resolve() / tl_loc.name)
+        all_source_paths.append(tl_loc.resolve(strict=True))
+    except OSError:
+        pass
+
+    selected_dests = {k: destinations[k] for k in selected}
+    planned_conflicts: dict[str, str] = {}
+    selected_keys = list(selected_dests.keys())
+    for i, k1 in enumerate(selected_keys):
+        p1 = selected_dests[k1]
+        for k2 in selected_keys[i + 1:]:
+            p2 = selected_dests[k2]
+            if same_path_identity(p1, p2) or is_same_or_under(p1, p2) or is_same_or_under(p2, p1):
+                msg = f"conflict: planned {k1} and {k2} outputs overlap ({p1} vs {p2})"
+                planned_conflicts.setdefault(k1, msg)
+                planned_conflicts.setdefault(k2, msg)
+    if "copilot" in selected_dests:
+        cop_alt = selected_dests["copilot"].parent / "tech-lead.md"
+        for k, p in selected_dests.items():
+            if k == "copilot":
+                continue
+            if same_path_identity(p, cop_alt) or is_same_or_under(p, cop_alt) or is_same_or_under(cop_alt, p):
+                msg = f"conflict: planned {k} output overlaps alternate Copilot agent definition ({cop_alt})"
+                planned_conflicts.setdefault("copilot", msg)
+                planned_conflicts.setdefault(k, msg)
+    if "agy" in selected_dests:
+        agy_reserved = (
+            home / ".agents/agents/tech-lead.md",
+            home / ".agents/agents/tech-lead/agent.md",
+            home / ".gemini/config/agents/tech-lead/agent.md",
+        )
+        for k, p in selected_dests.items():
+            if k == "agy":
+                continue
+            for rpath in agy_reserved:
+                if same_path_identity(p, rpath) or is_same_or_under(p, rpath) or is_same_or_under(rpath, p):
+                    msg = f"conflict: planned {k} output overlaps reserved Antigravity agent path ({rpath})"
+                    planned_conflicts.setdefault("agy", msg)
+                    planned_conflicts.setdefault(k, msg)
 
     for key in selected:
         target = destinations[key]
-        if key == "global":
-            expected_bytes: bytes | None = None
-            if global_err is None:
-                assert global_body is not None
-                expected_bytes = render_global(global_body).encode("utf-8")
-            status = classify_target(
-                key, target, home, all_source_paths, expected_bytes, check_only, source_error=global_err,
-            )
-            plans.append((key, target, expected_bytes or b"", status))
+        if key in planned_conflicts:
+            plans.append((key, target, b"", planned_conflicts[key]))
             continue
-
-        expected_bytes = None
+        expected_bytes: bytes | None = None
         render_err = tl_err
         if render_err is None:
             assert tl_parsed is not None
@@ -730,16 +812,6 @@ def main(argv: list[str]) -> int:
         "--home",
         type=Path,
         help="Override home directory (useful for fixture testing).",
-    )
-    parser.add_argument(
-        "--global-source",
-        type=Path,
-        help="Override upstream global source (default: <home>/.agents/sources/global.md).",
-    )
-    parser.add_argument(
-        "--global-local",
-        type=Path,
-        help="Override optional personal global overlay (default: <home>/.agents/local/global.md).",
     )
     parser.add_argument(
         "--tech-lead-source",
@@ -794,8 +866,6 @@ def main(argv: list[str]) -> int:
             selected=selected,
             home=home,
             home_overridden=args.home is not None,
-            global_source=args.global_source,
-            global_local=args.global_local,
             tech_lead_source=args.tech_lead_source,
             tech_lead_local=args.tech_lead_local,
             codex_home=args.codex_home,

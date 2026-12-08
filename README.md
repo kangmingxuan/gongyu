@@ -1,12 +1,15 @@
 # Gongyu (攻玉)
 
-Cross-family multi-agent orchestration for **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, and **Antigravity CLI** (`agy`), with optional persistent terminal delegation via **Herdr** (`hc` / `herdr-app`).
+[![CI](https://github.com/kangmingxuan/gongyu/actions/workflows/ci.yml/badge.svg)](https://github.com/kangmingxuan/gongyu/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kangmingxuan/gongyu)](https://github.com/kangmingxuan/gongyu/releases)
+
+Pure cross-family multi-agent orchestration for **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, and **Antigravity CLI** (`agy`), with optional persistent terminal delegation via **Herdr GUI** (`herdr-app` + `hc`).
 
 *Inspired by the Chinese proverb "他山之石，可以攻玉" — stones from another hill can polish jade.*
 
 ## Why Gongyu
 
-A single coding agent can edit a file, miss its own assumption, and declare success. Gongyu separates roles across harnesses and model families:
+A single coding agent can edit a file, miss its own assumption, and declare success. Gongyu separates roles across harnesses and model families without touching your everyday chats:
 
 ```text
 User -> Tech Lead (--agent tech-lead / codex -p tech-lead)
@@ -15,87 +18,81 @@ User -> Tech Lead (--agent tech-lead / codex -p tech-lead)
                Tech Lead reads both -> verify or rework -> human gate for external actions
 ```
 
-- **Layered single source of truth (`~/.agents/`):** Keep upstream portable rules (`sources/`, `scripts/`, `skills/`) separate from owner overlays and machine-local state (`local/`), compose read-only `~/.agents/AGENTS.md` and per-harness `tech-lead` configs with `~/.agents/scripts/sync.py` (Python 3.11+), and inspect host convergence with read-only `~/.agents/scripts/audit.py --json`.
-- **Cross-family verification by consequence:** Require at least one reviewer from a different model family than the last substantive editor whenever an edit affects command execution, effective permissions, data handling, or rules others rely on.
-- **Evidence-based role assignment:** Start every machine at `n = 0` from starter templates (`core/templates/local-*.md.template`) and earn role promotions through logged real tasks and Shadow Trials.
-- **Agent-native convergence:** One idempotent protocol (`START-HERE.md`) handles fresh machines, routine upstream updates, and migrations from older layouts — backed by read-only `audit.py --json`, two-phase preflight installers (`--dry-run` / `-DryRun`), scoped `--harnesses` / `-Harnesses` selection, optional `--skip-herdr` / `-SkipHerdr`, zero hardcoded model IDs, owner-confirmed harness permission modes, and safe in-scope worker delegation by default (with per-machine opt-out).
+- **Zero intrusion on your global configs:** Gongyu never modifies `~/.agents/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.gemini/AGENTS.md`, `~/.codex/AGENTS.md`, or `~/.copilot/copilot-instructions.md`. It installs role-scoped Tech Lead definitions (`--agent tech-lead` / `codex -p tech-lead`); note that Claude Code can still auto-discover custom agents in `~/.claude/agents/` by description.
+- **Clean ownership separation (`~/.agents/`):** Upstream portable policy (`sources/tech-lead.md`, `scripts/{sync,audit}.py`, `skills/dispatch-brief/`) stays separate from machine-local bindings (`local/tech-lead.md`, `local/dispatch-log.md`, `local/runs/`). `sync.py` composes read-only per-harness Tech Lead configs deterministically.
+- **Cross-family verification & Shadow Trials:** Requires a reviewer from a different model family than the last substantive editor whenever an edit affects command execution, effective permissions, data handling, or shared rules — plus built-in Shadow Trials to earn role assignments on real tasks.
+- **Fast 2-question onboarding:** Hand [START-HERE.md](START-HERE.md) to any AI coding agent; read-only `audit.py --json` inspects the machine, asks only 2 questions on a fresh host, previews changes (`--dry-run` / `-DryRun`), and verifies convergence with `audit.py --strict`.
 
-## Quick Start (Agent-Native Onboarding & Convergence)
+## Quick Start (Agent-Native Onboarding)
 
-Clone or update the repository and hand `START-HERE.md` to any AI coding agent you already use:
+Clone the repository and hand `START-HERE.md` to any AI coding agent you already use:
 
 ```bash
 git clone https://github.com/kangmingxuan/gongyu.git
 cd gongyu
 ```
 
-Open your AI coding agent in the `gongyu` directory and paste:
+Open your AI coding agent in `gongyu` and paste:
 
 ```text
 Read START-HERE.md and follow its Agent Convergence Protocol.
-First run Phase 1 (read-only audit via core/scripts/audit.py --json).
-Summarize the current host state and present only the required choices or proposed actions, then wait for my explicit confirmation before installing, editing configs, or launching sessions.
+Run Phase 1 (read-only audit via core/scripts/audit.py --json) first, summarize the state, and wait for my approval before installing or changing any files.
 ```
 
-Prefer running the audit and installer manually? Preview changes with zero writes first:
+Prefer running manually? Preview with zero disk writes first:
 
 - **Read-only audit:** `python3 core/scripts/audit.py --json` (macOS/Linux) or `python core\scripts\audit.py --json` (Windows)
-- **macOS / Linux:** `bash ./scripts/install.sh --harnesses claude,codex --dry-run`
-- **Windows (PowerShell 7):** `& .\scripts\install.ps1 -Harnesses copilot,codex -DryRun`
+- **macOS / Linux:** `bash ./scripts/install.sh --harnesses claude,codex --skip-herdr --dry-run`
+- **Windows (PowerShell 7):** `& .\scripts\install.ps1 -Harnesses copilot,codex -SkipHerdr -DryRun`
 
-Add `--skip-herdr` (Bash) or `-SkipHerdr` (PowerShell) if you do not use Herdr.
+Omit `--skip-herdr` / `-SkipHerdr` when **Herdr GUI** (`herdr-app` + `hc`) is installed.
 
 ## Supported Harnesses
 
-| Harness | Tech Lead | Worker Dispatch | Notes |
+| Harness | Tech Lead | Worker Dispatch | What Gongyu Manages |
 | --- | --- | --- | --- |
-| `claude` | Yes (`--agent tech-lead`) | Yes | Generates read-only `~/.claude/agents/tech-lead.md` (omits `tools` to inherit all tools), links skills, and adds `@~/.agents/AGENTS.md` import in `~/.claude/CLAUDE.md` |
-| `agy` | Yes (`--agent tech-lead`) | Yes | Generates read-only `~/.gemini/config/agents/tech-lead.md` (`mainAgent: true`, `subagent: false`, explicit 9-tool allowlist excluding built-in subagent/swarm tools while keeping global MCPs), links `~/.gemini/AGENTS.md` and skills |
-| `copilot` | Yes (`--agent tech-lead`) | Yes | Generates read-only `<effective Copilot home>/agents/tech-lead.agent.md` (`disable-model-invocation: true`, omits `tools` to inherit all tools) and links `<effective Copilot home>/copilot-instructions.md` |
-| `codex` | Yes (`-p tech-lead`) | Yes | Generates read-only `<effective Codex home>/tech-lead.config.toml` (Profile V2 setting only `developer_instructions`) and links `<effective Codex home>/AGENTS.md` |
-| `herdr` (`hc` / `herdr-app`) | Optional | Optional | Persistent addressable worker terminals, screen inspection, and worktree coordination |
+| `claude` | `--agent tech-lead` | Yes | Read-only `~/.claude/agents/tech-lead.md` + orchestration skill links in `~/.claude/skills/` |
+| `agy` | `--agent tech-lead` | Yes | Read-only `~/.gemini/config/agents/tech-lead.md` (explicit 9-tool allowlist) + skill links in `~/.gemini/config/skills/` |
+| `copilot` | `--agent tech-lead` | Yes | Read-only `<effective Copilot home>/agents/tech-lead.agent.md` (`disable-model-invocation: true`, zero symlinks needed) |
+| `codex` | `-p tech-lead` | Yes | Read-only `<effective Codex home>/tech-lead.config.toml` (Profile V2, zero symlinks needed) |
+| `Herdr GUI` (`herdr-app` + `hc`) | Optional | Optional | Persistent addressable worker terminals, screen inspection, and worktree coordination |
 
 ## Repository Layout
 
 ```text
 gongyu/
-├── README.md                          # Project overview and quick start
-├── START-HERE.md                      # Unified Human & Agent convergence protocol (fresh, update, migrate)
-├── LICENSE                            # MIT License
+├── README.md                           # Project overview and quick start
+├── START-HERE.md                       # Lean 2-question agent convergence protocol
+├── LICENSE                             # MIT License
 ├── core/
-│   ├── sources/
-│   │   ├── global.md                  # Upstream portable global agent instructions
-│   │   └── tech-lead.md               # Upstream portable Tech Lead policy (zero model placeholders)
-│   ├── templates/
-│   │   ├── local-global.md.template   # Starter template for ~/.agents/local/global.md
-│   │   └── local-tech-lead.md.template# Starter template for ~/.agents/local/tech-lead.md (n=0)
+│   ├── sources/tech-lead.md            # Upstream portable Tech Lead policy
+│   ├── templates/local-tech-lead.md.template  # Starter ~/.agents/local/tech-lead.md (n=0)
 │   ├── scripts/
-│   │   ├── sync.py                    # Cross-platform stdlib Python 3.11+ composer & generator
-│   │   └── audit.py                   # Read-only host convergence audit (--json / --strict)
-│   └── skills/
-│       ├── dispatch-brief/SKILL.md    # 22-item dispatch brief checklist
-│       └── maintain-local-ai-tools/   # Local AI CLI inventory & update skill
-├── herdr/
-│   ├── config.toml                    # restore_screen = true
-│   ├── programs.json.template         # Herdr GUI Tech Lead launcher starter
-│   └── templates/*.md.template        # Harness-level worker template skeletons
+│   │   ├── sync.py                     # Stdlib Python 3.11+ role composer & generator
+│   │   └── audit.py                    # Read-only host convergence auditor (--json / --strict)
+│   └── skills/dispatch-brief/SKILL.md  # Concise dispatch brief checklist
+├── herdr/                              # Optional Herdr GUI config, programs.json & templates
 ├── scripts/
-│   ├── install.sh                     # macOS / Linux two-phase installer (Bash 3.2+)
-│   └── install.ps1                    # Windows PowerShell 7 two-phase installer
-├── docs/
-│   ├── methodology.md                 # Harness-agnostic multi-agent principles
-│   ├── permissions-and-safety.md      # 4 layers of safety, sandboxes, and delegation boundaries
-│   └── overlays.md                    # Ownership layers, composition rules, and personal/team overlays
-└── tests/                             # Sync, audit, isolated installer, and public-hygiene tests
+│   ├── install.sh                      # macOS / Linux two-phase preflight -> apply installer
+│   └── install.ps1                     # Windows PowerShell 7 two-phase installer
+├── tests/                              # Hygiene, sync/audit unit, Bash & PowerShell test suites
+└── docs/
+    ├── methodology.md                  # Multi-agent orchestration methodology
+    ├── overlays.md                     # Ownership layers & coexistence with personal dotfiles
+    ├── permissions-and-safety.md       # Safety layers, callback grants & safe delegation default
+    ├── migration.md                    # Upgrading from v0.1.0, v0.2.0, or v0.3.x
+    └── advanced.md                     # Optional Herdr GUI setup, shell shortcuts & live drills
 ```
 
 ## Documentation
 
-- [START-HERE.md](START-HERE.md) — Unified interactive convergence protocol for fresh machines, upstream updates, and migrations
-- [docs/methodology.md](docs/methodology.md) — Multi-agent principles, consequence-based review gates, Role Matrix, and Shadow Trials
-- [docs/permissions-and-safety.md](docs/permissions-and-safety.md) — Four layers of safety, sandbox callback opt-ins, and delegation rules
-- [docs/overlays.md](docs/overlays.md) — Directory ownership contract and how to layer personal or private team overlays cleanly
+- [START-HERE.md](START-HERE.md) — Lean 4-phase convergence protocol (fresh install and routine updates)
+- [docs/methodology.md](docs/methodology.md) — Why separate roles, cross-family review, and Shadow Trials
+- [docs/overlays.md](docs/overlays.md) — Directory ownership boundaries and coexistence with personal dotfiles
+- [docs/permissions-and-safety.md](docs/permissions-and-safety.md) — Safety boundaries, callback scopes, and default safe delegation
+- [docs/migration.md](docs/migration.md) — Migrating from `v0.1.0`, `v0.2.0`, or `v0.3.x`
+- [docs/advanced.md](docs/advanced.md) — Optional Herdr GUI templates, shell shortcuts, custom homes, and live drills
 
-## Companion Projects
+## Companion Project
 
-Gongyu has **zero dependency** on any dotfiles or runtime manager. If you also want declarative OS, shell, font, and CLI runtime management across Windows, macOS, and Linux, see [oh-my-devenv](https://github.com/kangmingxuan/oh-my-devenv).
+Gongyu has **zero dependency** on any dotfiles or runtime manager, and never touches your global `AGENTS.md`. If you also want declarative OS, shell, global `AGENTS.md`, and CLI runtime management across Windows, macOS, and Linux, see [oh-my-devenv](https://github.com/kangmingxuan/oh-my-devenv).

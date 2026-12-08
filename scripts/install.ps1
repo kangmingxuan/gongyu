@@ -182,24 +182,28 @@ function Test-AbsAncestors([string]$AbsolutePath) {
 }
 
 $coreFiles = [System.Collections.Generic.List[string]]@(
-    'sources\global.md',
     'sources\tech-lead.md',
     'scripts\sync.py',
     'scripts\audit.py',
-    'skills\dispatch-brief\SKILL.md',
-    'skills\maintain-local-ai-tools\SKILL.md'
+    'skills\dispatch-brief\SKILL.md'
 )
-if (Test-Path -LiteralPath (Join-Path $coreSrc 'skills\maintain-local-ai-tools\agents\openai.yaml') -PathType Leaf) {
-    $coreFiles.Add('skills\maintain-local-ai-tools\agents\openai.yaml')
-}
 
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
-$strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
 $generatedCandidates = @{}
 
-if ($SkipHerdr) {
+$effectiveSkipHerdr = [bool]$SkipHerdr
+if ($effectiveSkipHerdr) {
     Write-Output '[skip]    Herdr excluded by -SkipHerdr; skipping hc and herdr-app manual generation and skill links.'
-} elseif (-not $SkipSkillsGen) {
+} else {
+    $hcBin = Get-Command hc -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    $herdrAppBin = Get-Command herdr-app -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $hcBin -or -not $herdrAppBin) {
+        $effectiveSkipHerdr = $true
+        Write-Output '[skip]    Herdr GUI requires both hc and herdr-app on PATH; defaulting to direct CLI mode (-SkipHerdr).'
+    }
+}
+
+if (-not $effectiveSkipHerdr -and -not $SkipSkillsGen) {
     $skillSpecs = @(
         @{ Tool = 'hc'; Desc = 'Run, inspect, steer, and clean up persistent worker terminals.' },
         @{ Tool = 'herdr-app'; Desc = 'Inspect and arrange spaces, tabs, and panes in the Herdr window.' }
@@ -368,6 +372,52 @@ $codexHomeValid = $true
 $codexHomeCustom = $false
 
 $linkPlan = [System.Collections.Generic.List[hashtable]]::new()
+function Test-CustomHomeNotReservedGlobal([string]$Label, [string]$CandidateFull) {
+    $candTrim = $CandidateFull.TrimEnd('\', '/')
+    $reserved = [System.Collections.Generic.List[string]]::new()
+    foreach ($dp in @(
+        (Join-Path $effectiveHome '.agents\AGENTS.md'),
+        (Join-Path $effectiveHome '.claude\CLAUDE.md'),
+        (Join-Path $effectiveHome '.gemini\AGENTS.md'),
+        (Join-Path $effectiveHome '.codex\AGENTS.md'),
+        (Join-Path $effectiveHome '.copilot\copilot-instructions.md')
+    )) { $reserved.Add($dp) }
+    if (-not $useHomeOverride) {
+        if ($Label -eq 'CODEX_HOME' -and -not [string]::IsNullOrEmpty($env:COPILOT_HOME)) {
+            $otherCop = $env:COPILOT_HOME
+            if ([IO.Path]::IsPathFullyQualified($otherCop)) {
+                try {
+                    $reserved.Add((Join-Path ([IO.Path]::GetFullPath($otherCop)) 'copilot-instructions.md'))
+                } catch {
+                    # Ignore unresolvable excluded COPILOT_HOME override.
+                }
+            }
+        } elseif ($Label -eq 'COPILOT_HOME' -and -not [string]::IsNullOrEmpty($env:CODEX_HOME)) {
+            $otherCod = $env:CODEX_HOME
+            if ($otherCod -eq '~') {
+                $otherCod = $effectiveHome
+            } elseif ($otherCod -match '^~[\\/]') {
+                $otherCod = Join-Path $effectiveHome ($otherCod.Substring(2))
+            }
+            if ([IO.Path]::IsPathFullyQualified($otherCod)) {
+                try {
+                    $reserved.Add((Join-Path ([IO.Path]::GetFullPath($otherCod)) 'AGENTS.md'))
+                } catch {
+                    # Ignore unresolvable excluded CODEX_HOME override.
+                }
+            }
+        }
+    }
+    foreach ($rp in $reserved) {
+        $rTrim = [IO.Path]::GetFullPath($rp).TrimEnd('\', '/')
+        if (($candTrim -ieq $rTrim) -or $candTrim.StartsWith("$rTrim\", [StringComparison]::OrdinalIgnoreCase)) {
+            Add-Conflict "Custom $Label must not overlap reserved global instruction path $rp (got '$CandidateFull')."
+            return $false
+        }
+    }
+    return $true
+}
+
 if ($hasCopilot) {
     if ((-not $useHomeOverride) -and (-not [string]::IsNullOrEmpty($env:COPILOT_HOME))) {
         $rawCop = $env:COPILOT_HOME
@@ -385,20 +435,18 @@ if ($hasCopilot) {
             } elseif (($copTrim -ieq $agentsFull) -or $copTrim.StartsWith("$agentsFull\", [StringComparison]::OrdinalIgnoreCase)) {
                 Add-Conflict "Custom COPILOT_HOME must not overlap $agentsHome (got '$fullCop')."
                 $copilotHomeValid = $false
+            } elseif (-not (Test-CustomHomeNotReservedGlobal 'COPILOT_HOME' $fullCop)) {
+                $copilotHomeValid = $false
             } else {
                 $effectiveCopilotHome = $fullCop
                 $copilotHomeCustom = $true
             }
         }
     }
-    if ($copilotHomeValid) {
-        $copInstrDst = Join-Path $effectiveCopilotHome 'copilot-instructions.md'
-        $linkPlan.Add(@{ Src = (Join-Path $agentsHome 'AGENTS.md'); RelDst = if ($copilotHomeCustom) { $null } else { '.copilot\copilot-instructions.md' }; Dst = $copInstrDst; IsDir = $false })
-    }
 } elseif ($copilotState.Reason -eq 'not-selected') {
-    Write-Output '[skip]    copilot excluded by -Harnesses; skipping ~/.copilot links.'
+    Write-Output '[skip]    copilot excluded by -Harnesses; skipping ~/.copilot role sync.'
 } elseif ($copilotState.Reason -eq 'not-installed') {
-    Write-Output '[skip]    copilot CLI not found on PATH; skipping ~/.copilot links (install copilot and re-run, or pass -AllHarnesses).'
+    Write-Output '[skip]    copilot CLI not found on PATH; skipping ~/.copilot role sync (install copilot and re-run, or pass -AllHarnesses).'
 }
 if ($hasCodex) {
     if ((-not $useHomeOverride) -and (-not [string]::IsNullOrEmpty($env:CODEX_HOME))) {
@@ -422,36 +470,33 @@ if ($hasCodex) {
             } elseif (($codTrim -ieq $agentsFull) -or $codTrim.StartsWith("$agentsFull\", [StringComparison]::OrdinalIgnoreCase)) {
                 Add-Conflict "Custom CODEX_HOME must not overlap $agentsHome (got '$fullCod')."
                 $codexHomeValid = $false
+            } elseif (-not (Test-CustomHomeNotReservedGlobal 'CODEX_HOME' $fullCod)) {
+                $codexHomeValid = $false
             } else {
                 $effectiveCodexHome = $fullCod
                 $codexHomeCustom = $true
             }
         }
     }
-    if ($codexHomeValid) {
-        $codInstrDst = Join-Path $effectiveCodexHome 'AGENTS.md'
-        $linkPlan.Add(@{ Src = (Join-Path $agentsHome 'AGENTS.md'); RelDst = if ($codexHomeCustom) { $null } else { '.codex\AGENTS.md' }; Dst = $codInstrDst; IsDir = $false })
-    }
 } elseif ($codexState.Reason -eq 'not-selected') {
-    Write-Output '[skip]    codex excluded by -Harnesses; skipping ~/.codex links.'
+    Write-Output '[skip]    codex excluded by -Harnesses; skipping ~/.codex role sync.'
 } elseif ($codexState.Reason -eq 'not-installed') {
-    Write-Output '[skip]    codex CLI not found on PATH; skipping ~/.codex links (install codex and re-run, or pass -AllHarnesses).'
+    Write-Output '[skip]    codex CLI not found on PATH; skipping ~/.codex role sync (install codex and re-run, or pass -AllHarnesses).'
 }
-$skillNames = if ($SkipHerdr) {
-    @('dispatch-brief', 'maintain-local-ai-tools')
+$skillNames = if ($effectiveSkipHerdr) {
+    @('dispatch-brief')
 } else {
-    @('dispatch-brief', 'hc', 'herdr-app', 'maintain-local-ai-tools')
+    @('dispatch-brief', 'hc', 'herdr-app')
 }
 if ($hasAgy) {
-    $linkPlan.Add(@{ Src = (Join-Path $agentsHome 'AGENTS.md'); RelDst = '.gemini\AGENTS.md'; Dst = (Join-Path $effectiveHome '.gemini\AGENTS.md'); IsDir = $false })
     foreach ($name in $skillNames) {
         if ($name -in 'hc', 'herdr-app' -and -not (Test-SkillManualReady $name)) { continue }
         $linkPlan.Add(@{ Src = (Join-Path $agentsHome "skills\$name"); RelDst = ".gemini\config\skills\$name"; Dst = (Join-Path $effectiveHome ".gemini\config\skills\$name"); IsDir = $true })
     }
 } elseif ($agyState.Reason -eq 'not-selected') {
-    Write-Output '[skip]    agy excluded by -Harnesses; skipping ~/.gemini links.'
+    Write-Output '[skip]    agy excluded by -Harnesses; skipping ~/.gemini skill links and role sync.'
 } elseif ($agyState.Reason -eq 'not-installed') {
-    Write-Output '[skip]    agy CLI not found on PATH; skipping ~/.gemini links (install agy and re-run, or pass -AllHarnesses).'
+    Write-Output '[skip]    agy CLI not found on PATH; skipping ~/.gemini skill links and role sync (install agy and re-run, or pass -AllHarnesses).'
 }
 if ($hasClaude) {
     foreach ($name in $skillNames) {
@@ -459,14 +504,12 @@ if ($hasClaude) {
         $linkPlan.Add(@{ Src = (Join-Path $agentsHome "skills\$name"); RelDst = ".claude\skills\$name"; Dst = (Join-Path $effectiveHome ".claude\skills\$name"); IsDir = $true })
     }
 } elseif ($claudeState.Reason -eq 'not-selected') {
-    Write-Output '[skip]    claude excluded by -Harnesses; skipping ~/.claude links and CLAUDE.md import.'
+    Write-Output '[skip]    claude excluded by -Harnesses; skipping ~/.claude skill links and role sync.'
 } elseif ($claudeState.Reason -eq 'not-installed') {
-    Write-Output '[skip]    claude CLI not found on PATH; skipping ~/.claude links and CLAUDE.md import (install claude and re-run, or pass -AllHarnesses).'
+    Write-Output '[skip]    claude CLI not found on PATH; skipping ~/.claude skill links and role sync (install claude and re-run, or pass -AllHarnesses).'
 }
 
 $syncTargetList = [System.Collections.Generic.List[string]]::new()
-$syncTargetList.Add('global')
-Register-PlannedDest 'file' (Join-Path $agentsHome 'AGENTS.md')
 if ($hasClaude) {
     $syncTargetList.Add('claude')
     Register-PlannedDest 'file' (Join-Path $effectiveHome '.claude\agents\tech-lead.md')
@@ -481,61 +524,92 @@ if ($hasCodex) {
 }
 if ($hasCopilot) {
     $syncTargetList.Add('copilot')
-    if ($copilotHomeValid) { Register-PlannedDest 'file' (Join-Path $effectiveCopilotHome 'agents\tech-lead.agent.md') }
+    if ($copilotHomeValid) {
+        Register-PlannedDest 'file' (Join-Path $effectiveCopilotHome 'agents\tech-lead.agent.md')
+        Register-PlannedDest 'reserved-alt' (Join-Path $effectiveCopilotHome 'agents\tech-lead.md')
+    }
 }
 $syncTargets = $syncTargetList -join ','
 $pythonExe = $null
 $syncPlanLines = @()
-$syncCommonArgs = @('--home', $effectiveHome, '--only', $syncTargets)
-if ($hasCodex -and $codexHomeCustom -and $codexHomeValid) { $syncCommonArgs += @('--codex-home', $effectiveCodexHome) }
-if ($hasCopilot -and $copilotHomeCustom -and $copilotHomeValid) { $syncCommonArgs += @('--copilot-home', $effectiveCopilotHome) }
-
-$pyCmds = @(Get-Command python -All -CommandType Application,ExternalScript -ErrorAction SilentlyContinue)
-if ($pyCmds.Count -eq 0) {
-    Add-Conflict "python (3.11+ with stdlib tomllib) is required by sync.py to generate configs for: $syncTargets"
-} else {
-    $prevNative = $PSNativeCommandUseErrorActionPreference
-    $PSNativeCommandUseErrorActionPreference = $false
-    try {
-        foreach ($cand in $pyCmds) {
+$syncCommonArgs = @()
+if ($syncTargetList.Count -gt 0) {
+    $syncCommonArgs = @('--home', $effectiveHome, '--only', $syncTargets)
+    if ($hasCodex -and $codexHomeCustom -and $codexHomeValid) {
+        $syncCommonArgs += @('--codex-home', $effectiveCodexHome)
+    } elseif ((-not $hasCodex) -and (-not $useHomeOverride) -and (-not [string]::IsNullOrEmpty($env:CODEX_HOME))) {
+        $exclCod = $env:CODEX_HOME
+        if ($exclCod -eq '~') {
+            $exclCod = $effectiveHome
+        } elseif ($exclCod -match '^~[\\/]') {
+            $exclCod = Join-Path $effectiveHome ($exclCod.Substring(2))
+        }
+        if ([IO.Path]::IsPathFullyQualified($exclCod)) {
             try {
-                & $cand.Source -B -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' *> $null
-                if ($LASTEXITCODE -eq 0) {
-                    $pythonExe = $cand.Source
-                    break
-                }
+                $syncCommonArgs += @('--codex-home', [IO.Path]::GetFullPath($exclCod))
             } catch {
-                # Try next candidate on PATH (e.g., skip Windows Store AppExecAlias stub).
+                # Ignore unresolvable excluded CODEX_HOME override.
             }
         }
-    } finally {
-        $PSNativeCommandUseErrorActionPreference = $prevNative
     }
-    if (-not $pythonExe) {
-        Add-Conflict 'Python 3.11+ with stdlib tomllib is required by sync.py (detected older or unusable python on PATH).'
-    } elseif (($hasCodex -and -not $codexHomeValid) -or ($hasCopilot -and -not $copilotHomeValid)) {
-        # Custom home conflict already recorded above.
-    } else {
-        $packagedSync = Join-Path $coreSrc 'scripts\sync.py'
-        if (-not (Test-Path -LiteralPath $packagedSync -PathType Leaf) -or (Test-IsReparse $packagedSync)) {
-            Add-Conflict "Missing packaged generator: $packagedSync"
-        } else {
-            $planArgs = @(
-                '-B', $packagedSync,
-                '--global-source', (Join-Path $coreSrc 'sources\global.md'),
-                '--tech-lead-source', (Join-Path $coreSrc 'sources\tech-lead.md')
-            ) + $syncCommonArgs + @('--plan')
-            $prevNative = $PSNativeCommandUseErrorActionPreference
-            $PSNativeCommandUseErrorActionPreference = $false
+    if ($hasCopilot -and $copilotHomeCustom -and $copilotHomeValid) {
+        $syncCommonArgs += @('--copilot-home', $effectiveCopilotHome)
+    } elseif ((-not $hasCopilot) -and (-not $useHomeOverride) -and (-not [string]::IsNullOrEmpty($env:COPILOT_HOME))) {
+        if ([IO.Path]::IsPathFullyQualified($env:COPILOT_HOME)) {
             try {
-                $planRaw = & $pythonExe @planArgs 2>&1
-                $planExit = $LASTEXITCODE
-            } finally {
-                $PSNativeCommandUseErrorActionPreference = $prevNative
+                $syncCommonArgs += @('--copilot-home', [IO.Path]::GetFullPath($env:COPILOT_HOME))
+            } catch {
+                # Ignore unresolvable excluded COPILOT_HOME override.
             }
-            $syncPlanLines = @($planRaw | ForEach-Object { "$_" } | Where-Object { $_ -ne '' })
-            if ($planExit -ne 0) {
-                Add-Conflict ("Config sync preflight failed (exit $planExit):`n" + ($syncPlanLines -join "`n"))
+        }
+    }
+
+    $pyCmds = @(Get-Command python -All -CommandType Application,ExternalScript -ErrorAction SilentlyContinue)
+    if ($pyCmds.Count -eq 0) {
+        Add-Conflict "python (3.11+ with stdlib tomllib) is required by sync.py to generate configs for: $syncTargets"
+    } else {
+        $prevNative = $PSNativeCommandUseErrorActionPreference
+        $PSNativeCommandUseErrorActionPreference = $false
+        try {
+            foreach ($cand in $pyCmds) {
+                try {
+                    & $cand.Source -B -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' *> $null
+                    if ($LASTEXITCODE -eq 0) {
+                        $pythonExe = $cand.Source
+                        break
+                    }
+                } catch {
+                    # Try next candidate on PATH (e.g., skip Windows Store AppExecAlias stub).
+                }
+            }
+        } finally {
+            $PSNativeCommandUseErrorActionPreference = $prevNative
+        }
+        if (-not $pythonExe) {
+            Add-Conflict 'Python 3.11+ with stdlib tomllib is required by sync.py (detected older or unusable python on PATH).'
+        } elseif (($hasCodex -and -not $codexHomeValid) -or ($hasCopilot -and -not $copilotHomeValid)) {
+            # Custom home conflict already recorded above.
+        } else {
+            $packagedSync = Join-Path $coreSrc 'scripts\sync.py'
+            if (-not (Test-Path -LiteralPath $packagedSync -PathType Leaf) -or (Test-IsReparse $packagedSync)) {
+                Add-Conflict "Missing packaged generator: $packagedSync"
+            } else {
+                $planArgs = @(
+                    '-B', $packagedSync,
+                    '--tech-lead-source', (Join-Path $coreSrc 'sources\tech-lead.md')
+                ) + $syncCommonArgs + @('--plan')
+                $prevNative = $PSNativeCommandUseErrorActionPreference
+                $PSNativeCommandUseErrorActionPreference = $false
+                try {
+                    $planRaw = & $pythonExe @planArgs 2>&1
+                    $planExit = $LASTEXITCODE
+                } finally {
+                    $PSNativeCommandUseErrorActionPreference = $prevNative
+                }
+                $syncPlanLines = @($planRaw | ForEach-Object { "$_" } | Where-Object { $_ -ne '' })
+                if ($planExit -ne 0) {
+                    Add-Conflict ("Config sync preflight failed (exit $planExit):`n" + ($syncPlanLines -join "`n"))
+                }
             }
         }
     }
@@ -578,56 +652,8 @@ if ($needsNewLink -and $devMode -ne 1) {
     }
 }
 
-$claudeMd = Join-Path $effectiveHome '.claude\CLAUDE.md'
-$importLine = '@~/.agents/AGENTS.md'
-$claudeAction = 'none'
-$claudeRawBytes = $null
-$claudeHasBom = $false
-if ($hasClaude -and (Test-HomeAncestors '.claude\CLAUDE.md')) {
-    Register-PlannedDest 'file' $claudeMd
-    $claudeItem = Get-Item -LiteralPath $claudeMd -Force -ErrorAction SilentlyContinue
-    if ($null -ne $claudeItem) {
-        if (($claudeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            Add-Conflict "$claudeMd is a symlink or reparse point (update its source of truth manually to include '$importLine')."
-        } elseif ($claudeItem.PSIsContainer) {
-            Add-Conflict "$claudeMd exists and is a directory."
-        } else {
-            try {
-                $claudeRawBytes = [IO.File]::ReadAllBytes($claudeMd)
-                if (($claudeRawBytes.Length -ge 2) -and (
-                    ($claudeRawBytes[0] -eq 0xFF -and $claudeRawBytes[1] -eq 0xFE) -or
-                    ($claudeRawBytes[0] -eq 0xFE -and $claudeRawBytes[1] -eq 0xFF))) {
-                    throw 'UTF-16 BOM detected'
-                }
-                if ($claudeRawBytes.Contains([byte]0)) {
-                    throw 'NUL byte detected'
-                }
-                $claudeHasBom = ($claudeRawBytes.Length -ge 3 -and $claudeRawBytes[0] -eq 0xEF -and $claudeRawBytes[1] -eq 0xBB -and $claudeRawBytes[2] -eq 0xBF)
-                $decodeSlice = if ($claudeHasBom) {
-                    if ($claudeRawBytes.Length -eq 3) { [byte[]]@() } else { $claudeRawBytes[3..($claudeRawBytes.Length - 1)] }
-                } else {
-                    $claudeRawBytes
-                }
-                $decoded = if ($decodeSlice.Length -eq 0) { '' } else { $strictUtf8.GetString($decodeSlice) }
-                $lines = $decoded -split "`r?`n"
-                if ($lines -ccontains $importLine) {
-                    $claudeAction = 'ok'
-                } elseif (($claudeItem.Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0) {
-                    Add-Conflict "$claudeMd is read-only; cannot prepend '$importLine'."
-                } else {
-                    $claudeAction = 'prepend'
-                }
-            } catch {
-                Add-Conflict "Cannot decode $claudeMd as UTF-8 ($($_.Exception.Message)). Update it manually to preserve its original encoding."
-            }
-        }
-    } else {
-        $claudeAction = 'create'
-    }
-}
-
-# Reject owner overlays that resolve to any planned write destination (H1 protection).
-foreach ($ovName in @('global.md', 'tech-lead.md')) {
+# Reject owner overlay that resolves to any planned write destination (H1 protection).
+foreach ($ovName in @('tech-lead.md')) {
     $ovPath = Join-Path $agentsHome "local\$ovName"
     $ovItem = Get-Item -LiteralPath $ovPath -Force -ErrorAction SilentlyContinue
     if ($null -ne $ovItem) {
@@ -643,7 +669,7 @@ foreach ($ovName in @('global.md', 'tech-lead.md')) {
         if ($ovResolved) {
             $ovKey = [IO.Path]::GetFullPath($ovResolved).TrimEnd('\', '/').ToLowerInvariant()
             foreach ($pe in $script:PlannedDests) {
-                if ($pe.Kind -eq 'preserved-dir' -or $pe.Kind -eq 'preserved-file') { continue }
+                if ($pe.Kind -eq 'preserved-dir' -or $pe.Kind -eq 'preserved-file' -or $pe.Kind -eq 'reserved-alt') { continue }
                 $pk = $pe.Path.ToLowerInvariant()
                 if (($ovKey -eq $pk) -or $ovKey.StartsWith("$pk\") -or $pk.StartsWith("$ovKey\")) {
                     Add-Conflict "Owner overlay $ovPath resolves to planned write destination: $($pe.Path)"
@@ -755,7 +781,7 @@ foreach ($entry in $linkPlan) {
     }
 }
 
-if (-not $SkipHerdr -and ($hasClaude -or $hasAgy)) {
+if (-not $effectiveSkipHerdr -and ($hasClaude -or $hasAgy)) {
     foreach ($name in 'hc', 'herdr-app') {
         if (-not (Test-SkillManualReady $name)) {
             Write-Warning "Skipped linking $name skill: $agentsHome\skills\$name\SKILL.md not generated yet (install $name and re-run)."
@@ -763,46 +789,9 @@ if (-not $SkipHerdr -and ($hasClaude -or $hasAgy)) {
     }
 }
 
-switch ($claudeAction) {
-    'ok' { Write-Output "[ok]      $claudeMd already imports $importLine" }
-    'prepend' {
-        Write-Action "Prepend '$importLine' to regular file $claudeMd (preserving BOM, line endings, and ACL)"
-        if (-not $DryRun) {
-            $bodyBytes = if ($claudeHasBom) {
-                if ($claudeRawBytes.Length -eq 3) { [byte[]]@() } else { $claudeRawBytes[3..($claudeRawBytes.Length - 1)] }
-            } else {
-                $claudeRawBytes
-            }
-            $bodyText = if ($bodyBytes.Length -eq 0) { '' } else { $strictUtf8.GetString($bodyBytes) }
-            $eol = if ($bodyText.Contains("`r`n")) { "`r`n" } else { "`n" }
-            $prefixBytes = $utf8NoBom.GetBytes("$importLine$eol$eol")
-            $parent = Split-Path -Parent $claudeMd
-            $tmp = Join-Path $parent ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
-            try {
-                $outStream = [IO.File]::Open($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-                try {
-                    if ($claudeHasBom) { $outStream.Write([byte[]]@(0xEF, 0xBB, 0xBF), 0, 3) }
-                    $outStream.Write($prefixBytes, 0, $prefixBytes.Length)
-                    if ($bodyBytes.Length -gt 0) { $outStream.Write($bodyBytes, 0, $bodyBytes.Length) }
-                } finally { $outStream.Dispose() }
-                [IO.File]::Replace($tmp, $claudeMd, [NullString]::Value)
-            } finally {
-                if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
-            }
-        }
-    }
-    'create' {
-        Write-Action "Create $claudeMd with '$importLine'"
-        if (-not $DryRun) {
-            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $claudeMd))
-            $bytes = $utf8NoBom.GetBytes("$importLine`n")
-            $fs = [IO.File]::Open($claudeMd, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-            try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
-        }
-    }
-}
-
-if ($DryRun) {
+if ($syncTargetList.Count -eq 0) {
+    Write-Output '[skip]    No supported harnesses detected on PATH; skipping sync.py.'
+} elseif ($DryRun) {
     foreach ($line in $syncPlanLines) {
         Write-Output "[dry-run] sync: $line"
     }
@@ -829,7 +818,7 @@ if ($DryRun) {
     Write-Output '=== Install complete ==='
 }
 Write-Output 'Next steps (see START-HERE.md):'
-$syncOnlyFlag = if ($syncTargets -eq 'global,claude,agy,codex,copilot') { '' } else { " --only $syncTargets" }
+$syncOnlyFlag = if ((-not [string]::IsNullOrEmpty($syncTargets)) -and ($syncTargets -ne 'claude,agy,codex,copilot')) { " --only $syncTargets" } else { '' }
 $syncCodexFlag = if ($hasCodex -and $codexHomeCustom) { ' --codex-home ' + (Format-PsSingleQuoted $effectiveCodexHome) } else { '' }
 $syncCopilotFlag = if ($hasCopilot -and $copilotHomeCustom) { ' --copilot-home ' + (Format-PsSingleQuoted $effectiveCopilotHome) } else { '' }
 $enabledHarnessList = [System.Collections.Generic.List[string]]::new()
@@ -839,7 +828,7 @@ if ($hasCodex) { $enabledHarnessList.Add('codex') }
 if ($hasCopilot) { $enabledHarnessList.Add('copilot') }
 $auditHarnessFlag = if ($enabledHarnessList.Count -gt 0) { ' --harnesses ' + ($enabledHarnessList -join ',') } else { '' }
 $auditHerdrFlag = ''
-if ($SkipHerdr) {
+if ($effectiveSkipHerdr) {
     $auditHerdrFlag = ' --skip-herdr'
 } elseif (-not $useHomeOverride) {
     if (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
@@ -854,10 +843,14 @@ $auditScriptDisplay = Format-PsSingleQuoted (Join-Path $agentsHome 'scripts\audi
 $repoDisplay = Format-PsSingleQuoted $repoRoot
 $syncHomeDisplay = Format-PsSingleQuoted $effectiveHome
 $localTechLeadDisplay = if ($useHomeOverride) { "$agentsHome\local\tech-lead.md" } else { '~/.agents/local/tech-lead.md' }
-$localGlobalDisplay = if ($useHomeOverride) { "$agentsHome\local\global.md" } else { '~/.agents/local/global.md' }
-Write-Output "  1. Create or update $localTechLeadDisplay (from core/templates/local-tech-lead.md.template; keep n=0 on a fresh machine or preserve earned n counts when updating) and optional $localGlobalDisplay, then run: python $syncScriptDisplay --home $syncHomeDisplay$syncCodexFlag$syncCopilotFlag$syncOnlyFlag"
-Write-Output "  2. Verify convergence with: python $auditScriptDisplay --repo $repoDisplay --home $syncHomeDisplay$auditHarnessFlag$auditHerdrFlag$syncCodexFlag$syncCopilotFlag --strict"
-if (-not $SkipHerdr) {
+if ($enabledHarnessList.Count -eq 0) {
+    Write-Output '  1. Install a supported harness CLI (claude, agy, codex, or copilot) and re-run install.ps1 (or pass -AllHarnesses).'
+    Write-Output "  2. Verify convergence with: python $auditScriptDisplay --repo $repoDisplay --home $syncHomeDisplay$auditHarnessFlag$auditHerdrFlag$syncCodexFlag$syncCopilotFlag --strict"
+} else {
+    Write-Output "  1. Create or update $localTechLeadDisplay (from core/templates/local-tech-lead.md.template; keep n=0 on a fresh machine or preserve earned n counts when updating), then run: python $syncScriptDisplay --home $syncHomeDisplay$syncCodexFlag$syncCopilotFlag$syncOnlyFlag"
+    Write-Output "  2. Verify convergence with: python $auditScriptDisplay --repo $repoDisplay --home $syncHomeDisplay$auditHarnessFlag$auditHerdrFlag$syncCodexFlag$syncCopilotFlag --strict"
+}
+if (-not $effectiveSkipHerdr) {
     $herdrCoreDisplay = if ($useHomeOverride) {
         Join-Path $effectiveHome 'AppData\Roaming\herdr-core'
     } elseif (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
@@ -877,8 +870,7 @@ if (-not $SkipHerdr) {
     } else {
         Join-Path $herdrAppDisplay 'programs.json'
     }
-    Write-Output "  3. Configure $herdrCoreDisplay\config.toml, generate templates from herdr/templates/, and merge $herdrAppProgramsDisplay."
-    Write-Output '  4. Add optional shell shortcuts (cltl / atl / ctl / cxtl) to $PROFILE (or your shell profile overlay).'
+    Write-Output "  3. Optional (see docs/advanced.md): configure $herdrCoreDisplay\config.toml, Herdr GUI templates, $herdrAppProgramsDisplay, or shell shortcuts."
 } else {
-    Write-Output '  3. Add optional shell shortcuts (cltl / atl / ctl / cxtl) to $PROFILE (or your shell profile overlay).'
+    Write-Output '  3. Optional (see docs/advanced.md): add Herdr GUI integration or shell shortcuts later.'
 }

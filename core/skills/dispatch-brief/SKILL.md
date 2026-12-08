@@ -1,13 +1,13 @@
 ---
 name: dispatch-brief
-description: Checklist for writing a brief that the Tech Lead hands to another agent (Codex, agy, Copilot worker, or Claude) — live ops, implementation, code review, design consultation, or doc fact-check. Use before every dispatch, after you pick the agent from ~/.agents/sources/tech-lead.md.
+description: Checklist for writing a brief that the Tech Lead hands to another agent (Codex, agy, Copilot worker, or Claude) — live ops, implementation, code review, design consultation, or doc fact-check. Use before every dispatch, after you pick the agent from ~/.agents/local/tech-lead.md (and the policy in ~/.agents/sources/tech-lead.md).
 ---
 
 # Dispatch Brief
 
-Before writing a brief, pick the agent and model from `~/.agents/sources/tech-lead.md` following its `Dispatch Gate`, `Before Each Dispatch`, `Audit and Implementation`, and `Shadow Trials` rules. Log dated observations in `~/.agents/local/dispatch-log.md`.
+Before writing a brief, pick the agent and model from `~/.agents/local/tech-lead.md` following the `Dispatch Gate`, `Before Each Dispatch`, `Audit and Implementation`, and `Shadow Trials` policy in `~/.agents/sources/tech-lead.md`. Log dated observations in `~/.agents/local/dispatch-log.md`.
 
-Add a lesson here when the log records a new class of brief defect. When `3 consistent samples` or one clear stop of a wrong change confirm a repeatable practice, promote durable policy to `Agent Collaboration` in `~/.agents/sources/tech-lead.md`, while keeping mandatory brief clauses in this checklist so pre-submit readback stays self-contained. Never name private hosts, private projects, or private networks in this file.
+Record machine-local lessons in `~/.agents/local/tech-lead.md` (then re-run your scoped `~/.agents/scripts/sync.py --only global,<approved-harnesses>` command, appending custom harness home flags when configured) and propose portable checklist lessons upstream in `gongyu` (`core/skills/dispatch-brief/SKILL.md`). When `3 consistent samples` or one clear stop of a wrong change confirm a repeatable portable practice, promote durable policy to `Agent Collaboration` in upstream `core/sources/tech-lead.md`, while keeping mandatory brief clauses in this checklist so pre-submit readback stays self-contained. Never edit generated files directly, and never name private hosts, private projects, or private networks in upstream files.
 
 ## Every brief
 
@@ -50,4 +50,4 @@ Add a lesson here when the log records a new class of brief defect. When `3 cons
 ## Readback
 
 - Review the brief once against this checklist before submitting it.
-- After the agent finishes, log any new brief defect in `~/.agents/local/dispatch-log.md`, and add it here if it is a new defect class.
+- After the agent finishes, log any new brief defect in `~/.agents/local/dispatch-log.md`. Record machine-specific lessons in `~/.agents/local/tech-lead.md` (then re-run your scoped `sync.py` command) and propose portable defect classes upstream in `gongyu` (`core/skills/dispatch-brief/SKILL.md`) rather than editing installed upstream skill files in place.

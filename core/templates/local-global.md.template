@@ -1,0 +1,24 @@
+# Personal Overlay
+
+<!--
+Copy or adapt this starter template to ~/.agents/local/global.md, then run:
+  python3 "$HOME/.agents/scripts/sync.py" --only global        # macOS / Linux
+  python "$HOME\.agents\scripts\sync.py" --only global         # Windows PowerShell 7
+
+Rules in this file are appended to ~/.agents/sources/global.md to generate
+read-only ~/.agents/AGENTS.md. Keep only personal, machine-specific, or team
+overrides here; upstream Gongyu upgrades never modify ~/.agents/local/.
+-->
+
+## Communication Preferences
+
+- Talk to the user in `<preferred-language>` (remove this line to keep the upstream English default).
+
+## Browser Defaults
+
+- Default browser: `<browser-name>` (profile: `<profile-name>`).
+- Keep the upstream browser safeguards (no silent profile switching, no hardcoded instance IDs, no automatic credential entry).
+
+## Machine or Team Notes (Optional)
+
+- Add local package repository rules, personal dotfiles conventions, or team-specific constraints here.

@@ -31,8 +31,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Run sync-tech-lead.py unit tests
-        run: python3 -B -m unittest -v tests/test_sync_tech_lead.py
+      - name: Run sync.py and audit.py unit tests
+        run: python3 -B -m unittest -v tests/test_sync.py tests/test_audit.py
       - name: Run isolated Bash installer tests
         run: bash tests/test_install.sh
 
@@ -44,9 +44,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Run sync-tech-lead.py unit tests
+      - name: Run sync.py and audit.py unit tests
         shell: pwsh
-        run: python -B -m unittest -v tests/test_sync_tech_lead.py
+        run: python -B -m unittest -v tests/test_sync.py tests/test_audit.py
       - name: Run isolated PowerShell installer tests
         shell: pwsh
         run: pwsh -NoProfile -File tests/test_install.ps1

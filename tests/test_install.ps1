@@ -69,9 +69,12 @@ try {
 
     # Test 2: Real apply with -Harnesses copilot,codex -SkipHerdr
     & $installer -TargetHome $home1 -Harnesses copilot,codex -SkipHerdr | Out-Null
-    Assert-True (Test-Path -LiteralPath (Join-Path $home1 '.agents\AGENTS.md') -PathType Leaf) 'AGENTS.md installed'
+    $agentsMd = Get-Item -Force -LiteralPath (Join-Path $home1 '.agents\AGENTS.md')
+    Assert-True (($null -eq $agentsMd.LinkType) -and $agentsMd.IsReadOnly) 'AGENTS.md generated read-only regular file'
+    Assert-True (Test-Path -LiteralPath (Join-Path $home1 '.agents\sources\global.md') -PathType Leaf) 'sources\global.md installed'
     Assert-True (Test-Path -LiteralPath (Join-Path $home1 '.agents\sources\tech-lead.md') -PathType Leaf) 'sources\tech-lead.md installed'
-    Assert-True (Test-Path -LiteralPath (Join-Path $home1 '.agents\scripts\sync-tech-lead.py') -PathType Leaf) 'scripts\sync-tech-lead.py installed'
+    Assert-True (Test-Path -LiteralPath (Join-Path $home1 '.agents\scripts\sync.py') -PathType Leaf) 'scripts\sync.py installed'
+    Assert-True (Test-Path -LiteralPath (Join-Path $home1 '.agents\scripts\audit.py') -PathType Leaf) 'scripts\audit.py installed'
     Assert-True (Test-Path -LiteralPath (Join-Path $home1 '.agents\local\dispatch-log.md') -PathType Leaf) 'dispatch-log.md created'
     Assert-True (Test-Path -LiteralPath (Join-Path $home1 '.agents\local\runs') -PathType Container) 'local/runs created'
     Assert-True ((Get-Item -Force -LiteralPath (Join-Path $home1 '.copilot\copilot-instructions.md')).LinkType -eq 'SymbolicLink') 'copilot AGENTS link created'
@@ -80,8 +83,8 @@ try {
     Assert-True ((Get-Item -Force -LiteralPath (Join-Path $home1 '.codex\AGENTS.md')).LinkType -eq 'SymbolicLink') 'codex AGENTS link created'
     $codTL = Get-Item -Force -LiteralPath (Join-Path $home1 '.codex\tech-lead.config.toml')
     Assert-True (($null -eq $codTL.LinkType) -and $codTL.IsReadOnly) 'codex generated read-only regular tech-lead.config.toml created'
-    & python -B (Join-Path $home1 '.agents\scripts\sync-tech-lead.py') --home $home1 --only codex,copilot --check | Out-Null
-    Assert-True ($LASTEXITCODE -eq 0) 'sync-tech-lead.py --check must pass for codex,copilot'
+    & python -B (Join-Path $home1 '.agents\scripts\sync.py') --home $home1 --only global,codex,copilot --check | Out-Null
+    Assert-True ($LASTEXITCODE -eq 0) 'sync.py --check must pass for global,codex,copilot'
     Assert-True ($null -eq (Get-Item -Force -LiteralPath (Join-Path $home1 '.claude') -ErrorAction SilentlyContinue)) 'unselected .claude must not be created'
     Assert-True ($null -eq (Get-Item -Force -LiteralPath (Join-Path $home1 '.gemini') -ErrorAction SilentlyContinue)) 'unselected .gemini must not be created'
     Assert-True ($null -eq (Get-Item -Force -LiteralPath (Join-Path $home1 '.agents\skills\hc') -ErrorAction SilentlyContinue)) '-SkipHerdr must not generate hc manual'
@@ -107,7 +110,7 @@ try {
         $out2 = & $pwshExe -NoProfile -File $installer -TargetHome $home2 -Harnesses claude,agy 2>&1 | Out-String
         Assert-True ($LASTEXITCODE -eq 0) "pwsh -File -Harnesses claude,agy failed: $out2"
     Assert-True ($out2.Contains("--home '$home2'")) '-TargetHome next-step command must preserve single-quoted --home isolation'
-    Assert-True (-not $out2.Contains('"$HOME\.agents\scripts\sync-tech-lead.py"')) '-TargetHome next-step command must not reference live $HOME'
+    Assert-True (-not $out2.Contains('"$HOME\.agents\scripts\sync.py"')) '-TargetHome next-step command must not reference live $HOME'
     } finally {
         $PSNativeCommandUseErrorActionPreference = $prevNative
     }
@@ -117,10 +120,16 @@ try {
     Assert-True (($null -eq $agyTL.LinkType) -and $agyTL.IsReadOnly) 'agy generated read-only regular tech-lead.md created'
     $claTL = Get-Item -Force -LiteralPath (Join-Path $home2 '.claude\agents\tech-lead.md')
     Assert-True (($null -eq $claTL.LinkType) -and $claTL.IsReadOnly) 'claude generated read-only regular tech-lead.md created'
-    & python -B (Join-Path $home2 '.agents\scripts\sync-tech-lead.py') --home $home2 --only claude,agy --check | Out-Null
-    Assert-True ($LASTEXITCODE -eq 0) 'sync-tech-lead.py --check must pass for claude,agy'
+    & python -B (Join-Path $home2 '.agents\scripts\sync.py') --home $home2 --only global,claude,agy --check | Out-Null
+    Assert-True ($LASTEXITCODE -eq 0) 'sync.py --check must pass for global,claude,agy'
     Assert-True ((Get-Item -Force -LiteralPath (Join-Path $home2 '.claude\skills\hc')).LinkType -eq 'SymbolicLink') 'claude hc skill linked'
     Assert-True ((Get-Item -Force -LiteralPath (Join-Path $home2 '.gemini\config\skills\herdr-app')).LinkType -eq 'SymbolicLink') 'agy herdr-app skill linked'
+    $validTlLocal = "# Machine-Local Tech Lead Bindings`n`n## Active Matrix`n`n- **Primary Tech Lead**: ``claude`` · ``test-model```n`n| Agent · model | Use | Status | n | Basis |`n| --- | --- | --- | --- | --- |`n| ``claude`` · ``test-model`` (``high``) | Tech Lead carrier | ``assigned`` | 0 | Test |`n"
+    [IO.File]::WriteAllText((Join-Path $home2 '.agents\local\tech-lead.md'), $validTlLocal, $utf8NoBom)
+    & python -B (Join-Path $home2 '.agents\scripts\sync.py') --home $home2 --only global,claude,agy | Out-Null
+    Assert-True ($LASTEXITCODE -eq 0) 'sync.py with local tech-lead overlay must succeed'
+    & python -B (Join-Path $repoRoot 'core\scripts\audit.py') --repo $repoRoot --home $home2 --harnesses claude,agy --strict | Out-Null
+    Assert-True ($LASTEXITCODE -eq 0) 'audit.py --strict must pass on converged home2'
     $expectedFullBytes = [byte[]]@(0xEF, 0xBB, 0xBF) + $utf8NoBom.GetBytes("@~/.agents/AGENTS.md`r`n`r`n" + $origBody)
     $actualFullBytes = [IO.File]::ReadAllBytes($claudeMd)
     Assert-True (Test-ByteArrayEqual $actualFullBytes $expectedFullBytes) 'CLAUDE.md full bytes (BOM, CRLF, and all trailing content) must match exactly'
@@ -232,24 +241,40 @@ try {
         $PSNativeCommandUseErrorActionPreference = $prevNative
     }
 
-    # Test 10: Upgrade retains customized sources\tech-lead.md and enforces generator parity unless -ForceCore
-    $srcCustom = Join-Path $home1 '.agents\sources\tech-lead.md'
-    [IO.File]::AppendAllText($srcCustom, "`n<!-- local-customization -->`n", $utf8NoBom)
+    # Test 10: Local overlays survive -ForceCore updates and differing upstream core files fail Phase 1 without -ForceCore
+    [IO.File]::WriteAllText((Join-Path $home1 '.agents\local\global.md'), "# Personal Overlay`n`n- Talk to the user in French.`n", $utf8NoBom)
+    [IO.File]::WriteAllText((Join-Path $home1 '.agents\local\tech-lead.md'), "# Machine-Local Tech Lead Bindings`n`n- local-customization (n=3)`n", $utf8NoBom)
     & $installer -TargetHome $home1 -Harnesses copilot,codex -SkipHerdr | Out-Null
-    Assert-True (([IO.File]::ReadAllText((Join-Path $home1 '.copilot\agents\tech-lead.agent.md'))).Contains('local-customization')) 'customized tech-lead.md must sync to copilot copy'
-    Assert-True (([IO.File]::ReadAllText((Join-Path $home1 '.codex\tech-lead.config.toml'))).Contains('local-customization')) 'customized tech-lead.md must sync to codex copy'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $home1 '.agents\AGENTS.md'))).Contains('Talk to the user in French.')) 'local\global.md must compose into AGENTS.md'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $home1 '.copilot\agents\tech-lead.agent.md'))).Contains('local-customization (n=3)')) 'local\tech-lead.md must compose into copilot copy'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $home1 '.codex\tech-lead.config.toml'))).Contains('local-customization (n=3)')) 'local\tech-lead.md must compose into codex copy'
 
-    [IO.File]::AppendAllText((Join-Path $home1 '.agents\scripts\sync-tech-lead.py'), "`n# local drift`n", $utf8NoBom)
+    [IO.File]::AppendAllText((Join-Path $home1 '.agents\skills\dispatch-brief\SKILL.md'), "`n# upstream drift`n", $utf8NoBom)
     $parityThrew = $false
     try {
         & $installer -TargetHome $home1 -Harnesses copilot,codex -SkipHerdr | Out-Null
     } catch {
         $parityThrew = $true
     }
-    Assert-True $parityThrew 'Differing installed sync-tech-lead.py must fail Phase 1 without -ForceCore'
+    Assert-True $parityThrew 'Differing upstream core file must fail Phase 1 without -ForceCore'
     & $installer -TargetHome $home1 -Harnesses copilot,codex -SkipHerdr -ForceCore | Out-Null
-    & python -B (Join-Path $home1 '.agents\scripts\sync-tech-lead.py') --home $home1 --only codex,copilot --check | Out-Null
+    Assert-True (([IO.File]::ReadAllText((Join-Path $home1 '.agents\AGENTS.md'))).Contains('Talk to the user in French.')) '-ForceCore must preserve local\global.md composition'
+    Assert-True (([IO.File]::ReadAllText((Join-Path $home1 '.copilot\agents\tech-lead.agent.md'))).Contains('local-customization (n=3)')) '-ForceCore must preserve local\tech-lead.md composition'
+    & python -B (Join-Path $home1 '.agents\scripts\sync.py') --home $home1 --only global,codex,copilot --check | Out-Null
     Assert-True ($LASTEXITCODE -eq 0) 'Post -ForceCore --check must pass'
+
+    # H1 regression: owner overlay symlinked to upstream sources\tech-lead.md must fail Phase 1 even with -ForceCore
+    $homeOv = Join-Path $scratch 'home-ov-trap'
+    [void][IO.Directory]::CreateDirectory($homeOv)
+    & $installer -TargetHome $homeOv -Harnesses codex -SkipHerdr | Out-Null
+    New-Item -ItemType SymbolicLink -Path (Join-Path $homeOv '.agents\local\tech-lead.md') -Target (Join-Path $homeOv '.agents\sources\tech-lead.md') | Out-Null
+    $ovTrapThrew = $false
+    try {
+        & $installer -TargetHome $homeOv -Harnesses codex -SkipHerdr -ForceCore | Out-Null
+    } catch {
+        $ovTrapThrew = $true
+    }
+    Assert-True $ovTrapThrew 'Owner overlay symlinked to sources\tech-lead.md must fail Phase 1 even with -ForceCore'
 
     # Test 11: Independent target file or $HOME\.agents\agents\tech-lead.md shadow aborts Phase 1 with zero writes
     $home8 = Join-Path $scratch 'home8'
@@ -365,32 +390,95 @@ try {
     Assert-True ($null -eq (Get-Item -Force -LiteralPath (Join-Path $home12 '.agents') -ErrorAction SilentlyContinue)) 'Zero .agents writes allowed in home12 after planned-path collision abort'
     Assert-True ($null -eq (Get-Item -Force -LiteralPath (Join-Path $home12 '.codex') -ErrorAction SilentlyContinue)) 'Zero .codex writes allowed in home12 after planned-path collision abort'
 
-    # Test 15: Printed follow-up command preserves literal '$' and curly apostrophe (U+2019) in custom home path when executed in PowerShell
+    # R2-M14 regression: owner overlay backed by an existing regular file under preserved local\runs must NOT be rejected
+    $ovNotes = Join-Path $homeOv '.agents\local\runs\notes'
+    [void][IO.Directory]::CreateDirectory($ovNotes)
+    $ovBack = Join-Path $ovNotes 'global-src.md'
+    [IO.File]::WriteAllText($ovBack, "# Valid overlay`n", $utf8NoBom)
+    Remove-Item -LiteralPath (Join-Path $homeOv '.agents\local\tech-lead.md') -Force
+    New-Item -ItemType SymbolicLink -Path (Join-Path $homeOv '.agents\local\global.md') -Target $ovBack | Out-Null
+    & $installer -TargetHome $homeOv -Harnesses codex -SkipHerdr -DryRun | Out-Null
+
+    # Test 15: Printed follow-up commands preserve literal '$', curly apostrophe, and redirected HERDR_APP_HOME/APPDATA (R2-H3)
     $home13 = Join-Path $scratch 'home13'
     $litCodex = Join-Path $scratch ('codex-$R3_LITERAL_NAME-' + [char]0x2019 + 'dir')
+    $customHerdrApp = Join-Path $scratch ('herdr-app-$R3_LITERAL_NAME-' + [char]0x2019 + 'dir')
+    $customAppData = Join-Path $scratch 'custom-appdata'
     [void][IO.Directory]::CreateDirectory($home13)
     [void][IO.Directory]::CreateDirectory($litCodex)
+    [void][IO.Directory]::CreateDirectory($customHerdrApp)
+    [void][IO.Directory]::CreateDirectory((Join-Path $customAppData 'herdr-core\templates'))
+    [IO.File]::WriteAllText((Join-Path $customHerdrApp 'programs.json'), '{"programs":{"bad":{"run":["copilot","--allow-tool=shell(hc send:*)"]}}}', $utf8NoBom)
     $savedUserProfile15 = $env:USERPROFILE
     $savedCodexHome15 = $env:CODEX_HOME
+    $savedHerdrApp15 = $env:HERDR_APP_HOME
+    $savedAppData15 = $env:APPDATA
     $prevNative15 = $PSNativeCommandUseErrorActionPreference
+    $savedOutEnc15 = [Console]::OutputEncoding
+    $savedInstallerEnv15 = $env:GONGYU_TEST_INSTALLER
     $PSNativeCommandUseErrorActionPreference = $false
     try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         $env:USERPROFILE = $home13
         $env:CODEX_HOME = $litCodex
-        $out15 = & $pwshExe -NoProfile -File $installer -Harnesses codex -SkipHerdr 2>&1 | Out-String
+        $env:HERDR_APP_HOME = $customHerdrApp
+        $env:APPDATA = $customAppData
+        $env:GONGYU_TEST_INSTALLER = $installer
+        $out15 = & $pwshExe -NoProfile -Command '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); & $env:GONGYU_TEST_INSTALLER -Harnesses codex' 2>&1 | Out-String
         Assert-True ($LASTEXITCODE -eq 0) "Literal-dollar CODEX_HOME install failed: $out15"
         $m15 = [regex]::Match($out15, 'then run: (python .+)$', [Text.RegularExpressions.RegexOptions]::Multiline)
-        Assert-True $m15.Success "Follow-up command missing in Test 15 output: $out15"
+        Assert-True $m15.Success "Follow-up sync command missing in Test 15 output: $out15"
         $followup15 = $m15.Groups[1].Value.Trim()
+        $m15Audit = [regex]::Match($out15, 'Verify convergence with: (python .+)$', [Text.RegularExpressions.RegexOptions]::Multiline)
+        Assert-True $m15Audit.Success "Follow-up audit command missing in Test 15 output: $out15"
+        $audit15 = $m15Audit.Groups[1].Value.Trim()
+        Assert-True ($out15.Contains((Join-Path $customHerdrApp 'programs.json'))) "Setup text must reference effective HERDR_APP_HOME\programs.json: $out15"
         $checkOut15 = & $pwshExe -NoProfile -Command "`$R3_LITERAL_NAME = 'expanded'; $followup15 --check" 2>&1 | Out-String
         Assert-True ($LASTEXITCODE -eq 0) "Printed follow-up command failed literal-dollar check ($followup15): $checkOut15"
+        $validTl15 = "# Machine-Local Tech Lead Bindings`n`n## Active Matrix`n`n- **Primary Tech Lead**: ``codex`` · ``test-model```n`n| Agent · model | Use | Status | n | Basis |`n| --- | --- | --- | --- | --- |`n| ``codex`` · ``test-model`` (``high``) | Tech Lead carrier | ``assigned`` | 0 | Test |`n"
+        [IO.File]::WriteAllText((Join-Path $home13 '.agents\local\tech-lead.md'), $validTl15, $utf8NoBom)
+        & $pwshExe -NoProfile -Command "`$R3_LITERAL_NAME = 'expanded'; $followup15" 2>&1 | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0) "Printed sync command apply failed ($followup15)"
+        & $pwshExe -NoProfile -Command "`$R3_LITERAL_NAME = 'expanded'; $audit15" 2>&1 | Out-Null
+        Assert-True ($LASTEXITCODE -ne 0) "Printed audit --strict command must fail on wildcard grant in redirected HERDR_APP_HOME ($audit15)"
+        [IO.File]::WriteAllText((Join-Path $customHerdrApp 'programs.json'), '{"programs":{"ok":{"run":["codex","--no-daemon","-p","tech-lead"]}}}', $utf8NoBom)
+        $auditOut15 = & $pwshExe -NoProfile -Command "`$R3_LITERAL_NAME = 'expanded'; $audit15" 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0) "Printed audit --strict command failed after fixing HERDR_APP_HOME ($audit15): $auditOut15"
     } finally {
+        $env:GONGYU_TEST_INSTALLER = $savedInstallerEnv15
+        [Console]::OutputEncoding = $savedOutEnc15
         $PSNativeCommandUseErrorActionPreference = $prevNative15
         $env:USERPROFILE = $savedUserProfile15
         $env:CODEX_HOME = $savedCodexHome15
+        $env:HERDR_APP_HOME = $savedHerdrApp15
+        $env:APPDATA = $savedAppData15
     }
 
-    Write-Output 'POWERSHELL INSTALLER TESTS OK (15/15 passed)'
+    # Test 16: -TargetHome (with apostrophe in path) dry-run prints TargetHome-scoped Herdr config paths instead of %APPDATA% / ~ (R4-M6 + R5-L5)
+    $altHome16 = Join-Path $scratch "owner's-home16"
+    [void][IO.Directory]::CreateDirectory($altHome16)
+    $savedInstallerEnv16 = $env:GONGYU_TEST_INSTALLER
+    $savedAltHomeEnv16 = $env:GONGYU_TEST_ALTHOME
+    $savedOutEnc16 = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $env:GONGYU_TEST_INSTALLER = $installer
+        $env:GONGYU_TEST_ALTHOME = $altHome16
+        $out16 = & $pwshExe -NoProfile -Command '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); & $env:GONGYU_TEST_INSTALLER -TargetHome $env:GONGYU_TEST_ALTHOME -Harnesses codex -DryRun' 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -eq 0) "Apostrophe TargetHome dry-run failed: $out16"
+    } finally {
+        $env:GONGYU_TEST_INSTALLER = $savedInstallerEnv16
+        $env:GONGYU_TEST_ALTHOME = $savedAltHomeEnv16
+        [Console]::OutputEncoding = $savedOutEnc16
+    }
+    $expectedCore16 = Join-Path $altHome16 'AppData\Roaming\herdr-core\config.toml'
+    $expectedApp16 = Join-Path $altHome16 '.config\herdr-app\programs.json'
+    Assert-True ($out16.Contains($expectedCore16)) "TargetHome dry-run must print TargetHome herdr-core config path ($expectedCore16): $out16"
+    Assert-True ($out16.Contains($expectedApp16)) "TargetHome dry-run must print TargetHome herdr-app programs.json path ($expectedApp16): $out16"
+    Assert-True (-not $out16.Contains('%APPDATA%')) "TargetHome dry-run must not fall back to %APPDATA%: $out16"
+    Assert-True (-not $out16.Contains('~/.config/herdr-app')) "TargetHome dry-run must not fall back to ~/.config/herdr-app: $out16"
+
+    Write-Output 'POWERSHELL INSTALLER TESTS OK (16/16 passed)'
 } finally {
     $env:PATH = $origPath
     if (Test-Path -LiteralPath $scratch) {

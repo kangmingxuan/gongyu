@@ -1,132 +1,93 @@
-# Gongyu Onboarding Guide (`START-HERE.md`)
+# Gongyu Convergence Guide (`START-HERE.md`)
 
-Hand this file to your AI coding agent inside a cloned `gongyu` repository so it can probe your installed CLIs, walk you through 4 targeted choices, install only the harnesses you approve, fill your real local model IDs, and verify the setup end to end.
+Hand this file to your AI coding agent inside a cloned or updated `gongyu` repository. One idempotent protocol handles **fresh machines**, **routine upstream updates**, and **migrations from older (`v0.1.0` / `v0.2.0`) or hand-edited setups** — keeping upstream core (`sources/`, `scripts/`, `skills/`) cleanly separated from owner/machine-local overlays (`local/`).
 
 ## Quick Start (For Humans)
 
 Open your AI coding agent inside your local `gongyu` clone and paste:
 
 ```text
-Read START-HERE.md and follow its Agent Onboarding Protocol.
-First run Phase 1 (read-only environment probe).
-Then present the 4 setup choices in Phase 2 and wait for my explicit confirmation before installing links, editing configs, or launching sessions.
+Read START-HERE.md and follow its Agent Convergence Protocol.
+First run Phase 1 (read-only audit via core/scripts/audit.py --json).
+Summarize the current host state and present only the required choices or proposed actions, then wait for my explicit confirmation before installing, editing configs, or launching sessions.
 ```
 
 ---
 
-## Agent Onboarding Protocol
+## Agent Convergence Protocol
 
-Follow Phases 1–4 in order. Never skip read-only checks, never enter credentials automatically, never write literal `<...>` placeholders into active configs or templates, and never enable low-friction permissions or delegation without explicit owner approval.
+Follow Phases 1–4 in order. Never skip read-only checks, never enter credentials automatically, never write literal `<...>` config placeholders into active configs or templates, never hand-edit generated files or `~/.agents/sources/*`, and never enable low-friction permissions or delegation without explicit owner approval.
 
-### Phase 1: Read-Only Environment Probe
+### Phase 1: Read-Only Convergence Audit
 
-Inspect the current machine without modifying any file or configuration.
+Inspect the current machine with zero disk writes using the packaged stdlib Python 3.11+ auditor (`core/scripts/audit.py`). See `docs/overlays.md` for the directory ownership contract.
 
 **macOS / Linux (Bash / zsh):**
 
 ```bash
-printf 'OS: %s (%s)\n' "$(uname -s)" "$(uname -m)"
-for cmd in claude agy codex copilot hc herdr-app mise chezmoi python3; do
-  if [ -n "${ZSH_VERSION:-}" ]; then
-    bin_path="$(whence -p "$cmd" 2>/dev/null || true)"
-  else
-    bin_path="$(type -P "$cmd" 2>/dev/null || true)"
-  fi
-  if [ -z "$bin_path" ]; then
-    printf '%-11s MISSING\n' "$cmd"
-    continue
-  fi
-  if out="$("$bin_path" --version 2>&1)"; then
-    first_line="$(printf '%s\n' "$out" | awk 'NF {print; exit}')"
-    if [ -n "$first_line" ]; then
-      printf '%-11s %s (%s)\n' "$cmd" "$bin_path" "$first_line"
-    else
-      printf '%-11s %s (version probe returned empty output)\n' "$cmd" "$bin_path"
-    fi
-  else
-    rc=$?
-    printf '%-11s %s (version probe failed, exit %d)\n' "$cmd" "$bin_path" "$rc"
-  fi
-done
-for p in "$HOME/.agents" "$HOME/.claude/CLAUDE.md" "$HOME/.claude/agents" "$HOME/.codex" "$HOME/.gemini" "$HOME/.copilot" "$HOME/.config/herdr-core" "$HOME/.config/herdr-app"; do
-  [ -e "$p" ] || [ -L "$p" ] && ls -ld "$p"
-done
+python3 core/scripts/audit.py --json
 ```
 
 **Windows (PowerShell 7):**
 
 ```powershell
-Write-Output "PowerShell: $($PSVersionTable.PSVersion)"
-$devMode = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
-Write-Output "Windows Developer Mode (AllowDevelopmentWithoutDevLicense) = $devMode"
-
-$prevNative = $PSNativeCommandUseErrorActionPreference
-$PSNativeCommandUseErrorActionPreference = $false
-try {
-    foreach ($cmd in 'claude', 'agy', 'codex', 'copilot', 'hc', 'herdr-app', 'python', 'sh.exe', 'mise', 'chezmoi') {
-        $found = Get-Command $cmd -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $found) {
-            Write-Output ("{0,-11} MISSING" -f $cmd)
-            continue
-        }
-        $fullOut = (& $found.Source --version 2>&1 | Out-String)
-        $exitCode = $LASTEXITCODE
-        $firstLine = ($fullOut -split "`r?`n" | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
-        if ($exitCode -ne 0 -or [string]::IsNullOrWhiteSpace($firstLine)) {
-            Write-Output ("{0,-11} {1} (version probe failed, exit {2})" -f $cmd, $found.Source, $exitCode)
-        } else {
-            Write-Output ("{0,-11} {1} ({2})" -f $cmd, $found.Source, $firstLine.Trim())
-        }
-    }
-} finally {
-    $PSNativeCommandUseErrorActionPreference = $prevNative
-}
-
-@(
-    "$HOME\.agents", "$HOME\.claude\CLAUDE.md", "$HOME\.claude\agents", "$HOME\.codex",
-    "$HOME\.gemini", "$HOME\.copilot", "$env:APPDATA\herdr-core", "$HOME\.config\herdr-app"
-) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object {
-    $it = Get-Item -Force -LiteralPath $_
-    "$($it.Mode) $($it.FullName) [LinkType=$($it.LinkType)]"
-}
+python core\scripts\audit.py --json
 ```
 
-Summarize the probe results in a short table (installed vs. missing CLIs, existing `~/.agents` or harness paths, and Windows Developer Mode status if on Windows).
+- Pass `--harnesses <list>` (or `--all-harnesses`), `--skip-herdr`, `--codex-home <path>`, or `--copilot-home <path>` to scope the audit to a known subset or custom harness home; without `--harnesses`, `audit.py` auto-detects installed CLIs via `PATH` only (disabling Python bytecode writes and spawning zero child processes by default). Pass `--probe-versions` only when you explicitly want `<cli> --version` output for selected CLIs.
+- When running `audit.py` outside a `gongyu` checkout (for example, from `~/.agents/scripts/audit.py`), pass `--repo <path-to-gongyu>` so upstream core parity is verified; without `--repo`, present regular upstream files that pass applicable mode checks are marked `unverified` (missing, conflicting, or wrong-mode files retain their actionable status), `--strict` always exits nonzero, and `summary.state` reports `"unverified"` once no higher-priority actionable state (`conflict`, `needs-migration`, `fresh`, `needs-update`, or `needs-onboarding`) applies.
+- If `python3` / `python` 3.11+ is missing on the machine, stop and ask the owner to install Python 3.11+ (required by `audit.py` and `sync.py`) before proceeding.
+- Summarize the audit JSON in a short table: `summary.state`, installed vs. missing CLIs, Windows Developer Mode (on Windows), upstream core parity, `~/.agents/local/{global,tech-lead}.md` status, generated target status, harness links, and any deprecated/shadow findings.
+- **Fast exit:** If `summary.state` is `"converged"` and the owner did not ask to change harnesses, models, or permissions, report that the host is already converged and **stop** (zero writes).
 
-### Phase 2: Directed Choices (Ask Once, Wait for Approval)
+### Phase 2: Branch by Audit State (Ask Once, Wait for Approval)
 
-Ask the user these 4 targeted questions and wait for explicit answers before changing any file:
+Present only the decisions required for the observed `summary.state`, and wait for explicit owner approval before changing any file:
 
-1. **Harnesses & Optional Herdr:**
-   - Which harnesses to configure (`claude`, `agy`, `codex`, `copilot`). This approved list controls every link, config edit, launcher, shortcut, and verification step.
-   - Whether to configure **Herdr** (`hc` / `herdr-app`) for persistent worker terminals.
-2. **Primary Tech Lead Harness:**
-   - Which **approved harness** (`claude`, `agy`, `codex`, or `copilot` from Choice 1) to use as primary Tech Lead on this machine (`--agent tech-lead` for `claude`, `agy`, and `copilot`; `-p tech-lead` via Codex Profile V2 for `codex`).
-   - Note that under `codex -p tech-lead`, live `hc` dispatch remains subject to Codex's global `sandbox_mode`, `approval_policy`, and `<effective Codex home>/rules/default.rules` (default `~/.codex/rules/default.rules`; do **not** widen `default.rules` to `hc run` or `hc exec`).
-3. **Optional Templates & Shell Shortcuts:**
-   - If Herdr is approved: which `<harness>-<model ID>-<effort>.md` worker templates to generate locally from `herdr/templates/*.md.template` after probing live model catalogs, and whether to merge Tech Lead entries from `herdr/programs.json.template`.
-   - Whether to add optional Tech Lead shell shortcuts (`cltl`, `atl`, `ctl`, `cxtl`) to the user's shell profile.
-4. **Permissions & Delegation Boundary (Conservative by Default — Explicit Opt-In Required):**
-   - Whether to keep **stricter default prompts** (recommended on personal machines; see `docs/permissions-and-safety.md`) or opt in to lower-friction harness settings (such as Claude `--permission-mode auto`, `agy` `--mode auto`, or macOS/Linux sandbox callback opt-ins for `hc send` and `~/.agents/local/runs`).
-   - Whether to enable the **User-granted delegation** clause in `~/.agents/sources/tech-lead.md` (disabled by default until explicitly confirmed by the machine owner).
+- **If `summary.state` is `"conflict"`:**
+  - Report every hard conflict verbatim (unsafe ancestor symlink/junction, wrong-target symlink, wildcard `shell(hc send:*)` grant in a Herdr template or `programs.json`, unreadable/BOM overlay, or destination type collision). Resolve conflicts with the owner before installing or syncing.
+- **If `summary.state` is `"needs-update"` (already on the layered `sources/` + `local/` layout):**
+  - List the exact outdated or missing upstream core files (`sources/`, `scripts/`, `skills/`), harness links, or generated outputs.
+  - Confirm the approved `--harnesses` / `-Harnesses` subset, Herdr opt-in/out (`--skip-herdr` / `-SkipHerdr`), and approval to run the installer with `--force-core` / `-ForceCore` (which updates only upstream core and re-syncs generated files — `~/.agents/local/` is never overwritten). Do **not** re-ask unchanged onboarding choices unless the owner asks to modify them.
+- **If `summary.state` is `"needs-migration"` (`v0.1.0` / `v0.2.0` mixed files, unmanaged `~/.agents/AGENTS.md`, `~/.agents/agents/tech-lead.md`, retired `sync-tech-lead.py`, old `sync-tech-lead.py` generated role files, or symlinked Tech Lead destinations):**
+  - Present a concrete inventory and migration plan and wait for explicit owner approval:
+    1. Copy every existing unmanaged, mixed, or deprecated file to a backup directory outside discovery paths (`~/.agents/local/backups/<YYYY-MM-DD>-gongyu-migration/`), including old `~/.agents/AGENTS.md`, old `~/.agents/sources/tech-lead.md` (`v0.2.0`) or `~/.agents/agents/tech-lead.md` (`v0.1.0`), and any existing generated role files carrying the retired `sync-tech-lead.py` header.
+    2. Extract personal/team global preferences from the backed-up `AGENTS.md` into `~/.agents/local/global.md` (never symlink `local/*.md` back to `~/.agents/sources/*` or any generated output; if a dotfiles manager such as `chezmoi` owns `~/.agents/AGENTS.md`, identify its source and ask the owner to point the dotfiles manager at `~/.agents/local/global.md` instead).
+    3. Extract verified `Harnesses & Capabilities`, `Active Matrix` (preserving every earned `n` count and `excluded` row, and carrying forward the established primary Tech Lead row as `` - **Primary Tech Lead**: `<harness>` · `<model>` `` inside `## Active Matrix` — append ``(`<effort>`)`` if multiple rows share the same model, and ask the owner only if the historical assignment is ambiguous), `Writing and Review Bindings`, installed Herdr templates, and any owner-approved `User-granted delegation` scope from the backed-up `tech-lead.md` into `~/.agents/local/tech-lead.md`.
+    4. Remove only the owner-approved retired paths: old unmanaged `~/.agents/AGENTS.md`, dependent instruction symlinks that would become dangling when `AGENTS.md` is removed (`~/.gemini/AGENTS.md`, `<effective Codex home>/AGENTS.md`, `<effective Copilot home>/copilot-instructions.md` — the installer recreates them cleanly), `~/.agents/agents/tech-lead.md` and empty `~/.agents/agents/`, retired `~/.agents/scripts/sync-tech-lead.py`, and old `v0.1.0` Tech Lead symlinks (including the nested `v0.1.0` Antigravity symlink `~/.gemini/config/agents/tech-lead/agent.md` and empty `~/.gemini/config/agents/tech-lead/` directory) or `v0.2.0` `sync-tech-lead.py`-generated role files (`~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, `<effective Copilot home>/agents/tech-lead.agent.md`). Re-run `audit.py --json` to verify conflicts cleared, then execute Phase 3 Step 1 (`--force-core` / `-ForceCore` if any old upstream files remain) and Phase 4.
+- **If `summary.state` is `"fresh"` or `"needs-onboarding"`:**
+  - Ask these 4 targeted choices once and wait for explicit answers:
+    1. **Harnesses & Optional Herdr:**
+       - Which harnesses to configure (`claude`, `agy`, `codex`, `copilot`). This approved list controls every link, config edit, launcher, shortcut, and verification step.
+       - Whether to configure **Herdr** (`hc` / `herdr-app`) for persistent worker terminals.
+    2. **Primary Tech Lead Harness & Model:**
+       - Which **approved harness** (`claude`, `agy`, `codex`, or `copilot` from Choice 1) and verified model row to designate as `` - **Primary Tech Lead**: `<harness>` · `<model>` `` on this machine (`--agent tech-lead` for `claude`, `agy`, and `copilot`; `-p tech-lead` via Codex Profile V2 for `codex`).
+       - Note that under `codex -p tech-lead`, live `hc` dispatch remains subject to Codex's global `sandbox_mode`, `approval_policy`, and `<effective Codex home>/rules/default.rules` (default `~/.codex/rules/default.rules`; do **not** widen `default.rules` to `hc run` or `hc exec`).
+    3. **Optional Overlays, Templates & Shell Shortcuts:**
+       - Any personal global rules to place in `~/.agents/local/global.md` (for example, conversation language or default browser profile).
+       - If Herdr is approved: which `<harness>-<model ID>-<effort>.md` worker templates to generate locally from `herdr/templates/*.md.template` after probing live model catalogs, and whether to merge Tech Lead entries from `herdr/programs.json.template`.
+       - Whether to add optional Tech Lead shell shortcuts (`cltl`, `atl`, `ctl`, `cxtl`) to the user's shell profile.
+    4. **Permissions & Delegation Boundary (Conservative by Default — Explicit Opt-In Required):**
+       - Whether to keep **stricter default prompts** (recommended on personal machines; see `docs/permissions-and-safety.md`) or opt in to lower-friction harness settings (such as Claude `--permission-mode auto`, `agy` `--mode auto`, or macOS/Linux sandbox callback opt-ins for `hc send` and `~/.agents/local/runs`).
+       - Whether to enable a **User-granted delegation** clause in `~/.agents/local/tech-lead.md` (disabled by default until explicitly confirmed by the machine owner).
 
 ### Phase 3: Execute Approved Steps
 
 #### Step 0: Verify Prerequisites (Stop on Missing Tools)
 
-- Check Phase 1 output for every approved harness (`claude`, `agy`, `codex`, `copilot`), **Python 3.11+** (`python3` on macOS/Linux, `python` on Windows, with stdlib `tomllib` required by `sync-tech-lead.py`), plus `hc` and `herdr-app` (only if Herdr is approved), plus `sh.exe` on Windows (required by `hc` templates on Windows core `0.1.23`).
-- On Windows, if new symlinks are required and Developer Mode (`AllowDevelopmentWithoutDevLicense`) is not `1`, stop and ask the owner to enable Windows Developer Mode (or use an elevated shell) before Step 1.
-- If any chosen prerequisite is `MISSING` or failed its version probe, stop before Step 1 and ask the owner either to install it from its trusted vendor source or to narrow the approved harness/Herdr list.
+- Check Phase 1 audit output for every approved harness (`claude`, `agy`, `codex`, `copilot`), **Python 3.11+** (`host.python_ok == true`, with stdlib `tomllib` required by `sync.py` and `audit.py`), plus `hc`, `herdr-app`, and Windows `sh.exe` **only if Herdr is approved** (`sh.exe` is required by `hc` templates on Windows core `0.1.23`).
+- On Windows, if new symlinks are required and `host.windows_developer_mode` is not `1`, stop and ask the owner to enable Windows Developer Mode (or use an elevated shell) before Step 1.
+- If any chosen prerequisite is missing or failed its version probe, stop before Step 1 and ask the owner either to install it from its trusted vendor source or to narrow the approved harness/Herdr list.
 
-#### Step 1: Dry-Run and Install `~/.agents` Core + Scoped Harness Links & Generated Tech Lead Configs
+#### Step 1: Dry-Run and Install Upstream Core + Harness Links + Composed Outputs
 
-Both installers run a **two-phase preflight -> apply** check (identical checks in dry-run and apply), reject destination symlinks/reparse points even with force flags, preserve existing `~/.agents/local/dispatch-log.md` and `~/.agents/local/runs/`, touch **only** the harnesses passed to `--harnesses` / `-Harnesses`, and run `~/.agents/scripts/sync-tech-lead.py` to generate read-only per-harness `tech-lead` copies (`~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, and `<effective Copilot home>/agents/tech-lead.agent.md`) from `~/.agents/sources/tech-lead.md`.
+Both installers run a **two-phase preflight -> apply** check (identical checks in dry-run and apply), reject destination symlinks/reparse points even with force flags, preserve everything under `~/.agents/local/` (overlays, `dispatch-log.md`, `runs/`), touch **only** the harnesses passed to `--harnesses` / `-Harnesses`, and run `~/.agents/scripts/sync.py` to compose read-only `~/.agents/AGENTS.md` and per-harness `tech-lead` outputs (`~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, and `<effective Copilot home>/agents/tech-lead.agent.md`).
 
 **macOS / Linux:**
 
 ```bash
 # Replace claude,codex with the approved subset of (claude, agy, codex, copilot).
-# Add --skip-herdr if the owner declined Herdr in Phase 2 Choice 1.
+# Add --skip-herdr if Herdr was declined. Add --force-core when updating existing upstream core files.
 bash ./scripts/install.sh --harnesses claude,codex --dry-run
 # Review every [dry-run], [skip], and [ok] line with the user; then apply:
 bash ./scripts/install.sh --harnesses claude,codex
@@ -136,26 +97,30 @@ bash ./scripts/install.sh --harnesses claude,codex
 
 ```powershell
 # Run in the same PowerShell 7 session; replace copilot,codex with the approved subset of (claude, agy, codex, copilot).
-# Add -SkipHerdr if the owner declined Herdr in Phase 2 Choice 1.
+# Add -SkipHerdr if Herdr was declined. Add -ForceCore when updating existing upstream core files.
 & .\scripts\install.ps1 -Harnesses copilot,codex -DryRun
 # Review every [dry-run], [skip], and [ok] line with the user; then apply:
 & .\scripts\install.ps1 -Harnesses copilot,codex
 ```
 
 - In same-session `&` calls, `-Harnesses` accepts a PowerShell array or comma-separated list. In child `pwsh -File` calls, pass one comma-separated string (for example, `-Harnesses copilot,codex`).
-- When Herdr is declined, pass `--skip-herdr` (Bash) or `-SkipHerdr` (PowerShell) on both dry-run and apply so existing `~/.agents/skills/{hc,herdr-app}` manuals are neither generated nor linked.
-- If the installer's dry-run preflight reports any conflict on an existing file or symlink, inspect and merge any local rules the user wants to keep, resolve the conflict, and re-run dry-run before applying.
+- When updating an already-converged machine to a newer `gongyu` release, pass `--force-core` (Bash) or `-ForceCore` (PowerShell) on both dry-run and apply. It updates upstream files under `~/.agents/{sources,scripts,skills}/` and generated Herdr manuals while leaving `~/.agents/local/` untouched.
+- If dry-run preflight reports any conflict, stop, inspect the conflict with the owner, resolve it, and re-run dry-run before applying.
 
-#### Step 2: Probe Live Model Catalogs, Finalize `~/.agents/sources/tech-lead.md`, and Re-Sync
+#### Step 2: Probe Live Model Catalogs, Finalize `~/.agents/local/{global,tech-lead}.md`, and Re-Sync
+
+Skip this step on routine `needs-update` runs where `~/.agents/local/tech-lead.md` is already valid and the owner requested no overlay changes.
 
 - Inspect available model IDs **only for the approved CLIs** via non-session inventory commands or CLI config inspection (do not open interactive sessions before Step 3's permission gate).
-- In `~/.agents/sources/tech-lead.md`, fill configuration placeholders (`<claude-lead-model>`, `<agy-lead-model>`, `<agy-audit-model>`, `<codex-primary-model>`, `<codex-checker-model>`, `<copilot-model>`, `<effort>`, `<assigned-or-untested>`) **only for the approved harnesses** — keep generic runtime command operands (`<dir>`, `<brief>`, `<parent_id>`, `<t>`, `<run_dir>`, `<mode>`) intact. For any unselected harness, remove its matrix row (or mark it `excluded` with basis `not configured on this machine`).
-- **Preserving the cross-family floor on single-family setups:** if the approved harnesses span only **one** model family (for example, GPT-only or Claude-only), do **not** substitute a same-family model as a cross-family checker in `Writing and Review` or `Audit and Implementation`. Mark cross-family checker slots as `unavailable (single-family host — require human review when Dispatch Gate triggers)` until a second model family is configured.
-- Mark only the owner-chosen approved Tech Lead row (`claude`, `agy`, `codex`, or `copilot`) as `assigned` and keep `n = 0` on every row so evidence is earned on this machine.
-- Apply the owner's explicit decision on **User-granted delegation** (enable only if confirmed; otherwise remove or narrow it) and remove the onboarding callout at the top of `tech-lead.md`.
-- **Re-sync generated read-only copies** after editing `~/.agents/sources/tech-lead.md` (pass `--only <approved-harnesses>` unless all four `claude,agy,codex,copilot` were approved; omitting `--only` syncs all four and creates missing harness directories):
-  - **macOS / Linux:** `python3 "$HOME/.agents/scripts/sync-tech-lead.py" --home "$HOME" --only <approved-harnesses> && python3 "$HOME/.agents/scripts/sync-tech-lead.py" --home "$HOME" --only <approved-harnesses> --check`
-  - **Windows (PowerShell 7):** `python "$HOME\.agents\scripts\sync-tech-lead.py" --home "$HOME" --only <approved-harnesses>; if ($LASTEXITCODE -eq 0) { python "$HOME\.agents\scripts\sync-tech-lead.py" --home "$HOME" --only <approved-harnesses> --check }`
+- Create or update `~/.agents/local/tech-lead.md` from `core/templates/local-tech-lead.md.template`, filling real verified model IDs, effort levels, and capabilities **only for the approved harnesses** (remove rows for unselected harnesses or mark them `excluded` with basis `not configured on this machine`).
+  - Set `` - **Primary Tech Lead**: `<harness>` · `<model>` `` (adding ``(`<effort>`)`` whenever multiple rows share the same harness and model) in `## Active Matrix` to match the owner-chosen approved Tech Lead row, and mark that row `assigned`. On a **fresh** machine, keep `n = 0` on every row so evidence is earned on this host.
+  - On a **migration**, preserve previously earned `n` counts, statuses, and bases from the backed-up `tech-lead.md`.
+  - **Preserving the cross-family floor on single-family setups:** if the approved harnesses span only **one** model family (for example, GPT-only or Claude-only), do **not** substitute a same-family model as a cross-family checker in `Writing and Review Bindings`. Mark cross-family checker slots as `unavailable (single-family host)`, treat gated tasks as pending cross-family review, and stop for explicit owner authorization before proceeding under a single-family exception until a second model family is configured.
+  - Record the owner's explicit decision on **User-granted delegation** (`DISABLED` by default; enable with exact approved scope only if confirmed by the owner).
+- If the owner wants personal global overrides (language, default browser profile, local toolchain or team notes), create or update `~/.agents/local/global.md` from `core/templates/local-global.md.template` (with zero unresolved `<...>` placeholders).
+- **Re-sync generated read-only outputs** after editing `~/.agents/local/global.md` or `~/.agents/local/tech-lead.md` (pass `--only global,<approved-harnesses>` unless all four harnesses `claude,agy,codex,copilot` were approved; omitting `--only` syncs all five targets and creates missing harness directories):
+  - **macOS / Linux:** `python3 "$HOME/.agents/scripts/sync.py" --home "$HOME" --only global,<approved-harnesses> && python3 "$HOME/.agents/scripts/sync.py" --home "$HOME" --only global,<approved-harnesses> --check`
+  - **Windows (PowerShell 7):** `python "$HOME\.agents\scripts\sync.py" --home "$HOME" --only global,<approved-harnesses>; if ($LASTEXITCODE -eq 0) { python "$HOME\.agents\scripts\sync.py" --home "$HOME" --only global,<approved-harnesses> --check }`
   - Because passing `--home` suppresses environment overrides, append custom harness flags to **both** the sync and `--check` commands whenever custom homes are configured (using absolute paths; `COPILOT_HOME` must not contain a literal `~`, because Copilot CLI does not expand `~` in `COPILOT_HOME`):
     - **macOS / Linux:** `--codex-home "$CODEX_HOME"` / `--copilot-home "$COPILOT_HOME"`
     - **Windows (PowerShell 7):** `--codex-home "$env:CODEX_HOME"` / `--copilot-home "$env:COPILOT_HOME"`
@@ -176,7 +141,7 @@ Before launching **any** session (Phase 4 verification, role discovery, smoke te
 
 #### Step 4: Configure Herdr and Generate Approved Worker Templates (ONLY if Herdr Was Approved)
 
-Skip Step 4 completely if the owner declined Herdr in Phase 2 Choice 1.
+Skip Step 4 completely if the owner declined Herdr in Phase 2 Choice 1 (or on routine `needs-update` runs with no Herdr changes).
 
 | OS | `herdr-core` config directory | `herdr-app` config directory |
 | --- | --- | --- |
@@ -187,7 +152,7 @@ Skip Step 4 completely if the owner declined Herdr in Phase 2 Choice 1.
 2. In `<herdr-app-dir>/settings.json`, leave `worktrees.directory` unset (defaults to `~/.herdr/worktrees`) or set a machine-appropriate absolute path.
 3. If approved, stage a copy of `herdr/programs.json.template`, fill verified model IDs and `<effort>`, ensure every merged `"run"` array satisfies Step 3's Effective Permission Gate, validate JSON syntax, and merge only approved entries into `<herdr-app-dir>/programs.json`.
 4. Generate each approved worker template from `herdr/templates/<harness>.md.template` (`claude.md.template`, `agy.md.template`, `codex.md.template`, `copilot.md.template`), staging **outside** `<herdr-core-dir>/templates/` first:
-   - Name each active template `<harness>-<model ID>-<effort>` (matching `<active-name>.md` and `name:` frontmatter; keep roles in `tech-lead.md` and briefs, never in template names), following four rules:
+   - Name each active template `<harness>-<model ID>-<effort>` (matching `<active-name>.md` and `name:` frontmatter; keep roles in `~/.agents/local/tech-lead.md` and briefs, never in template names), following four rules:
      1. **Provider prefix with `/`:** keep only the part after the last `/` (for example, `codex-<model>-high` for `provider/<model>`).
      2. **Colon `:` or effort already in model ID:** replace `:` with `-` for valid cross-OS filenames and do not repeat the effort.
      3. **Harness already starts model ID:** do not repeat the harness prefix.
@@ -287,14 +252,18 @@ function cxtl {
 
 ### Phase 4: Verify End to End (Scope to Approved Harnesses & Tools)
 
-Before **every** live session below, verify that the exact executable, arguments, launch directory, and all active settings sources satisfy the Step 3 Effective Permission Gate.
-
-1. **Role discovery and declared tool verification:** From an unrelated directory (and from `$HOME` itself when verifying `agy`), start each approved Tech Lead launcher (`claude --agent tech-lead`, `agy --agent tech-lead`, `copilot --agent tech-lead`, or `codex -p tech-lead`, using the exact Step 3 gate-passing command and settings) and verify **both** role discovery (`tech-lead` and `~/.agents/local/dispatch-log.md`) **and** actual declared tool availability:
-   - For **`agy --agent tech-lead`**: confirm all 9 declared native tools (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `schedule`, `search_web`, `update_steps`, `ask_question`) and any configured global MCP tools are present, while the 6 built-in subagent/swarm tools are absent — both inside a repository and from `$HOME`.
-   - For **`claude --agent tech-lead`** and **`copilot --agent tech-lead`**: confirm full native and MCP tool inheritance.
-   - For **`codex -p tech-lead`**: confirm `<effective Codex home>/tech-lead.config.toml` loads alongside base `AGENTS.md` without altering global `sandbox_mode` or `default.rules`.
-   - Start an ordinary worker without `--agent tech-lead` (or without `-p tech-lead` for Codex) and verify it does **not** load the Tech Lead role.
-2. **Smoke test:**
+1. **Deterministic disk convergence check (mandatory on every run):**
+   - **macOS / Linux:** `python3 core/scripts/audit.py --harnesses <approved-harnesses> [--skip-herdr] --strict`
+   - **Windows (PowerShell 7):** `python core\scripts\audit.py --harnesses <approved-harnesses> [--skip-herdr] --strict`
+   - Pass `--codex-home` / `--copilot-home` whenever custom harness homes are configured. Confirm exit code `0` and `state: converged`.
+2. **Role discovery and declared tool verification (mandatory on fresh installs, migrations, or changed loading routes):**
+   - Before **every** live session below, verify that the exact executable, arguments, launch directory, and all active settings sources satisfy the Step 3 Effective Permission Gate.
+   - From an unrelated directory (and from `$HOME` itself when verifying `agy`), start each approved Tech Lead launcher (`claude --agent tech-lead`, `agy --agent tech-lead`, `copilot --agent tech-lead`, or `codex -p tech-lead`, using the exact Step 3 gate-passing command and settings) and verify **both** role discovery (`tech-lead` + composed `~/.agents/local/tech-lead.md` bindings + `~/.agents/local/dispatch-log.md`) **and** actual declared tool availability:
+     - For **`agy --agent tech-lead`**: confirm all 9 declared native tools (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `schedule`, `search_web`, `update_steps`, `ask_question`) and any configured global MCP tools are present, while the 6 built-in subagent/swarm tools are absent — both inside a repository and from `$HOME`.
+     - For **`claude --agent tech-lead`** and **`copilot --agent tech-lead`**: confirm full native and MCP tool inheritance.
+     - For **`codex -p tech-lead`**: confirm `<effective Codex home>/tech-lead.config.toml` loads alongside base `AGENTS.md` without altering global `sandbox_mode` or `default.rules`.
+   - Start an ordinary worker without `--agent tech-lead` (or without `-p tech-lead` for Codex) and verify it loads the composed global rules (including `~/.agents/local/global.md` when present) and does **not** load the Tech Lead role.
+3. **Smoke test (fresh installs or Herdr changes):**
    - **If Herdr was approved (inside Herdr):**
      - **Prerequisites:** Run from an interactive terminal inside Herdr (`HC_TERMINAL_ID` / `$env:HC_TERMINAL_ID` set), with `hc` installed and `~/.agents/skills/hc/SKILL.md` present.
      - Compute the local SHA-256 of `~/.agents/skills/hc/SKILL.md`, generate a unique worker name (`smoke-<8-hex>`), and dispatch **one approved, locally verified worker** (either a direct CLI launch following `tech-lead.md` or a locally generated `<harness>-<model ID>-<effort>` template) with `--cwd ~/.agents/skills/hc` to read only `SKILL.md`, compute its SHA-256 without editing files or starting agents, and run `hc send <literal-parent-id>` as a shell command returning one line with `<worker-name>` and the 64-hex hash.

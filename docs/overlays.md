@@ -1,27 +1,34 @@
-# Layering Personal and Team Overlays
+# Ownership Model and Layering Overlays
 
-Gongyu is designed as a clean, public upstream **core**. Keep machine-specific preferences and private company or team rules in thin overlays outside this repository so you can pull upstream improvements without leaking private data or maintaining forked copies.
+Gongyu separates **upstream core**, **owner/machine-local overlays**, and **read-only generated outputs** by directory boundary under `~/.agents/`. Upstream updates replace only upstream-owned paths and re-compose generated outputs, without overwriting personal rules or machine-local Role Matrix evidence.
 
-## What Belongs Where
+## Ownership Layers Under `~/.agents/`
 
-| Layer | Location | Examples |
-| --- | --- | --- |
-| **Upstream Core (public)** | This `gongyu` repository -> installed into `~/.agents/` | `AGENTS.md`, `sources/tech-lead.md` rules, `scripts/sync-tech-lead.py`, `dispatch-brief`, `maintain-local-ai-tools`, generic `herdr/templates/*.md.template`, cross-platform installers |
-| **Machine-Local State (never shared)** | `~/.agents/local/` | `dispatch-log.md`, `runs/<YYYY-MM-DD>-<topic>/`, local Role Matrix counts (`n`), local `herdr-core/templates/<harness>-<model ID>-<effort>.md`, `herdr-app/settings.json` & `programs.json` |
-| **Personal Overlay (optional, private)** | Local edits or your personal dotfiles overlay (for example, `oh-my-devenv`) | Preferred conversation language, default browser/profile preference, personal shell shortcuts (`cltl` / `atl` / `ctl`), local sandbox opt-ins |
-| **Team / Enterprise Overlay (optional, private)** | Internal team repo or private onboarding pack | Internal MCP server configurations, corporate proxy/routing tools, managed package or PowerShell repository rules, internal VM/image setup guides, team-specific skills |
+| Layer | Paths | Owner | Update Behavior |
+| --- | --- | --- | --- |
+| **Upstream Core** | `~/.agents/sources/global.md`, `~/.agents/sources/tech-lead.md`, `~/.agents/scripts/sync.py`, `~/.agents/scripts/audit.py`, `~/.agents/skills/{dispatch-brief,maintain-local-ai-tools}/` | `gongyu` (public upstream) | Updated deterministically by `install.sh` / `install.ps1` (`--force-core` / `-ForceCore`). Never store private data or machine-specific model IDs here. |
+| **Local Binary Manuals** | `~/.agents/skills/{hc,herdr-app}/SKILL.md` | Local `hc` / `herdr-app` binaries | Optional; generated from locally installed binaries unless `--skip-herdr` or `--skip-skills-gen` is passed. |
+| **Owner / Machine-Local** | `~/.agents/local/global.md`, `~/.agents/local/tech-lead.md`, `~/.agents/local/dispatch-log.md`, `~/.agents/local/runs/` | Machine owner (never overwritten by Gongyu) | `local/global.md` holds personal/team global rules (optional); `local/tech-lead.md` holds verified harnesses, Active Matrix (`n` counts), writing/review bindings, Herdr templates, and owner-approved delegation scope. |
+| **Generated Read-Only Outputs** | `~/.agents/AGENTS.md`, `~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, `<effective Copilot home>/agents/tech-lead.agent.md` | `~/.agents/scripts/sync.py` | Composed deterministically with a `GENERATED ... by sync.py` header. On POSIX, files use mode `0400` (owner-read-only). On Windows, files set the `ReadOnly` attribute (write-protected; read access follows NTFS directory/file ACLs). `sync.py` refuses to overwrite unmanaged files or symlinks. |
 
-## Recommended Workflow for Personal Preferences
+## Composition and Precedence Rules
 
-1. Install Gongyu's core with `scripts/install.sh` or `scripts/install.ps1`.
-2. Keep machine-specific model IDs, `n` counts, and delegation choices in your installed `~/.agents/sources/tech-lead.md` (the installer preserves differing regular files unless `--force-core` / `-ForceCore` is passed), then re-run `~/.agents/scripts/sync-tech-lead.py --only <approved-harnesses>` (omit `--only` only when all four harnesses are approved; see [START-HERE.md](../START-HERE.md)) to refresh the read-only per-harness copies.
-3. Put personal shell shortcuts (`cltl`, `atl`, `ctl`) in your local shell overlay (for example, `~/.zshrc.local`, `$PROFILE`, or `~/.config/oh-my-devenv/`).
+1. **Global instructions (`~/.agents/AGENTS.md`):**
+   - Composed as `GENERATED` header + `~/.agents/sources/global.md` + (if present and non-empty) a blank line + `~/.agents/local/global.md`.
+   - Every harness loads `~/.agents/AGENTS.md` through its existing route (`@~/.agents/AGENTS.md` in `~/.claude/CLAUDE.md`, and symlinks in `~/.gemini/AGENTS.md`, `<effective Codex home>/AGENTS.md`, and `<effective Copilot home>/copilot-instructions.md`).
+   - Rules in `~/.agents/local/global.md` (`Personal Overlay`) override upstream defaults in `sources/global.md`.
+2. **Tech Lead role configs (`claude`, `agy`, `codex`, `copilot`):**
+   - Composed from the validated two-field frontmatter (`name`, `description`) and body of `~/.agents/sources/tech-lead.md` + (if present and non-empty) a blank line + `~/.agents/local/tech-lead.md`.
+   - Rendered into the four harness-specific read-only targets by `sync.py`. Ordinary worker sessions never load these files.
+3. **Zero hidden merge state:**
+   - Do not hand-edit generated files or files under `~/.agents/sources/`.
+   - After editing `~/.agents/local/global.md`, run `sync.py --only global` (plus `--check`). After editing `~/.agents/local/tech-lead.md`, run your scoped `sync.py --only global,<approved-harnesses>` command (forwarding `--codex-home` / `--copilot-home` whenever custom homes are configured), then verify with `audit.py --repo <gongyu-checkout> --harnesses <approved-harnesses> [--skip-herdr] --strict`.
 
-## Recommended Workflow for Private Team Packs
+## Personal Dotfiles and Private Team Packs
 
-When distributing Gongyu inside a company or team:
-
-1. Start from a pinned Gongyu commit or release tag for `core/`, `herdr/`, and `scripts/`.
-2. Add your internal team docs (for example, internal VM setup or internal MCP registration) as separate files alongside Gongyu's core instead of mixing internal names into upstream Gongyu files.
-3. Keep all internal host names, internal MCP server names, and internal model routes strictly inside the private team overlay.
-4. Contribute general improvements (installer fixes, cross-platform edge cases, methodology refinements, new generic harness templates) back to `gongyu`.
+- **Personal dotfiles (for example, `oh-my-devenv` / `chezmoi`):** Manage `~/.agents/local/global.md` (and optional shell shortcuts or Herdr settings) in your personal dotfiles repo instead of managing `~/.agents/AGENTS.md` directly. After your dotfiles update `~/.agents/local/global.md`, run `sync.py --only global` to refresh `~/.agents/AGENTS.md`.
+- **Private team or enterprise packs:** Keep internal MCP server guides, corporate proxy/routing rules, managed package repository rules, and team-specific skills in a private repository. Append team rules in `~/.agents/local/global.md` (or load private skills alongside `~/.agents/skills/`) without committing private details to `gongyu`.
+- **Upgrading Gongyu upstream:**
+  1. Pull the latest `gongyu` revision and run `python3 core/scripts/audit.py --harnesses <approved-harnesses> [--skip-herdr] --json` (or `python core\scripts\audit.py ... --json` on Windows) to inspect drift with zero writes.
+  2. Preview with `install.sh --harnesses <approved-harnesses> [--skip-herdr] --force-core --dry-run` / `install.ps1 -Harnesses <approved-harnesses> [-SkipHerdr] -ForceCore -DryRun`.
+  3. Apply with the same scoped flags (`--force-core` / `-ForceCore`). Upstream `sources/`, `scripts/`, and `skills/` update cleanly while `~/.agents/local/` stays untouched, and `sync.py` regenerates `AGENTS.md` and only your approved Tech Lead configs automatically.

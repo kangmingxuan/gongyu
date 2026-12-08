@@ -4,6 +4,7 @@
 
 - The user's instructions and the current task take precedence over these personal defaults.
 - Project guidance specializes these defaults for that project. Project guidance includes the nearest `AGENTS.md`, project-local docs, and repository conventions.
+- Personal or machine-local rules in the `Personal Overlay` section below (sourced from `~/.agents/local/global.md`) override the portable defaults in this document.
 - Skills supply workflows and domain knowledge. Skills do not override user intent or project requirements.
 
 ## Writing Style
@@ -16,7 +17,7 @@ Base all writing on ASD-STE100. The percentages below are approximate style targ
 
 ## Communication
 
-- Talk to the user in English (American spelling).
+- Talk to the user in the language specified in your Personal Overlay, or English (American spelling) by default.
 - Write artifacts in the repository or task language. Artifacts include code, docs, config, commits, issues, and PRs. If no language is specified, use English with American spelling.
 - Prefer actions, validation results, blockers, risks, and next steps over broad recommendation memos.
 - If critical information is missing, say exactly what is missing or ask for it. Do not invent facts.
@@ -165,6 +166,6 @@ All commits and PRs:
 - In a decision record, report, or result file, name who made each decision. When a delegating agent decided within a scope the user approved, record both the agent and that scope. Record a decision as the user's only when the user made it.
 - When a delegating agent decides to continue or gives its own follow-up direction, record that agent as the decision-maker. When the prompt relays a decision, record who made the decision and who relayed it. Record any user approval and its scope separately.
 - Keep durable instructions at the narrowest scope that fits:
-  - Put personal defaults here. Do not copy command manuals, project-specific workflows, or temporary troubleshooting notes into this file.
+  - Put personal preferences and machine-specific defaults in `~/.agents/local/global.md` (then run `sync.py --only global` to regenerate `~/.agents/AGENTS.md` without touching Tech Lead targets). Do not edit generated `~/.agents/AGENTS.md` or upstream `~/.agents/sources/global.md` directly.
   - Put repository conventions in the nearest project `AGENTS.md`.
   - Put repeatable workflows in skills. For a recurring workflow, prefer a skill that agents can use over a memo written only for humans.

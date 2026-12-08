@@ -25,12 +25,11 @@ Choose a **second model family** when the first worker's assumptions matter. A G
 
 ## 3. One Source of Truth and Separate Roles
 
-- Store portable global defaults in `~/.agents/AGENTS.md`.
-- Store Tech Lead dispatch, review, and approval rules in one canonical editable source: `~/.agents/sources/tech-lead.md` (kept outside `~/.agents/agents/` so `agy --agent tech-lead` is never shadowed by workspace discovery when launched from `$HOME`).
-- Generate read-only per-harness copies with `~/.agents/scripts/sync-tech-lead.py` (Python 3.11+): `~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, and `<effective Copilot home>/agents/tech-lead.agent.md`.
+- Separate upstream portable policy (`~/.agents/sources/global.md` and `~/.agents/sources/tech-lead.md`) from owner/machine-local overlays (`~/.agents/local/global.md` and `~/.agents/local/tech-lead.md`) so upstream upgrades never overwrite personal preferences or earned local evidence.
+- Generate read-only outputs deterministically with `~/.agents/scripts/sync.py` (Python 3.11+): `~/.agents/AGENTS.md` (shared global instructions), `~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, and `<effective Copilot home>/agents/tech-lead.agent.md` (kept outside `~/.agents/agents/` so `agy --agent tech-lead` is never shadowed by workspace discovery when launched from `$HOME`).
 - Load the Tech Lead role **only** explicitly via `--agent tech-lead` (`claude`, `agy`, `copilot`) or `-p tech-lead` (`codex`).
 - Start workers in their ordinary default role and pass their exact scope, allowed writes, stop conditions, and callback in the task brief. Workers must not inherit orchestration or approval authority.
-- Keep portable skills under `~/.agents/skills/` and machine-local evidence (`dispatch-log.md`, `runs/<YYYY-MM-DD>-<topic>/`) under `~/.agents/local/`. Share the portable rules; keep every machine's logs and run evidence local.
+- Keep portable skills under `~/.agents/skills/` and machine-local state (`global.md`, `tech-lead.md`, `dispatch-log.md`, `runs/<YYYY-MM-DD>-<topic>/`) under `~/.agents/local/`. Share the portable rules; keep every machine's overlays, logs, and run evidence local.
 
 ## 4. Dispatch and Review by Consequence
 
@@ -55,7 +54,7 @@ Additional stop rules:
 
 ## 5. Evidence-Based Role Matrix and Shadow Trials
 
-Maintain a local **Role Matrix** in `~/.agents/sources/tech-lead.md` (and re-run `sync-tech-lead.py --only <approved-harnesses>` after edits, omitting `--only` only when all four harnesses are approved) keyed by harness, model, and use (`untested`, `trial`, `assigned`, `excluded`) backed by an append-only `~/.agents/local/dispatch-log.md`:
+Maintain a local **Role Matrix** in `~/.agents/local/tech-lead.md` (and re-run `sync.py --only global,<approved-harnesses>` after edits, omitting `--only` only when all four harnesses are approved) keyed by harness, model, and use (`untested`, `trial`, `assigned`, `excluded`) backed by an append-only `~/.agents/local/dispatch-log.md`:
 
 - Start every new machine at **`n = 0`** so assignments reflect actual local routes and tool versions.
 - Record submit time, completion time, elapsed duration, and outcome after every dispatch.

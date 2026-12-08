@@ -1,0 +1,52 @@
+# Machine-Local Tech Lead Bindings
+
+<!--
+Copy or adapt this starter template to ~/.agents/local/tech-lead.md after
+probing your installed CLIs and live model catalogs (START-HERE.md Step 2).
+Replace every <...> placeholder before syncing; keep n = 0 on a fresh machine
+so evidence is earned locally (preserve earned n counts when migrating).
+Then run your scoped sync command (append --codex-home / --copilot-home
+whenever custom harness homes are configured):
+  python3 "$HOME/.agents/scripts/sync.py" --home "$HOME" --only global,<approved-targets>
+  python "$HOME\.agents\scripts\sync.py" --home "$HOME" --only global,<approved-targets>
+
+Gongyu composes ~/.agents/sources/tech-lead.md + this file into read-only
+per-harness Tech Lead configs and never overwrites ~/.agents/local/.
+-->
+
+## Harnesses & Capabilities
+
+Verify each installed harness's active authentication, model catalog, and live tool availability on this machine:
+
+| Harness | Tech Lead Capable | Capabilities & Constraints (Verified Locally) |
+| --- | --- | --- |
+| `claude` | Yes (`--agent tech-lead`) | Record verified web tools, configured MCPs, and outside-cwd read rules |
+| `agy` | Yes (`--agent tech-lead`) | Record verified batch tools, configured MCPs, web search availability, and effective permission settings |
+| `codex` | Yes (`-p tech-lead`) | Record verified `--no-daemon`, `web_search`, and sandbox/exec-policy settings on this OS |
+| `copilot` | Yes (`--agent tech-lead`) | Record verified web/browser tools, MCPs, and `--add-dir` / `--allow-tool` path rules (never rely on bare `copilot` without explicit `--model`) |
+
+## Active Matrix
+
+- **Primary Tech Lead**: `<primary-harness>` · `<primary-model>`
+
+Choose one approved Tech Lead row (`claude`, `agy`, `codex`, or `copilot`) as primary (`assigned`) after owner confirmation. Keep all worker rows `untested` (`n = 0`) until local evidence is collected in `~/.agents/local/dispatch-log.md`:
+
+| Agent · model | Use | Status | n | Basis |
+| --- | --- | --- | --- | --- |
+| `claude` · `<claude-lead-model>` (`<effort>`) | Tech Lead carrier, planning, human-facing polish, architectural & cross-family review | `<assigned-or-untested>` | 0 | Verified local Claude CLI catalog |
+| `agy` · `<agy-lead-model>` (`<effort>`) | Tech Lead carrier, planning, cross-family review | `<assigned-or-untested>` | 0 | Verified local Antigravity CLI catalog |
+| `agy` · `<agy-audit-model>` (`<effort>`) | Long-horizon deep audits, paired co-review, codebase verification, RCA, escalation | `untested` | 0 | Verified local deep-audit Gemini model |
+| `codex` · `<codex-primary-model>` (`<effort>`) | Primary GPT implementation, fact-bound drafting, cross-family review, deep RCA & security audits, or optional Tech Lead (`-p tech-lead`) | `<assigned-or-untested>` | 0 | Verified local Codex CLI catalog |
+| `codex` · `<codex-checker-model>` (`<effort>`) | Doc fact-checking (second GPT model), routine implementation candidate & shadow vs primary Codex | `untested` | 0 | Verified local fast/accurate GPT checker model |
+| `copilot` · `<copilot-model>` (`<effort>`) | Alternate Tech Lead, cross-family worker, web/browser tasks, or quota-overflow fallback | `<assigned-or-untested>` | 0 | Verified local Copilot CLI model picker |
+
+## Writing and Review Bindings
+
+- **Primary drafting model**: `codex` · `<codex-primary-model>`
+- **Primary doc fact-checker (when Tech Lead is non-GPT)**: `codex` · `<codex-checker-model>`
+- **Cross-family checker (when Tech Lead is GPT)**: `<claude-or-agy-checker-model>`
+
+## Local Herdr Templates & Delegation
+
+- **Installed templates**: list local `<harness>-<model ID>-<effort>` templates installed under your Herdr templates directory (or state `None — Herdr not enabled`).
+- **User-granted delegation**: `DISABLED` (default). Keep disabled unless the machine owner explicitly opts in during onboarding; if explicitly approved by the owner, replace this bullet with the exact approved scope (for example: one-time folder trust, worktree repo writes, and local shell commands via `hc keys <t> ...` after reading the screen with `hc read <t>`, while still stopping for human approval on live hosts, credentials, pushes, or irreversible/out-of-scope actions).

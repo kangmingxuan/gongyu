@@ -432,6 +432,7 @@ check_planned_collisions() {
 
 is_mode_0755() {
   local mode
+  # shellcheck disable=SC2012
   mode="$(ls -ld -- "$1" 2>/dev/null | awk '{print substr($1, 1, 10)}')"
   [[ "$mode" == "-rwxr-xr-x" ]]
 }
@@ -783,8 +784,8 @@ if [[ "$HAS_CODEX" -eq 1 ]]; then
       raw_codex_home="$CODEX_HOME"
       if [[ "$raw_codex_home" == "~" ]]; then
         raw_codex_home="$HOME"
-      elif [[ "$raw_codex_home" == "~/"* ]]; then
-        raw_codex_home="$HOME/${raw_codex_home#"~/"}"
+      elif [[ "$raw_codex_home" == \~/* ]]; then
+        raw_codex_home="$HOME/${raw_codex_home#\~/}"
       fi
       if ! normalize_abs_path "$raw_codex_home"; then
         record_conflict "CODEX_HOME must be a normalized absolute path without '.', '..', or root '/' (got '$CODEX_HOME')."
@@ -930,7 +931,7 @@ for rel in "${CORE_FILES[@]}"; do
       if [[ "$rel" == "scripts/sync-tech-lead.py" ]] && ! is_mode_0755 "$dst"; then
         log_action "Set mode 0755 on $dst"
         if [[ "$DRY_RUN" -eq 0 ]]; then
-          chmod 0755 -- "$dst"
+          chmod 0755 "$dst"
         fi
       else
         printf '[ok]      %s (already matches)\n' "$dst"
@@ -950,7 +951,7 @@ for rel in "${CORE_FILES[@]}"; do
     tmp="$(mktemp "$(dirname -- "$dst")/.install.XXXXXX")"
     cp -- "$src" "$tmp"
     if [[ "$rel" == "scripts/sync-tech-lead.py" ]]; then
-      chmod 0755 -- "$tmp"
+      chmod 0755 "$tmp"
     fi
     mv -f -- "$tmp" "$dst"
   fi

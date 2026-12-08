@@ -12,7 +12,7 @@ bash -n "$INSTALLER"
 SCRATCH="$(mktemp -d)"
 SCRATCH="$(CDPATH='' cd -P -- "$SCRATCH" && pwd -P)"
 cleanup() {
-  chmod -R u+w -- "$SCRATCH" 2>/dev/null || true
+  chmod -R u+w "$SCRATCH" 2>/dev/null || true
   rm -rf -- "$SCRATCH"
 }
 trap cleanup EXIT
@@ -218,8 +218,9 @@ fi
 
 # Test 12: Identical non-0755 sync-tech-lead.py (both 0644 and 0700) gets exact mode 0755 restored on rerun
 for bad_mode in 0644 0700; do
-  chmod "$bad_mode" -- "$HOME1/.agents/scripts/sync-tech-lead.py"
+  chmod "$bad_mode" "$HOME1/.agents/scripts/sync-tech-lead.py"
   HOME="$HOME1" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot,codex --skip-herdr >/dev/null
+  # shellcheck disable=SC2012
   got_mode="$(ls -ld -- "$HOME1/.agents/scripts/sync-tech-lead.py" | awk '{print substr($1, 1, 10)}')"
   [[ "$got_mode" == "-rwxr-xr-x" ]] || fail "expected exact 0755 after chmod $bad_mode, got $got_mode"
 done
@@ -241,20 +242,20 @@ if [[ "$(id -u)" -ne 0 ]]; then
   HOME10="$SCRATCH/home10"
   RO_CODEX="$SCRATCH/ro-codex"
   mkdir -p -- "$HOME10" "$RO_CODEX"
-  chmod 0555 -- "$RO_CODEX"
+  chmod 0555 "$RO_CODEX"
   if [[ ! -w "$RO_CODEX" ]]; then
     if HOME="$HOME10" CODEX_HOME="$RO_CODEX" PATH="$TEST_PATH" bash "$INSTALLER" --all-harnesses --skip-herdr --dry-run >/dev/null 2>&1; then
-      chmod 0755 -- "$RO_CODEX"
+      chmod 0755 "$RO_CODEX"
       fail "dry-run must fail on unwritable 0555 CODEX_HOME"
     fi
     if HOME="$HOME10" CODEX_HOME="$RO_CODEX" PATH="$TEST_PATH" bash "$INSTALLER" --all-harnesses --skip-herdr >/dev/null 2>&1; then
-      chmod 0755 -- "$RO_CODEX"
+      chmod 0755 "$RO_CODEX"
       fail "apply must fail on unwritable 0555 CODEX_HOME"
     fi
-    chmod 0755 -- "$RO_CODEX"
+    chmod 0755 "$RO_CODEX"
     [[ -z "$(ls -A "$HOME10")" ]] || fail "zero writes allowed in HOME10 after unwritable CODEX_HOME preflight abort"
   else
-    chmod 0755 -- "$RO_CODEX"
+    chmod 0755 "$RO_CODEX"
   fi
 fi
 

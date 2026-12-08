@@ -16,6 +16,11 @@
       "name": "Copilot (Tech Lead)",
       "icon": "icons/copilot.svg",
       "run": ["copilot", "--agent", "tech-lead", "--model", "<copilot-lead-model>", "--reasoning-effort", "<effort>"]
+    },
+    "codex-tech-lead": {
+      "name": "Codex (Tech Lead)",
+      "icon": "icons/codex.svg",
+      "run": ["codex", "--no-daemon", "-p", "tech-lead", "-m", "<codex-primary-model>", "-c", "model_reasoning_effort=<effort>"]
     }
   }
 }

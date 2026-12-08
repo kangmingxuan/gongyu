@@ -85,6 +85,10 @@ if [[ -z "${HOME:-}" || "$HOME" != /* ]]; then
   echo "ERROR: HOME must be a non-empty absolute path (got '${HOME:-}')." >&2
   exit 1
 fi
+if [[ "$HOME" == *$'\n'* || "$HOME" == *$'\r'* ]]; then
+  echo "ERROR: HOME must not contain newline or carriage-return characters." >&2
+  exit 1
+fi
 # Walk every ancestor segment of HOME (rejecting '.', '..', symlinks, and non-directories; safe with spaces/globs)
 _home_cur=""
 _home_rest="${HOME#/}"
@@ -264,7 +268,8 @@ resolve_harness() {
 
 CORE_FILES=(
   "AGENTS.md"
-  "agents/tech-lead.md"
+  "sources/tech-lead.md"
+  "scripts/sync-tech-lead.py"
   "skills/dispatch-brief/SKILL.md"
   "skills/maintain-local-ai-tools/SKILL.md"
 )
@@ -333,17 +338,199 @@ skill_manual_ready() {
   return 1
 }
 
+HOME_CASE_INSENSITIVE=0
+_home_upper="$(printf '%s' "$HOME" | tr '[:lower:]' '[:upper:]')"
+_home_lower="$(printf '%s' "$HOME" | tr '[:upper:]' '[:lower:]')"
+if [[ "$_home_upper" != "$_home_lower" ]]; then
+  if [[ "$HOME" != "$_home_upper" && -d "$_home_upper" && "$HOME" -ef "$_home_upper" ]] || \
+     [[ "$HOME" != "$_home_lower" && -d "$_home_lower" && "$HOME" -ef "$_home_lower" ]]; then
+    HOME_CASE_INSENSITIVE=1
+  fi
+fi
+
+path_key() {
+  local p="$1"
+  if command -v cygpath >/dev/null 2>&1; then
+    p="$(cygpath -m "$p" 2>/dev/null || printf '%s' "$p")"
+  fi
+  if [[ "$HOME_CASE_INSENSITIVE" -eq 1 ]]; then
+    printf '%s' "$p" | tr '[:upper:]' '[:lower:]'
+  else
+    printf '%s' "$p"
+  fi
+}
+
+sh_quote() {
+  printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+NORMALIZED_PATH=""
+normalize_abs_path() {
+  local raw="$1"
+  NORMALIZED_PATH=""
+  if [[ "$raw" != /* ]]; then
+    return 1
+  fi
+  local p="$raw"
+  while [[ "$p" == *"//"* ]]; do
+    p="${p//"//"/"/"}"
+  done
+  p="${p%/}"
+  if [[ -z "$p" ]]; then
+    return 1
+  fi
+  local rest="${p#/}"
+  local seg
+  while [[ -n "$rest" ]]; do
+    if [[ "$rest" == */* ]]; then
+      seg="${rest%%/*}"
+      rest="${rest#*/}"
+    else
+      seg="$rest"
+      rest=""
+    fi
+    if [[ "$seg" == "." || "$seg" == ".." ]]; then
+      return 1
+    fi
+  done
+  NORMALIZED_PATH="$p"
+  return 0
+}
+
+PLANNED_DESTS=()
+register_planned_dest() {
+  local _kind="$1"
+  local abs_path="$2"
+  if normalize_abs_path "$abs_path"; then
+    local key
+    key="$(path_key "$NORMALIZED_PATH")"
+    PLANNED_DESTS+=("${key}|${NORMALIZED_PATH}")
+  fi
+}
+
+check_planned_collisions() {
+  local count="${#PLANNED_DESTS[@]}"
+  local i j e1 e2 k1 p1 k2 p2
+  for ((i = 0; i < count; i++)); do
+    e1="${PLANNED_DESTS[$i]}"
+    k1="${e1%%|*}"
+    p1="${e1#*|}"
+    for ((j = i + 1; j < count; j++)); do
+      e2="${PLANNED_DESTS[$j]}"
+      k2="${e2%%|*}"
+      p2="${e2#*|}"
+      if [[ "$k1" == "$k2" ]]; then
+        record_conflict "Conflicting planned destinations overlap at: $p1"
+      elif [[ "$k2" == "$k1/"* ]]; then
+        record_conflict "Planned destination conflicts with nested path: $p1 vs $p2"
+      elif [[ "$k1" == "$k2/"* ]]; then
+        record_conflict "Planned destination conflicts with nested path: $p2 vs $p1"
+      fi
+    done
+  done
+}
+
+is_mode_0755() {
+  local mode
+  mode="$(ls -ld -- "$1" 2>/dev/null | awk '{print substr($1, 1, 10)}')"
+  [[ "$mode" == "-rwxr-xr-x" ]]
+}
+
+is_darwin_sys_symlink() {
+  local p="$1"
+  [[ "$(uname -s)" == "Darwin" ]] || return 1
+  case "$p" in
+    /var|/tmp|/etc)
+      [[ "$(readlink "$p" 2>/dev/null || true)" == "private/${p#/}" ]]
+      return $?
+      ;;
+  esac
+  return 1
+}
+
+check_abs_ancestors() {
+  local abs_path="$1"
+  local need_writable="${2:-}"
+  if [[ "$abs_path" == "$HOME/"* ]]; then
+    check_home_ancestors "${abs_path#"$HOME/"}" "$need_writable"
+    return 0
+  fi
+  ANCESTORS_OK=1
+  if [[ "$abs_path" != /* ]]; then
+    ANCESTORS_OK=0
+    record_conflict "Expected absolute destination path (got '$abs_path')."
+    return 0
+  fi
+  local dir_part
+  dir_part="$(dirname -- "$abs_path")"
+  local cur=""
+  local nearest_existing="/"
+  local rest="${dir_part#/}"
+  local seg
+  while [[ -n "$rest" ]]; do
+    if [[ "$rest" == */* ]]; then
+      seg="${rest%%/*}"
+      rest="${rest#*/}"
+    else
+      seg="$rest"
+      rest=""
+    fi
+    [[ -z "$seg" ]] && continue
+    if [[ "$seg" == "." || "$seg" == ".." ]]; then
+      ANCESTORS_OK=0
+      record_conflict "Unsafe relative segment in path: $abs_path"
+      return 0
+    fi
+    cur="${cur}/${seg}"
+    if [[ -L "$cur" ]]; then
+      if is_darwin_sys_symlink "$cur"; then
+        nearest_existing="$cur"
+        continue
+      fi
+      ANCESTORS_OK=0
+      if [[ "$SEEN_BAD_ANCESTORS" != *"|$cur|"* ]]; then
+        SEEN_BAD_ANCESTORS="${SEEN_BAD_ANCESTORS}${cur}|"
+        record_conflict "Unsafe parent directory (symlink): $cur"
+      fi
+      return 0
+    elif [[ -e "$cur" && ! -d "$cur" ]]; then
+      ANCESTORS_OK=0
+      if [[ "$SEEN_BAD_ANCESTORS" != *"|$cur|"* ]]; then
+        SEEN_BAD_ANCESTORS="${SEEN_BAD_ANCESTORS}${cur}|"
+        record_conflict "Unsafe parent directory (non-directory): $cur"
+      fi
+      return 0
+    fi
+    if [[ -d "$cur" ]]; then
+      nearest_existing="$cur"
+    fi
+  done
+  if [[ "$need_writable" == "writable" && ( ! -w "$nearest_existing" || ! -x "$nearest_existing" ) ]]; then
+    ANCESTORS_OK=0
+    if [[ "$SEEN_UNWRITABLE_PARENTS" != *"|$nearest_existing|"* ]]; then
+      SEEN_UNWRITABLE_PARENTS="${SEEN_UNWRITABLE_PARENTS}${nearest_existing}|"
+      record_conflict "Parent directory is not writable and searchable (need +wx): $nearest_existing"
+    fi
+  fi
+  return 0
+}
+
 check_core_target() {
   local rel="$1"
   local src="$CORE_SRC/$rel"
   local dst="$AGENTS_HOME/$rel"
+  register_planned_dest "file" "$dst"
   if [[ ! -f "$src" || -L "$src" ]]; then
     record_conflict "Missing or invalid source file in repo: $src"
     return 0
   fi
   local need_w="writable"
   if [[ -f "$dst" && ! -L "$dst" ]]; then
-    if cmp -s -- "$src" "$dst" || [[ "$FORCE_CORE" -eq 0 ]]; then
+    if cmp -s -- "$src" "$dst"; then
+      if [[ "$rel" != "scripts/sync-tech-lead.py" ]] || is_mode_0755 "$dst"; then
+        need_w=""
+      fi
+    elif [[ "$FORCE_CORE" -eq 0 ]]; then
       need_w=""
     fi
   fi
@@ -355,6 +542,8 @@ check_core_target() {
     record_conflict "Destination exists and is not a regular file: $dst"
   elif [[ -f "$dst" && ! -r "$dst" ]]; then
     record_conflict "Destination is not readable: $dst"
+  elif [[ "$rel" == "scripts/sync-tech-lead.py" && -f "$dst" && "$FORCE_CORE" -eq 0 ]] && ! cmp -s -- "$src" "$dst"; then
+    record_conflict "Existing $dst differs from packaged core/scripts/sync-tech-lead.py (reconcile manually or re-run with --force-core so Phase 1 and Phase 2 use identical generator bytes)."
   fi
 }
 
@@ -365,6 +554,7 @@ check_generated_skill_target() {
   [[ "$ready" -eq 0 ]] && return 0
   local rel="skills/$tool/SKILL.md"
   local dst="$AGENTS_HOME/$rel"
+  register_planned_dest "file" "$dst"
   local need_w="writable"
   if [[ -f "$dst" && ! -L "$dst" ]] && printf '%s\n' "$content" | cmp -s -- - "$dst"; then
     need_w=""
@@ -388,9 +578,19 @@ check_generated_skill_target() {
 
 check_symlink_target() {
   local src="$1"
-  local rel_dst="$2"
+  local dst_arg="$2"
   local expected_kind="$3" # file or dir
-  local dst="$HOME/$rel_dst"
+  local dst
+  if [[ "$dst_arg" == /* ]]; then
+    dst="$dst_arg"
+  else
+    dst="$HOME/$dst_arg"
+  fi
+  register_planned_dest "$expected_kind" "$dst"
+  if [[ "$dst" == "$src" ]]; then
+    record_conflict "Symlink destination overlaps its own source: $dst"
+    return 0
+  fi
   local need_w="writable"
   if [[ -L "$dst" ]]; then
     local kind_ok=0
@@ -403,7 +603,11 @@ check_symlink_target() {
       need_w=""
     fi
   fi
-  check_home_ancestors "$rel_dst" "$need_w"
+  if [[ "$dst_arg" == /* ]]; then
+    check_abs_ancestors "$dst" "$need_w"
+  else
+    check_home_ancestors "$dst_arg" "$need_w"
+  fi
   [[ "$ANCESTORS_OK" -eq 0 ]] && return 0
   if [[ -L "$dst" ]]; then
     local kind_ok=0
@@ -427,6 +631,7 @@ CLAUDE_HAS_BOM=0
 CLAUDE_USE_CRLF=0
 
 check_claude_import() {
+  register_planned_dest "file" "$CLAUDE_MD"
   check_home_ancestors ".claude/CLAUDE.md"
   [[ "$ANCESTORS_OK" -eq 0 ]] && return 0
   if [[ -L "$CLAUDE_MD" ]]; then
@@ -502,6 +707,7 @@ for rel in "${CORE_FILES[@]}"; do
 done
 
 local_runs_need_w=""
+register_planned_dest "dir" "$AGENTS_HOME/local/runs"
 [[ ! -d "$AGENTS_HOME/local/runs" ]] && local_runs_need_w="writable"
 check_home_ancestors ".agents/local/runs/placeholder" "$local_runs_need_w"
 if [[ "$ANCESTORS_OK" -eq 1 ]]; then
@@ -511,6 +717,7 @@ if [[ "$ANCESTORS_OK" -eq 1 ]]; then
 fi
 
 local_log_need_w=""
+register_planned_dest "file" "$AGENTS_HOME/local/dispatch-log.md"
 [[ ! -f "$AGENTS_HOME/local/dispatch-log.md" ]] && local_log_need_w="writable"
 check_home_ancestors ".agents/local/dispatch-log.md" "$local_log_need_w"
 if [[ "$ANCESTORS_OK" -eq 1 ]]; then
@@ -536,17 +743,66 @@ else
   SKILL_NAMES=("dispatch-brief" "hc" "herdr-app" "maintain-local-ai-tools")
 fi
 
+EFFECTIVE_COPILOT_HOME="$HOME/.copilot"
+COPILOT_HOME_VALID=1
 if [[ "$HAS_COPILOT" -eq 1 ]]; then
-  check_symlink_target "$AGENTS_HOME/AGENTS.md" ".copilot/copilot-instructions.md" "file"
-  check_symlink_target "$AGENTS_HOME/agents/tech-lead.md" ".copilot/agents/tech-lead.agent.md" "file"
+  if [[ -n "${COPILOT_HOME:-}" ]]; then
+    if [[ "$COPILOT_HOME" == *$'\n'* || "$COPILOT_HOME" == *$'\r'* ]]; then
+      record_conflict "COPILOT_HOME must not contain newline or carriage-return characters."
+      COPILOT_HOME_VALID=0
+    elif ! normalize_abs_path "$COPILOT_HOME"; then
+      record_conflict "COPILOT_HOME must be a normalized absolute path without '~', '.', '..', or root '/' (got '$COPILOT_HOME')."
+      COPILOT_HOME_VALID=0
+    else
+      EFFECTIVE_COPILOT_HOME="$NORMALIZED_PATH"
+      _cop_key="$(path_key "$EFFECTIVE_COPILOT_HOME")"
+      _agents_key="$(path_key "$AGENTS_HOME")"
+      if [[ "$_cop_key" == "$_agents_key" || "$_cop_key" == "$_agents_key/"* ]]; then
+        record_conflict "Custom COPILOT_HOME must not overlap $AGENTS_HOME (got '$EFFECTIVE_COPILOT_HOME')."
+        COPILOT_HOME_VALID=0
+      fi
+    fi
+  fi
+  if [[ "$COPILOT_HOME_VALID" -eq 1 ]]; then
+    check_symlink_target "$AGENTS_HOME/AGENTS.md" "$EFFECTIVE_COPILOT_HOME/copilot-instructions.md" "file"
+  fi
 elif [[ "$REASON_COPILOT" == "not-selected" ]]; then
   printf '[skip]    copilot excluded by --harnesses; skipping ~/.copilot links.\n'
 elif [[ "$REASON_COPILOT" == "not-installed" ]]; then
   printf '[skip]    copilot CLI not found on PATH; skipping ~/.copilot links (install copilot and re-run, or pass --all-harnesses).\n'
 fi
 
+EFFECTIVE_CODEX_HOME="$HOME/.codex"
+CODEX_HOME_VALID=1
 if [[ "$HAS_CODEX" -eq 1 ]]; then
-  check_symlink_target "$AGENTS_HOME/AGENTS.md" ".codex/AGENTS.md" "file"
+  if [[ -n "${CODEX_HOME:-}" ]]; then
+    if [[ "$CODEX_HOME" == *$'\n'* || "$CODEX_HOME" == *$'\r'* ]]; then
+      record_conflict "CODEX_HOME must not contain newline or carriage-return characters."
+      CODEX_HOME_VALID=0
+    else
+      raw_codex_home="$CODEX_HOME"
+      if [[ "$raw_codex_home" == "~" ]]; then
+        raw_codex_home="$HOME"
+      elif [[ "$raw_codex_home" == "~/"* ]]; then
+        raw_codex_home="$HOME/${raw_codex_home#"~/"}"
+      fi
+      if ! normalize_abs_path "$raw_codex_home"; then
+        record_conflict "CODEX_HOME must be a normalized absolute path without '.', '..', or root '/' (got '$CODEX_HOME')."
+        CODEX_HOME_VALID=0
+      else
+        EFFECTIVE_CODEX_HOME="$NORMALIZED_PATH"
+        _cod_key="$(path_key "$EFFECTIVE_CODEX_HOME")"
+        _agents_key="$(path_key "$AGENTS_HOME")"
+        if [[ "$_cod_key" == "$_agents_key" || "$_cod_key" == "$_agents_key/"* ]]; then
+          record_conflict "Custom CODEX_HOME must not overlap $AGENTS_HOME (got '$EFFECTIVE_CODEX_HOME')."
+          CODEX_HOME_VALID=0
+        fi
+      fi
+    fi
+  fi
+  if [[ "$CODEX_HOME_VALID" -eq 1 ]]; then
+    check_symlink_target "$AGENTS_HOME/AGENTS.md" "$EFFECTIVE_CODEX_HOME/AGENTS.md" "file"
+  fi
 elif [[ "$REASON_CODEX" == "not-selected" ]]; then
   printf '[skip]    codex excluded by --harnesses; skipping ~/.codex links.\n'
 elif [[ "$REASON_CODEX" == "not-installed" ]]; then
@@ -555,7 +811,6 @@ fi
 
 if [[ "$HAS_AGY" -eq 1 ]]; then
   check_symlink_target "$AGENTS_HOME/AGENTS.md" ".gemini/AGENTS.md" "file"
-  check_symlink_target "$AGENTS_HOME/agents/tech-lead.md" ".gemini/config/agents/tech-lead/agent.md" "file"
   for skill in "${SKILL_NAMES[@]}"; do
     if [[ "$skill" == "hc" || "$skill" == "herdr-app" ]]; then
       if ! skill_manual_ready "$skill"; then
@@ -571,7 +826,6 @@ elif [[ "$REASON_AGY" == "not-installed" ]]; then
 fi
 
 if [[ "$HAS_CLAUDE" -eq 1 ]]; then
-  check_symlink_target "$AGENTS_HOME/agents/tech-lead.md" ".claude/agents/tech-lead.md" "file"
   for skill in "${SKILL_NAMES[@]}"; do
     if [[ "$skill" == "hc" || "$skill" == "herdr-app" ]]; then
       if ! skill_manual_ready "$skill"; then
@@ -587,6 +841,80 @@ elif [[ "$REASON_CLAUDE" == "not-installed" ]]; then
   printf '[skip]    claude CLI not found on PATH; skipping ~/.claude links and CLAUDE.md import (install claude and re-run, or pass --all-harnesses).\n'
 fi
 
+SYNC_TARGET_LIST=()
+if [[ "$HAS_CLAUDE" -eq 1 ]]; then
+  SYNC_TARGET_LIST+=("claude")
+  register_planned_dest "file" "$HOME/.claude/agents/tech-lead.md"
+fi
+if [[ "$HAS_AGY" -eq 1 ]]; then
+  SYNC_TARGET_LIST+=("agy")
+  register_planned_dest "file" "$HOME/.gemini/config/agents/tech-lead.md"
+fi
+if [[ "$HAS_CODEX" -eq 1 ]]; then
+  SYNC_TARGET_LIST+=("codex")
+  [[ "$CODEX_HOME_VALID" -eq 1 ]] && register_planned_dest "file" "$EFFECTIVE_CODEX_HOME/tech-lead.config.toml"
+fi
+if [[ "$HAS_COPILOT" -eq 1 ]]; then
+  SYNC_TARGET_LIST+=("copilot")
+  [[ "$COPILOT_HOME_VALID" -eq 1 ]] && register_planned_dest "file" "$EFFECTIVE_COPILOT_HOME/agents/tech-lead.agent.md"
+fi
+SYNC_TARGETS=""
+if [[ "${#SYNC_TARGET_LIST[@]}" -gt 0 ]]; then
+  SYNC_TARGETS="$(IFS=','; printf '%s' "${SYNC_TARGET_LIST[*]}")"
+fi
+
+SYNC_CMD_ARGS=()
+SYNC_PLAN_OUTPUT=""
+if [[ -n "$SYNC_TARGETS" ]]; then
+  SYNC_CMD_ARGS=(--home "$HOME" --only "$SYNC_TARGETS")
+  if [[ "$HAS_CODEX" -eq 1 && -n "${CODEX_HOME:-}" && "$CODEX_HOME_VALID" -eq 1 ]]; then
+    SYNC_CMD_ARGS+=(--codex-home "$EFFECTIVE_CODEX_HOME")
+  fi
+  if [[ "$HAS_COPILOT" -eq 1 && -n "${COPILOT_HOME:-}" && "$COPILOT_HOME_VALID" -eq 1 ]]; then
+    SYNC_CMD_ARGS+=(--copilot-home "$EFFECTIVE_COPILOT_HOME")
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    record_conflict "python3 (3.11+ with stdlib tomllib) is required to sync generated Tech Lead configs for: $SYNC_TARGETS"
+  elif ! python3 -B -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+    record_conflict "Python 3.11+ with stdlib tomllib is required by sync-tech-lead.py (detected older python3 on PATH)."
+  elif [[ ! -f "$CORE_SRC/scripts/sync-tech-lead.py" || -L "$CORE_SRC/scripts/sync-tech-lead.py" ]]; then
+    record_conflict "Missing packaged generator: $CORE_SRC/scripts/sync-tech-lead.py"
+  elif [[ ( "$HAS_CODEX" -eq 1 && "$CODEX_HOME_VALID" -eq 0 ) || ( "$HAS_COPILOT" -eq 1 && "$COPILOT_HOME_VALID" -eq 0 ) ]]; then
+    : # Custom home conflict already recorded above.
+  else
+    EFFECTIVE_TECH_LEAD_SRC="$CORE_SRC/sources/tech-lead.md"
+    if [[ "$FORCE_CORE" -eq 0 ]]; then
+      check_home_ancestors ".agents/sources/tech-lead.md"
+      if [[ "$ANCESTORS_OK" -eq 1 && -f "$AGENTS_HOME/sources/tech-lead.md" && ! -L "$AGENTS_HOME/sources/tech-lead.md" && -r "$AGENTS_HOME/sources/tech-lead.md" ]]; then
+        EFFECTIVE_TECH_LEAD_SRC="$AGENTS_HOME/sources/tech-lead.md"
+      fi
+    fi
+    sync_plan_rc=0
+    SYNC_PLAN_OUTPUT="$(python3 -B "$CORE_SRC/scripts/sync-tech-lead.py" --source "$EFFECTIVE_TECH_LEAD_SRC" "${SYNC_CMD_ARGS[@]}" --plan 2>&1)" || sync_plan_rc=$?
+    if [[ "$sync_plan_rc" -ne 0 ]]; then
+      record_conflict "Tech Lead config sync preflight failed (exit $sync_plan_rc):"$'\n'"$SYNC_PLAN_OUTPUT"
+    else
+      while IFS= read -r plan_line; do
+        [[ -z "$plan_line" ]] && continue
+        case "$plan_line" in
+          "[unchanged] "*) continue ;;
+        esac
+        planned_path="${plan_line#*: }"
+        if [[ -n "$planned_path" && "$planned_path" != "$plan_line" ]]; then
+          if [[ "$planned_path" =~ ^[A-Za-z]:[\\/] ]] && command -v cygpath >/dev/null 2>&1; then
+            planned_path="$(cygpath -u "$planned_path")"
+          fi
+          check_abs_ancestors "$planned_path" "writable"
+        fi
+      done <<< "$SYNC_PLAN_OUTPUT"
+    fi
+  fi
+else
+  printf '[skip]    No harnesses selected/installed; skipping Tech Lead config generation.\n'
+fi
+
+check_planned_collisions
+
 if [[ "$CONFLICTS" -gt 0 ]]; then
   echo "ABORTED: $CONFLICTS preflight conflict(s) detected. Zero files were modified." >&2
   exit 1
@@ -599,7 +927,14 @@ for rel in "${CORE_FILES[@]}"; do
   dst="$AGENTS_HOME/$rel"
   if [[ -f "$dst" ]]; then
     if cmp -s -- "$src" "$dst"; then
-      printf '[ok]      %s (already matches)\n' "$dst"
+      if [[ "$rel" == "scripts/sync-tech-lead.py" ]] && ! is_mode_0755 "$dst"; then
+        log_action "Set mode 0755 on $dst"
+        if [[ "$DRY_RUN" -eq 0 ]]; then
+          chmod 0755 -- "$dst"
+        fi
+      else
+        printf '[ok]      %s (already matches)\n' "$dst"
+      fi
       continue
     fi
     if [[ "$FORCE_CORE" -eq 0 ]]; then
@@ -614,6 +949,9 @@ for rel in "${CORE_FILES[@]}"; do
     mkdir -p -- "$(dirname -- "$dst")"
     tmp="$(mktemp "$(dirname -- "$dst")/.install.XXXXXX")"
     cp -- "$src" "$tmp"
+    if [[ "$rel" == "scripts/sync-tech-lead.py" ]]; then
+      chmod 0755 -- "$tmp"
+    fi
     mv -f -- "$tmp" "$dst"
   fi
 done
@@ -666,8 +1004,13 @@ apply_generated_skill "herdr-app" "$HERDR_APP_CANDIDATE_READY" "$HERDR_APP_CANDI
 
 apply_symlink() {
   local src="$1"
-  local rel_dst="$2"
-  local dst="$HOME/$rel_dst"
+  local dst_arg="$2"
+  local dst
+  if [[ "$dst_arg" == /* ]]; then
+    dst="$dst_arg"
+  else
+    dst="$HOME/$dst_arg"
+  fi
   if [[ -L "$dst" && -e "$dst" && -e "$src" && "$src" -ef "$dst" ]]; then
     printf '[ok]      %s -> %s\n' "$dst" "$src"
     return 0
@@ -680,17 +1023,15 @@ apply_symlink() {
 }
 
 if [[ "$HAS_COPILOT" -eq 1 ]]; then
-  apply_symlink "$AGENTS_HOME/AGENTS.md" ".copilot/copilot-instructions.md"
-  apply_symlink "$AGENTS_HOME/agents/tech-lead.md" ".copilot/agents/tech-lead.agent.md"
+  apply_symlink "$AGENTS_HOME/AGENTS.md" "$EFFECTIVE_COPILOT_HOME/copilot-instructions.md"
 fi
 
 if [[ "$HAS_CODEX" -eq 1 ]]; then
-  apply_symlink "$AGENTS_HOME/AGENTS.md" ".codex/AGENTS.md"
+  apply_symlink "$AGENTS_HOME/AGENTS.md" "$EFFECTIVE_CODEX_HOME/AGENTS.md"
 fi
 
 if [[ "$HAS_AGY" -eq 1 ]]; then
   apply_symlink "$AGENTS_HOME/AGENTS.md" ".gemini/AGENTS.md"
-  apply_symlink "$AGENTS_HOME/agents/tech-lead.md" ".gemini/config/agents/tech-lead/agent.md"
   for skill in "${SKILL_NAMES[@]}"; do
     if [[ "$skill" == "hc" || "$skill" == "herdr-app" ]]; then
       if ! skill_manual_ready "$skill"; then
@@ -704,7 +1045,6 @@ if [[ "$HAS_AGY" -eq 1 ]]; then
 fi
 
 if [[ "$HAS_CLAUDE" -eq 1 ]]; then
-  apply_symlink "$AGENTS_HOME/agents/tech-lead.md" ".claude/agents/tech-lead.md"
   for skill in "${SKILL_NAMES[@]}"; do
     if [[ "$skill" == "hc" || "$skill" == "herdr-app" ]]; then
       if ! skill_manual_ready "$skill"; then
@@ -754,6 +1094,17 @@ case "$CLAUDE_ACTION" in
     ;;
 esac
 
+if [[ -n "$SYNC_TARGETS" ]]; then
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    while IFS= read -r plan_line; do
+      [[ -z "$plan_line" ]] && continue
+      printf '[dry-run] sync-tech-lead: %s\n' "$plan_line"
+    done <<< "$SYNC_PLAN_OUTPUT"
+  else
+    python3 -B "$AGENTS_HOME/scripts/sync-tech-lead.py" "${SYNC_CMD_ARGS[@]}"
+  fi
+fi
+
 echo ""
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "=== Dry-run complete (no files changed) ==="
@@ -761,7 +1112,21 @@ else
   echo "=== Install complete ==="
 fi
 echo "Next steps (see START-HERE.md):"
-echo "  1. Fill configuration placeholders, verify permissions, and confirm delegation in ~/.agents/agents/tech-lead.md (keep n=0)."
+if [[ -n "$SYNC_TARGETS" ]]; then
+  sync_followup="python3 $(sh_quote "$AGENTS_HOME/scripts/sync-tech-lead.py") --home $(sh_quote "$HOME")"
+  if [[ "$HAS_CODEX" -eq 1 && -n "${CODEX_HOME:-}" ]]; then
+    sync_followup="$sync_followup --codex-home $(sh_quote "$EFFECTIVE_CODEX_HOME")"
+  fi
+  if [[ "$HAS_COPILOT" -eq 1 && -n "${COPILOT_HOME:-}" ]]; then
+    sync_followup="$sync_followup --copilot-home $(sh_quote "$EFFECTIVE_COPILOT_HOME")"
+  fi
+  if [[ "$SYNC_TARGETS" != "claude,agy,codex,copilot" ]]; then
+    sync_followup="$sync_followup --only $SYNC_TARGETS"
+  fi
+  echo "  1. Fill configuration placeholders, verify permissions, and confirm delegation in $AGENTS_HOME/sources/tech-lead.md (keep n=0), then run: $sync_followup"
+else
+  echo "  1. Fill configuration placeholders, verify permissions, and confirm delegation in $AGENTS_HOME/sources/tech-lead.md (keep n=0)."
+fi
 if [[ "$SKIP_HERDR" -eq 0 ]]; then
   echo "  2. Configure ~/.config/herdr-core/config.toml, generate templates from herdr/templates/, and merge ~/.config/herdr-app/programs.json."
   echo "  3. Add optional shell shortcuts (cltl / atl / ctl) to your shell profile (~/.zshrc or overlay)."

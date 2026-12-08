@@ -1,13 +1,13 @@
 ---
 name: dispatch-brief
-description: Checklist for writing a brief that the Tech Lead hands to another agent (Codex, agy, Copilot worker, or Claude) — live ops, implementation, code review, design consultation, or doc fact-check. Use before every dispatch, after you pick the agent from ~/.agents/agents/tech-lead.md.
+description: Checklist for writing a brief that the Tech Lead hands to another agent (Codex, agy, Copilot worker, or Claude) — live ops, implementation, code review, design consultation, or doc fact-check. Use before every dispatch, after you pick the agent from ~/.agents/sources/tech-lead.md.
 ---
 
 # Dispatch Brief
 
-Before writing a brief, pick the agent and model from `~/.agents/agents/tech-lead.md` following its `Dispatch Gate`, `Before Each Dispatch`, `Audit and Implementation`, and `Shadow Trials` rules. Log dated observations in `~/.agents/local/dispatch-log.md`.
+Before writing a brief, pick the agent and model from `~/.agents/sources/tech-lead.md` following its `Dispatch Gate`, `Before Each Dispatch`, `Audit and Implementation`, and `Shadow Trials` rules. Log dated observations in `~/.agents/local/dispatch-log.md`.
 
-Add a lesson here when the log records a new class of brief defect. When `3 consistent samples` or one clear stop of a wrong change confirm a repeatable practice, promote durable policy to `Agent Collaboration` in `~/.agents/agents/tech-lead.md`, while keeping mandatory brief clauses in this checklist so pre-submit readback stays self-contained. Never name private hosts, private projects, or private networks in this file.
+Add a lesson here when the log records a new class of brief defect. When `3 consistent samples` or one clear stop of a wrong change confirm a repeatable practice, promote durable policy to `Agent Collaboration` in `~/.agents/sources/tech-lead.md`, while keeping mandatory brief clauses in this checklist so pre-submit readback stays self-contained. Never name private hosts, private projects, or private networks in this file.
 
 ## Every brief
 
@@ -43,7 +43,7 @@ Add a lesson here when the log records a new class of brief defect. When `3 cons
 
 ## Review and fact-check
 
-20. Define severity by consequence (per `Audit and Implementation` in `~/.agents/agents/tech-lead.md`), state scope limits and accepted residuals in the initial review brief, and for perspective-split multi-reviewer audits state each reviewer's perspective boundary explicitly (assigning factual verification and command/permission consequences to the cross-family reviewer).
+20. Define severity by consequence (per `Audit and Implementation` in `~/.agents/sources/tech-lead.md`), state scope limits and accepted residuals in the initial review brief, and for perspective-split multi-reviewer audits state each reviewer's perspective boundary explicitly (assigning factual verification and command/permission consequences to the cross-family reviewer).
 21. Export session evidence without truncating tool results so a checker does not flag supported claims as unsupported.
 22. For doc fact-checks (including speaker notes in decks), state which implementation details the doc intentionally leaves to code; when an edit replaces content with a link, require confirming the link target retains every removed rule, condition, and command; for rechecks, state the review boundary and verify both that earlier findings are resolved and that fixes introduce no false or misleading claims.
 

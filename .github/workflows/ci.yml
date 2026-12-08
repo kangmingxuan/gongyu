@@ -20,7 +20,7 @@ jobs:
         run: shellcheck scripts/install.sh tests/test_install.sh
 
   unix-installer:
-    name: Bash Installer (${{ matrix.os }})
+    name: Bash Installer & Sync Tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -28,14 +28,25 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run sync-tech-lead.py unit tests
+        run: python3 -B -m unittest -v tests/test_sync_tech_lead.py
       - name: Run isolated Bash installer tests
         run: bash tests/test_install.sh
 
   windows-installer:
-    name: PowerShell Installer (windows-latest)
+    name: PowerShell Installer & Sync Tests (windows-latest)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run sync-tech-lead.py unit tests
+        shell: pwsh
+        run: python -B -m unittest -v tests/test_sync_tech_lead.py
       - name: Run isolated PowerShell installer tests
         shell: pwsh
         run: pwsh -NoProfile -File tests/test_install.ps1

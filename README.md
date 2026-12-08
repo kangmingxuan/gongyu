@@ -9,13 +9,13 @@ Cross-family multi-agent orchestration for **Claude Code**, **Codex CLI**, **Git
 A single coding agent can edit a file, miss its own assumption, and declare success. Gongyu separates roles across harnesses and model families:
 
 ```text
-User -> Tech Lead (--agent tech-lead)
+User -> Tech Lead (--agent tech-lead / codex -p tech-lead)
           ├──> Writer in isolated git worktree -> scoped change + real test evidence
           └──> Independent cross-family reviewer -> findings verified against primary sources
                Tech Lead reads both -> verify or rework -> human gate for external actions
 ```
 
-- **One source of truth (`~/.agents/`):** Share global instructions, skills, and the on-demand `tech-lead` role across harnesses via safe symlinks while keeping run artifacts and logs local (`~/.agents/local/`).
+- **One source of truth (`~/.agents/`):** Share global instructions and skills across harnesses via safe symlinks, and generate read-only per-harness `tech-lead` configs from `~/.agents/sources/tech-lead.md` via `~/.agents/scripts/sync-tech-lead.py` (Python 3.11+) while keeping run artifacts and logs local (`~/.agents/local/`).
 - **Cross-family verification by consequence:** Require at least one reviewer from a different model family than the last substantive editor whenever an edit affects command execution, effective permissions, data handling, or rules others rely on.
 - **Evidence-based role assignment:** Start every machine at `n = 0` with semantic model placeholders and earn role promotions through logged real tasks and Shadow Trials.
 - **Conservative by default:** Two-phase preflight installers (`--dry-run` / `-DryRun`), scoped `--harnesses` / `-Harnesses` selection, optional `--skip-herdr` / `-SkipHerdr`, zero hardcoded model IDs, and owner-confirmed permissions and delegation.
@@ -46,12 +46,12 @@ Add `--skip-herdr` (Bash) or `-SkipHerdr` (PowerShell) if you do not use Herdr.
 
 ## Supported Harnesses
 
-| Harness | Tech Lead (`--agent tech-lead`) | Worker Dispatch | Notes |
+| Harness | Tech Lead | Worker Dispatch | Notes |
 | --- | --- | --- | --- |
-| `claude` | Yes | Yes | Links `~/.claude/agents/tech-lead.md`, skills, and `@~/.agents/AGENTS.md` import in `~/.claude/CLAUDE.md` |
-| `agy` | Yes | Yes | Links `~/.gemini/AGENTS.md`, `~/.gemini/config/agents/tech-lead/agent.md`, and skills |
-| `copilot` | Yes | Yes | Links `~/.copilot/copilot-instructions.md` and `~/.copilot/agents/tech-lead.agent.md` |
-| `codex` | No (worker-only) | Yes | Links `~/.codex/AGENTS.md`; Codex CLI does not support `--agent tech-lead` |
+| `claude` | Yes (`--agent tech-lead`) | Yes | Generates read-only `~/.claude/agents/tech-lead.md` (omits `tools` to inherit all tools), links skills, and adds `@~/.agents/AGENTS.md` import in `~/.claude/CLAUDE.md` |
+| `agy` | Yes (`--agent tech-lead`) | Yes | Generates read-only `~/.gemini/config/agents/tech-lead.md` (`mainAgent: true`, `subagent: false`, explicit 9-tool allowlist excluding built-in subagent/swarm tools while keeping global MCPs), links `~/.gemini/AGENTS.md` and skills |
+| `copilot` | Yes (`--agent tech-lead`) | Yes | Generates read-only `<effective Copilot home>/agents/tech-lead.agent.md` (`disable-model-invocation: true`, omits `tools` to inherit all tools) and links `<effective Copilot home>/copilot-instructions.md` |
+| `codex` | Yes (`-p tech-lead`) | Yes | Generates read-only `<effective Codex home>/tech-lead.config.toml` (Profile V2 setting only `developer_instructions`) and links `<effective Codex home>/AGENTS.md` |
 | `herdr` (`hc` / `herdr-app`) | Optional | Optional | Persistent addressable worker terminals, screen inspection, and worktree coordination |
 
 ## Repository Layout
@@ -63,7 +63,8 @@ gongyu/
 ├── LICENSE                            # MIT License
 ├── core/
 │   ├── AGENTS.md                      # Portable global agent instructions (English)
-│   ├── agents/tech-lead.md            # On-demand Tech Lead role spec (semantic placeholders, n=0)
+│   ├── sources/tech-lead.md           # Single editable Tech Lead source (semantic placeholders, n=0)
+│   ├── scripts/sync-tech-lead.py      # Cross-platform stdlib Python 3.11+ per-harness config generator
 │   └── skills/
 │       ├── dispatch-brief/SKILL.md    # 22-item dispatch brief checklist
 │       └── maintain-local-ai-tools/   # Local AI CLI inventory & update skill

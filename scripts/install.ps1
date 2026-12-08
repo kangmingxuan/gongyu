@@ -182,9 +182,10 @@ function Test-AbsAncestors([string]$AbsolutePath) {
 }
 
 $coreFiles = [System.Collections.Generic.List[string]]@(
-    'AGENTS.md',
+    'sources\global.md',
     'sources\tech-lead.md',
-    'scripts\sync-tech-lead.py',
+    'scripts\sync.py',
+    'scripts\audit.py',
     'skills\dispatch-brief\SKILL.md',
     'skills\maintain-local-ai-tools\SKILL.md'
 )
@@ -264,9 +265,9 @@ foreach ($rel in $coreFiles) {
         } else {
             $sameBytes = Test-ByteEqual ([IO.File]::ReadAllBytes($src)) ([IO.File]::ReadAllBytes($dst))
             if (-not $sameBytes) {
-                if ($rel -ieq 'scripts\sync-tech-lead.py' -and -not $ForceCore) {
-                    Add-Conflict "Existing $dst differs from packaged core\scripts\sync-tech-lead.py (reconcile manually or re-run with -ForceCore so Phase 1 and Phase 2 use identical generator bytes)."
-                } elseif ($ForceCore -and (($dstItem.Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0)) {
+                if (-not $ForceCore) {
+                    Add-Conflict "Existing upstream core file differs from repo: $dst (re-run with -ForceCore to update upstream core; your ~/.agents/local/ overlays are never overwritten)."
+                } elseif (($dstItem.Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0) {
                     Add-Conflict "Destination is read-only and cannot be overwritten with -ForceCore: $dst"
                 }
             }
@@ -275,7 +276,6 @@ foreach ($rel in $coreFiles) {
 }
 
 $runsDir = Join-Path $agentsHome 'local\runs'
-Register-PlannedDest 'dir' $runsDir
 $runsItem = $null
 if (Test-HomeAncestors '.agents\local\runs\placeholder') {
     $runsItem = Get-Item -LiteralPath $runsDir -Force -ErrorAction SilentlyContinue
@@ -283,9 +283,13 @@ if (Test-HomeAncestors '.agents\local\runs\placeholder') {
         Add-Conflict "Invalid ~/.agents/local/runs (reparse point or non-directory): $runsDir"
     }
 }
+if ($null -ne $runsItem -and $runsItem.PSIsContainer -and (($runsItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) {
+    Register-PlannedDest 'preserved-dir' $runsDir
+} else {
+    Register-PlannedDest 'dir' $runsDir
+}
 
 $logFile = Join-Path $agentsHome 'local\dispatch-log.md'
-Register-PlannedDest 'file' $logFile
 $logItem = $null
 if (Test-HomeAncestors '.agents\local\dispatch-log.md') {
     $logItem = Get-Item -LiteralPath $logFile -Force -ErrorAction SilentlyContinue
@@ -296,6 +300,11 @@ if (Test-HomeAncestors '.agents\local\dispatch-log.md') {
             Add-Conflict "Directory exists where dispatch-log.md is expected: $logFile"
         }
     }
+}
+if ($null -ne $logItem -and (-not $logItem.PSIsContainer) -and (($logItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) {
+    Register-PlannedDest 'preserved-file' $logFile
+} else {
+    Register-PlannedDest 'file' $logFile
 }
 
 foreach ($tool in $generatedCandidates.Keys) {
@@ -456,6 +465,8 @@ if ($hasClaude) {
 }
 
 $syncTargetList = [System.Collections.Generic.List[string]]::new()
+$syncTargetList.Add('global')
+Register-PlannedDest 'file' (Join-Path $agentsHome 'AGENTS.md')
 if ($hasClaude) {
     $syncTargetList.Add('claude')
     Register-PlannedDest 'file' (Join-Path $effectiveHome '.claude\agents\tech-lead.md')
@@ -479,67 +490,55 @@ $syncCommonArgs = @('--home', $effectiveHome, '--only', $syncTargets)
 if ($hasCodex -and $codexHomeCustom -and $codexHomeValid) { $syncCommonArgs += @('--codex-home', $effectiveCodexHome) }
 if ($hasCopilot -and $copilotHomeCustom -and $copilotHomeValid) { $syncCommonArgs += @('--copilot-home', $effectiveCopilotHome) }
 
-if ($syncTargets) {
-    $pyCmds = @(Get-Command python -All -CommandType Application,ExternalScript -ErrorAction SilentlyContinue)
-    if ($pyCmds.Count -eq 0) {
-        Add-Conflict "python (3.11+ with stdlib tomllib) is required to sync generated Tech Lead configs for: $syncTargets"
-    } else {
-        $prevNative = $PSNativeCommandUseErrorActionPreference
-        $PSNativeCommandUseErrorActionPreference = $false
-        try {
-            foreach ($cand in $pyCmds) {
-                try {
-                    & $cand.Source -B -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' *> $null
-                    if ($LASTEXITCODE -eq 0) {
-                        $pythonExe = $cand.Source
-                        break
-                    }
-                } catch {
-                    # Try next candidate on PATH (e.g., skip Windows Store AppExecAlias stub).
+$pyCmds = @(Get-Command python -All -CommandType Application,ExternalScript -ErrorAction SilentlyContinue)
+if ($pyCmds.Count -eq 0) {
+    Add-Conflict "python (3.11+ with stdlib tomllib) is required by sync.py to generate configs for: $syncTargets"
+} else {
+    $prevNative = $PSNativeCommandUseErrorActionPreference
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        foreach ($cand in $pyCmds) {
+            try {
+                & $cand.Source -B -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' *> $null
+                if ($LASTEXITCODE -eq 0) {
+                    $pythonExe = $cand.Source
+                    break
                 }
+            } catch {
+                # Try next candidate on PATH (e.g., skip Windows Store AppExecAlias stub).
             }
-        } finally {
-            $PSNativeCommandUseErrorActionPreference = $prevNative
         }
-        if (-not $pythonExe) {
-            Add-Conflict 'Python 3.11+ with stdlib tomllib is required by sync-tech-lead.py (detected older or unusable python on PATH).'
-        } elseif (($hasCodex -and -not $codexHomeValid) -or ($hasCopilot -and -not $copilotHomeValid)) {
-            # Custom home conflict already recorded above.
+    } finally {
+        $PSNativeCommandUseErrorActionPreference = $prevNative
+    }
+    if (-not $pythonExe) {
+        Add-Conflict 'Python 3.11+ with stdlib tomllib is required by sync.py (detected older or unusable python on PATH).'
+    } elseif (($hasCodex -and -not $codexHomeValid) -or ($hasCopilot -and -not $copilotHomeValid)) {
+        # Custom home conflict already recorded above.
+    } else {
+        $packagedSync = Join-Path $coreSrc 'scripts\sync.py'
+        if (-not (Test-Path -LiteralPath $packagedSync -PathType Leaf) -or (Test-IsReparse $packagedSync)) {
+            Add-Conflict "Missing packaged generator: $packagedSync"
         } else {
-            $packagedSync = Join-Path $coreSrc 'scripts\sync-tech-lead.py'
-            if (-not (Test-Path -LiteralPath $packagedSync -PathType Leaf) -or (Test-IsReparse $packagedSync)) {
-                Add-Conflict "Missing packaged generator: $packagedSync"
-            } else {
-                $installedSource = Join-Path $agentsHome 'sources\tech-lead.md'
-                $installedSourceSafe = (Test-HomeAncestors '.agents\sources\tech-lead.md')
-                $installedSourceItem = if ($installedSourceSafe) { Get-Item -LiteralPath $installedSource -Force -ErrorAction SilentlyContinue } else { $null }
-                $effectiveTechLeadSrc = if (
-                    (-not $ForceCore) -and ($null -ne $installedSourceItem) -and
-                    (-not $installedSourceItem.PSIsContainer) -and
-                    (($installedSourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)
-                ) {
-                    $installedSource
-                } else {
-                    Join-Path $coreSrc 'sources\tech-lead.md'
-                }
-                $planArgs = @('-B', $packagedSync, '--source', $effectiveTechLeadSrc) + $syncCommonArgs + @('--plan')
-                $prevNative = $PSNativeCommandUseErrorActionPreference
-                $PSNativeCommandUseErrorActionPreference = $false
-                try {
-                    $planRaw = & $pythonExe @planArgs 2>&1
-                    $planExit = $LASTEXITCODE
-                } finally {
-                    $PSNativeCommandUseErrorActionPreference = $prevNative
-                }
-                $syncPlanLines = @($planRaw | ForEach-Object { "$_" } | Where-Object { $_ -ne '' })
-                if ($planExit -ne 0) {
-                    Add-Conflict ("Tech Lead config sync preflight failed (exit $planExit):`n" + ($syncPlanLines -join "`n"))
-                }
+            $planArgs = @(
+                '-B', $packagedSync,
+                '--global-source', (Join-Path $coreSrc 'sources\global.md'),
+                '--tech-lead-source', (Join-Path $coreSrc 'sources\tech-lead.md')
+            ) + $syncCommonArgs + @('--plan')
+            $prevNative = $PSNativeCommandUseErrorActionPreference
+            $PSNativeCommandUseErrorActionPreference = $false
+            try {
+                $planRaw = & $pythonExe @planArgs 2>&1
+                $planExit = $LASTEXITCODE
+            } finally {
+                $PSNativeCommandUseErrorActionPreference = $prevNative
+            }
+            $syncPlanLines = @($planRaw | ForEach-Object { "$_" } | Where-Object { $_ -ne '' })
+            if ($planExit -ne 0) {
+                Add-Conflict ("Config sync preflight failed (exit $planExit):`n" + ($syncPlanLines -join "`n"))
             }
         }
     }
-} else {
-    Write-Output '[skip]    No harnesses selected/installed; skipping Tech Lead config generation.'
 }
 
 $needsNewLink = $false
@@ -627,6 +626,33 @@ if ($hasClaude -and (Test-HomeAncestors '.claude\CLAUDE.md')) {
     }
 }
 
+# Reject owner overlays that resolve to any planned write destination (H1 protection).
+foreach ($ovName in @('global.md', 'tech-lead.md')) {
+    $ovPath = Join-Path $agentsHome "local\$ovName"
+    $ovItem = Get-Item -LiteralPath $ovPath -Force -ErrorAction SilentlyContinue
+    if ($null -ne $ovItem) {
+        $ovResolved = $ovItem.FullName
+        if (($ovItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            try {
+                $t = $ovItem.ResolveLinkTarget($true)
+                if ($null -ne $t) { $ovResolved = $t.FullName }
+            } catch {
+                $ovResolved = $null
+            }
+        }
+        if ($ovResolved) {
+            $ovKey = [IO.Path]::GetFullPath($ovResolved).TrimEnd('\', '/').ToLowerInvariant()
+            foreach ($pe in $script:PlannedDests) {
+                if ($pe.Kind -eq 'preserved-dir' -or $pe.Kind -eq 'preserved-file') { continue }
+                $pk = $pe.Path.ToLowerInvariant()
+                if (($ovKey -eq $pk) -or $ovKey.StartsWith("$pk\") -or $pk.StartsWith("$ovKey\")) {
+                    Add-Conflict "Owner overlay $ovPath resolves to planned write destination: $($pe.Path)"
+                }
+            }
+        }
+    }
+}
+
 Test-PlannedCollisions
 
 if ($script:Conflicts.Count -gt 0) {
@@ -648,10 +674,9 @@ foreach ($rel in $coreFiles) {
             continue
         }
         if (-not $ForceCore) {
-            Write-Output "[skip]    $dst already exists and differs (re-run with -ForceCore to replace, or merge manually)"
-            continue
+            throw "Destination changed after preflight; refusing to overwrite without -ForceCore: $dst"
         }
-        Write-Action "Overwrite regular file $dst from kit"
+        Write-Action "Update upstream core file $dst from kit"
     } else {
         Write-Action "Install $dst from kit"
     }
@@ -777,25 +802,23 @@ switch ($claudeAction) {
     }
 }
 
-if ($syncTargets) {
-    if ($DryRun) {
-        foreach ($line in $syncPlanLines) {
-            Write-Output "[dry-run] sync-tech-lead: $line"
-        }
-    } else {
-        $installedSync = Join-Path $agentsHome 'scripts\sync-tech-lead.py'
-        $applyArgs = @('-B', $installedSync) + $syncCommonArgs
-        $prevNative = $PSNativeCommandUseErrorActionPreference
-        $PSNativeCommandUseErrorActionPreference = $false
-        try {
-            & $pythonExe @applyArgs
-            $syncExit = $LASTEXITCODE
-        } finally {
-            $PSNativeCommandUseErrorActionPreference = $prevNative
-        }
-        if ($syncExit -ne 0) {
-            throw "sync-tech-lead.py failed with exit code $syncExit."
-        }
+if ($DryRun) {
+    foreach ($line in $syncPlanLines) {
+        Write-Output "[dry-run] sync: $line"
+    }
+} else {
+    $installedSync = Join-Path $agentsHome 'scripts\sync.py'
+    $applyArgs = @('-B', $installedSync) + $syncCommonArgs
+    $prevNative = $PSNativeCommandUseErrorActionPreference
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        & $pythonExe @applyArgs
+        $syncExit = $LASTEXITCODE
+    } finally {
+        $PSNativeCommandUseErrorActionPreference = $prevNative
+    }
+    if ($syncExit -ne 0) {
+        throw "sync.py failed with exit code $syncExit."
     }
 }
 
@@ -806,21 +829,56 @@ if ($DryRun) {
     Write-Output '=== Install complete ==='
 }
 Write-Output 'Next steps (see START-HERE.md):'
-if ($syncTargets) {
-    $syncOnlyFlag = if ($syncTargets -eq 'claude,agy,codex,copilot') { '' } else { " --only $syncTargets" }
-    $syncCodexFlag = if ($hasCodex -and $codexHomeCustom) { ' --codex-home ' + (Format-PsSingleQuoted $effectiveCodexHome) } else { '' }
-    $syncCopilotFlag = if ($hasCopilot -and $copilotHomeCustom) { ' --copilot-home ' + (Format-PsSingleQuoted $effectiveCopilotHome) } else { '' }
-    $syncScriptDisplay = Format-PsSingleQuoted (Join-Path $agentsHome 'scripts\sync-tech-lead.py')
-    $syncHomeDisplay = Format-PsSingleQuoted $effectiveHome
-    $syncSourceDisplay = if ($useHomeOverride) { "$agentsHome\sources\tech-lead.md" } else { '~/.agents/sources/tech-lead.md' }
-    Write-Output "  1. Fill configuration placeholders, verify permissions, and confirm delegation in $syncSourceDisplay (keep n=0), then run: python $syncScriptDisplay --home $syncHomeDisplay$syncCodexFlag$syncCopilotFlag$syncOnlyFlag"
-} else {
-    $syncSourceDisplay = if ($useHomeOverride) { "$agentsHome\sources\tech-lead.md" } else { '~/.agents/sources/tech-lead.md' }
-    Write-Output "  1. Fill configuration placeholders, verify permissions, and confirm delegation in $syncSourceDisplay (keep n=0)."
+$syncOnlyFlag = if ($syncTargets -eq 'global,claude,agy,codex,copilot') { '' } else { " --only $syncTargets" }
+$syncCodexFlag = if ($hasCodex -and $codexHomeCustom) { ' --codex-home ' + (Format-PsSingleQuoted $effectiveCodexHome) } else { '' }
+$syncCopilotFlag = if ($hasCopilot -and $copilotHomeCustom) { ' --copilot-home ' + (Format-PsSingleQuoted $effectiveCopilotHome) } else { '' }
+$enabledHarnessList = [System.Collections.Generic.List[string]]::new()
+if ($hasClaude) { $enabledHarnessList.Add('claude') }
+if ($hasAgy) { $enabledHarnessList.Add('agy') }
+if ($hasCodex) { $enabledHarnessList.Add('codex') }
+if ($hasCopilot) { $enabledHarnessList.Add('copilot') }
+$auditHarnessFlag = if ($enabledHarnessList.Count -gt 0) { ' --harnesses ' + ($enabledHarnessList -join ',') } else { '' }
+$auditHerdrFlag = ''
+if ($SkipHerdr) {
+    $auditHerdrFlag = ' --skip-herdr'
+} elseif (-not $useHomeOverride) {
+    if (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
+        $auditHerdrFlag += ' --herdr-core-home ' + (Format-PsSingleQuoted (Join-Path $env:APPDATA 'herdr-core'))
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:HERDR_APP_HOME)) {
+        $auditHerdrFlag += ' --herdr-app-home ' + (Format-PsSingleQuoted $env:HERDR_APP_HOME)
+    }
 }
+$syncScriptDisplay = Format-PsSingleQuoted (Join-Path $agentsHome 'scripts\sync.py')
+$auditScriptDisplay = Format-PsSingleQuoted (Join-Path $agentsHome 'scripts\audit.py')
+$repoDisplay = Format-PsSingleQuoted $repoRoot
+$syncHomeDisplay = Format-PsSingleQuoted $effectiveHome
+$localTechLeadDisplay = if ($useHomeOverride) { "$agentsHome\local\tech-lead.md" } else { '~/.agents/local/tech-lead.md' }
+$localGlobalDisplay = if ($useHomeOverride) { "$agentsHome\local\global.md" } else { '~/.agents/local/global.md' }
+Write-Output "  1. Create or update $localTechLeadDisplay (from core/templates/local-tech-lead.md.template; keep n=0 on a fresh machine or preserve earned n counts when updating) and optional $localGlobalDisplay, then run: python $syncScriptDisplay --home $syncHomeDisplay$syncCodexFlag$syncCopilotFlag$syncOnlyFlag"
+Write-Output "  2. Verify convergence with: python $auditScriptDisplay --repo $repoDisplay --home $syncHomeDisplay$auditHarnessFlag$auditHerdrFlag$syncCodexFlag$syncCopilotFlag --strict"
 if (-not $SkipHerdr) {
-    Write-Output '  2. Configure %APPDATA%\herdr-core\config.toml, generate templates from herdr/templates/, and merge ~/.config/herdr-app/programs.json.'
-    Write-Output '  3. Add optional shell shortcuts (cltl / atl / ctl) to $PROFILE (or your shell profile overlay).'
+    $herdrCoreDisplay = if ($useHomeOverride) {
+        Join-Path $effectiveHome 'AppData\Roaming\herdr-core'
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
+        Join-Path $env:APPDATA 'herdr-core'
+    } else {
+        '%APPDATA%\herdr-core'
+    }
+    $herdrAppDisplay = if ($useHomeOverride) {
+        Join-Path $effectiveHome '.config\herdr-app'
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:HERDR_APP_HOME)) {
+        $env:HERDR_APP_HOME
+    } else {
+        '~/.config/herdr-app'
+    }
+    $herdrAppProgramsDisplay = if ($herdrAppDisplay -eq '~/.config/herdr-app') {
+        '~/.config/herdr-app/programs.json'
+    } else {
+        Join-Path $herdrAppDisplay 'programs.json'
+    }
+    Write-Output "  3. Configure $herdrCoreDisplay\config.toml, generate templates from herdr/templates/, and merge $herdrAppProgramsDisplay."
+    Write-Output '  4. Add optional shell shortcuts (cltl / atl / ctl / cxtl) to $PROFILE (or your shell profile overlay).'
 } else {
-    Write-Output '  2. Add optional shell shortcuts (cltl / atl / ctl) to $PROFILE (or your shell profile overlay).'
+    Write-Output '  3. Add optional shell shortcuts (cltl / atl / ctl / cxtl) to $PROFILE (or your shell profile overlay).'
 }

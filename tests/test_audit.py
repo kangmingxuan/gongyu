@@ -776,7 +776,7 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(rc, 0, f"{ver} post-migration strict audit failed: {data}")
 
     def test_v040_review_regressions(self) -> None:
-        # 1. M3: hc-only machine (herdr-app absent) with a stale wildcard template defaults to direct CLI (no Herdr conflict)
+        # 1. M3: hc-only machine (herdr-app absent) with a stale wildcard template skips Herdr runtime cleanly (no Herdr conflict)
         home_hc_only = self.tmp / "hc-only"
         self.populate_converged_home(home_hc_only)
         tdir = home_hc_only / ("AppData/Roaming/herdr-core/templates" if os.name == "nt" else ".config/herdr-core/templates")
@@ -791,11 +791,11 @@ class AuditTests(unittest.TestCase):
                 "--repo", str(REPO_ROOT), "--home", str(home_hc_only),
                 "--harnesses", "claude,codex", "--strict", "--json",
             )
-        self.assertEqual(rc, 0, f"hc-only machine must take direct-CLI route without scanning stale Herdr templates: {data}")
+        self.assertEqual(rc, 0, f"hc-only machine must skip Herdr runtime without scanning stale Herdr templates: {data}")
         assert isinstance(data, dict)
         self.assertFalse(data["selection"]["herdr_enabled"])
-        self.assertEqual(data["selection"]["herdr_mode"], "direct-cli-auto")
-        self.assertEqual(data["selection"]["herdr_route"], "direct-cli")
+        self.assertEqual(data["selection"]["herdr_mode"], "missing-runtime")
+        self.assertEqual(data["selection"]["herdr_route"], "none")
         self.assertIsNone(data["herdr"])
         self.assertEqual(data["summary"]["state"], "converged")
 
@@ -803,7 +803,7 @@ class AuditTests(unittest.TestCase):
         clean_app_dir = self.tmp / "clean-herdr-app-l1"
         clean_app_dir.mkdir(parents=True)
         (clean_app_dir / "programs.json").write_text(json.dumps({"programs": {"ok": {"run": ["claude"]}}}), encoding="utf-8")
-        # Retain an unlinked ~/.agents/skills/hc/SKILL.md on this direct-CLI host: config-only scan must NOT demand a GUI link
+        # Retain an unlinked ~/.agents/skills/hc/SKILL.md on this partial host: config-only scan must NOT demand a GUI link
         (home_hc_only / ".agents/skills/hc").mkdir(parents=True, exist_ok=True)
         (home_hc_only / ".agents/skills/hc/SKILL.md").write_text("# retained hc manual\n", encoding="utf-8")
         with mock.patch("shutil.which", side_effect=hc_only_which):
@@ -818,10 +818,10 @@ class AuditTests(unittest.TestCase):
             assert isinstance(data, dict)
             self.assertTrue(data["selection"]["herdr_enabled"])
             self.assertEqual(data["selection"]["herdr_mode"], "config-only")
-            self.assertEqual(data["selection"]["herdr_route"], "direct-cli")
+            self.assertEqual(data["selection"]["herdr_route"], "none")
             self.assertFalse(data["clis"]["herdr-app"]["installed"])
             human_l1 = self.audit.format_human_report(data)
-            self.assertIn("Herdr: direct-cli (config-only)", human_l1)
+            self.assertIn("Herdr: none (config-only)", human_l1)
 
             # Malformed offline config must still report its own diagnostic under config-only
             bad_app_dir = self.tmp / "bad-herdr-app-l1"
@@ -849,7 +849,7 @@ class AuditTests(unittest.TestCase):
             assert isinstance(data, dict)
             self.assertFalse(data["selection"]["herdr_enabled"])
             self.assertEqual(data["selection"]["herdr_mode"], "skipped")
-            self.assertEqual(data["selection"]["herdr_route"], "direct-cli")
+            self.assertEqual(data["selection"]["herdr_route"], "none")
             self.assertIsNone(data["herdr"])
 
         # 2. M5: Retained v0.3 overlay with valid matrix + legacy <claude-or-agy-checker-model> fails strict audit

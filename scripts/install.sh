@@ -291,7 +291,7 @@ if [[ "$EFFECTIVE_SKIP_HERDR" -eq 1 ]]; then
   printf '[skip]    Herdr excluded by --skip-herdr; skipping hc and herdr-app manual generation and skill links.\n'
 elif ! type -P hc >/dev/null 2>&1 || ! type -P herdr-app >/dev/null 2>&1; then
   EFFECTIVE_SKIP_HERDR=1
-  printf '[skip]    Herdr GUI requires both hc and herdr-app on PATH; defaulting to direct CLI mode (--skip-herdr).\n'
+  printf '[skip]    Herdr GUI (herdr-app + hc) not found on PATH; installing role files only (--skip-herdr). Install Herdr GUI before dispatching workers.\n'
 elif [[ "$SKIP_SKILLS_GEN" -eq 0 ]]; then
   for pair in \
     "hc|Run, inspect, steer, and clean up persistent worker terminals." \
@@ -1188,7 +1188,7 @@ else
 fi
 if [[ "$EFFECTIVE_SKIP_HERDR" -eq 0 ]]; then
   herdr_app_display="${HERDR_APP_HOME:-~/.config/herdr-app}"
-  echo "  3. Optional (see docs/advanced.md): configure ~/.config/herdr-core/config.toml, Herdr GUI templates, $herdr_app_display/programs.json, or shell shortcuts."
+  echo "  3. First run (see docs/first-run.md): open your Tech Lead inside Herdr GUI and run the 1-minute smoke test. Optional setup (~/.config/herdr-core/config.toml, templates, $herdr_app_display/programs.json, shell shortcuts): see docs/advanced.md."
 else
-  echo "  3. Optional (see docs/advanced.md): add Herdr GUI integration or shell shortcuts later."
+  echo "  3. Worker dispatch requires Herdr GUI (herdr-app + hc). Install Herdr GUI and re-run install.sh without --skip-herdr, then follow docs/first-run.md."
 fi

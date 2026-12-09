@@ -529,7 +529,7 @@ try {
     Assert-True ($out16.Contains($expectedApp16)) "TargetHome dry-run must print TargetHome herdr-app programs.json path ($expectedApp16): $out16"
     Assert-True (-not $out16.Contains('%APPDATA%')) "TargetHome dry-run must not fall back to %APPDATA%: $out16"
 
-    # Test 17: Partial Herdr (hc-only without herdr-app) defaults cleanly to direct CLI (-SkipHerdr) even with a stale wildcard template
+    # Test 17: Partial Herdr (hc-only without herdr-app) installs role files only (-SkipHerdr) even with a stale wildcard template
     $home17 = Join-Path $scratch 'home17'
     $hcOnlyBin = Join-Path $scratch 'hc-only-bin'
     [void][IO.Directory]::CreateDirectory((Join-Path $home17 'AppData\Roaming\herdr-core\templates'))

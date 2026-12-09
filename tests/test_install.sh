@@ -436,7 +436,7 @@ if HOME="$HOME2" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses claude --skip-h
   fail "apply must reject harness skill symlink pointing to a different directory"
 fi
 
-# Test 18: Partial Herdr (hc-only without herdr-app) defaults cleanly to direct CLI (--skip-herdr) even with a stale wildcard template
+# Test 18: Partial Herdr (hc-only without herdr-app) installs role files only (--skip-herdr) even with a stale wildcard template
 HOME13="$SCRATCH/home13"
 HC_ONLY_BIN="$SCRATCH/hc-only-bin"
 mkdir -p -- "$HOME13/.config/herdr-core/templates" "$HC_ONLY_BIN"

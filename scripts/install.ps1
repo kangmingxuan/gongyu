@@ -199,7 +199,7 @@ if ($effectiveSkipHerdr) {
     $herdrAppBin = Get-Command herdr-app -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $hcBin -or -not $herdrAppBin) {
         $effectiveSkipHerdr = $true
-        Write-Output '[skip]    Herdr GUI requires both hc and herdr-app on PATH; defaulting to direct CLI mode (-SkipHerdr).'
+        Write-Output '[skip]    Herdr GUI (herdr-app + hc) not found on PATH; installing role files only (-SkipHerdr). Install Herdr GUI before dispatching workers.'
     }
 }
 
@@ -870,7 +870,7 @@ if (-not $effectiveSkipHerdr) {
     } else {
         Join-Path $herdrAppDisplay 'programs.json'
     }
-    Write-Output "  3. Optional (see docs/advanced.md): configure $herdrCoreDisplay\config.toml, Herdr GUI templates, $herdrAppProgramsDisplay, or shell shortcuts."
+    Write-Output "  3. First run (see docs/first-run.md): open your Tech Lead inside Herdr GUI and run the 1-minute smoke test. Optional setup ($herdrCoreDisplay\config.toml, templates, $herdrAppProgramsDisplay, shell shortcuts): see docs/advanced.md."
 } else {
-    Write-Output '  3. Optional (see docs/advanced.md): add Herdr GUI integration or shell shortcuts later.'
+    Write-Output '  3. Worker dispatch requires Herdr GUI (herdr-app + hc). Install Herdr GUI and re-run install.ps1 without -SkipHerdr, then follow docs/first-run.md.'
 }

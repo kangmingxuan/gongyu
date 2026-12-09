@@ -18,7 +18,7 @@ Gongyu separates **non-negotiable safety structure** from **per-machine permissi
 | Scoped briefs, isolated parallel writers, read-only reviewers | Worktree root, local paths, fonts, terminal layout, GUI menu entries |
 | Explicit owner opt-in for lower-friction harness modes and any delegation beyond the safe in-scope default; hard human gate for persistent trust, external, or irreversible actions | Sandbox mode, classifier instructions, scoped file grants, trusted folder lists, `Delegation override` (`DEFAULT` / `DISABLED`) |
 | Cross-family verification relative to the last substantive editor, plus real build/test/readback evidence | Specific model IDs, reasoning effort levels, context sizes, shell shortcuts |
-| Observable worker terminals, literal parent callback, distinct per-round results, ownership-based cleanup | Direct CLI launches vs. local `<harness>-<model ID>-<effort>.md` templates, visible panes |
+| Observable worker terminals, literal parent callback, distinct per-round results, ownership-based cleanup | Direct `hc run` launches vs. local `<harness>-<model ID>-<effort>.md` templates, visible panes |
 
 ## Pre-Launch Effective Permission Gate
 
@@ -51,7 +51,7 @@ On personal macOS or Linux machines (unlike disposable isolated VMs), prefer kee
   )
   ```
   Verify with `codex execpolicy check -r <effective-codex-home>/rules/default.rules hc send t1 x` (must match) and `codex execpolicy check -r <effective-codex-home>/rules/default.rules hc run x` (must not match).
-- **Cross-`cwd` result writes:** To let a worker launched in a repository worktree write `~/.agents/local/runs/<run>/result-*.md`, with owner approval add the expanded absolute path of `~/.agents/local/runs` to `[sandbox_workspace_write] writable_roots` in `<effective Codex home>/config.toml` (default `~/.codex/config.toml`). Trade-off: per-run isolation inside `runs/` is enforced by brief scope rather than the sandbox.
+- **Cross-`cwd` result writes:** Pass per-invocation `--add-dir "<run_dir>"` to `codex`, or (as an optional template convenience, with owner approval) add the expanded absolute path of `~/.agents/local/runs` to `[sandbox_workspace_write] writable_roots` in `<effective Codex home>/config.toml` (default `~/.codex/config.toml`). Trade-off: global `writable_roots` enforces per-run isolation inside `runs/` by brief scope rather than the sandbox.
 
 ### Antigravity (`agy` with `enableTerminalSandbox: true`)
 

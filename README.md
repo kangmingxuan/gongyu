@@ -7,12 +7,12 @@ Gongyu installs a Tech Lead role for Claude Code, Antigravity (`agy`), Codex CLI
 Gongyu requires Python 3.11 or later and has zero runtime dependencies. Install the release wheel in a tool environment. From the directory containing the wheel, run:
 
 ```sh
-uv tool install ./gongyu-0.6.1-py3-none-any.whl
-gongyu show START-HERE.md
+uv tool install ./gongyu-0.6.2-py3-none-any.whl
+gongyu show docs/setup.md
 gongyu doctor
 ```
 
-Follow [the onboarding protocol](START-HERE.md). Preview the approved installation with `gongyu apply --dry-run`. Run `gongyu apply` to install it. Complete the local bindings and verify them with `gongyu doctor --strict`. Use `gongyu show` to list all bundled guides and templates.
+Ask your coding agent to run `gongyu show docs/setup.md`, follow [the setup guide](docs/setup.md), and confirm the scope with you before applying changes. Or run it directly: preview with `gongyu apply --dry-run`, install with `gongyu apply`, complete your local bindings, and verify with `gongyu doctor --strict`. Use `gongyu show` to list all bundled guides and templates.
 
 To remove an installation, preview the paths with `gongyu uninstall --dry-run`. Run `gongyu uninstall` with the same home options. Gongyu preserves your local bindings and dispatch history.
 
@@ -30,7 +30,8 @@ Global instructions and role bindings belong to the owner. Launch the Tech Lead 
 
 ## Guides
 
-- [First worker handoff](docs/first-run.md)
+- [Setup guide](docs/setup.md)
+- [Usage and smoke test](docs/usage.md)
 - [Installation ownership](docs/overlays.md)
 - [Permissions and safety](docs/permissions-and-safety.md)
 - [Review and Shadow Trials](docs/methodology.md)

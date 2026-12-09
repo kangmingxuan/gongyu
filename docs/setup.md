@@ -1,4 +1,4 @@
-# Start here
+# Setup
 
 Use this protocol to configure Gongyu on the owner's machine. Obtain approval for the installation scope and local bindings. Keep local model names, permissions, and evidence on that machine.
 
@@ -32,7 +32,7 @@ Run `gongyu apply` again with any custom homes. Read back the generated role and
 
 ## 4. Verify convergence
 
-Run `gongyu doctor --strict` with the same home overrides. Require exit code `0` and state `converged`. When `selection.runtime` is `herdr`, give the owner the primary launch command with its verified model and effort. Follow the [first-run guide](docs/first-run.md) inside Herdr GUI. For `none`, report role-file convergence. Check [effective permissions](docs/permissions-and-safety.md) before launching a session.
+Run `gongyu doctor --strict` with the same home overrides. Require exit code `0` and state `converged`. When `selection.runtime` is `herdr`, give the owner the primary launch command with its verified model and effort. Follow the [usage guide](usage.md) inside Herdr GUI to launch the lead and run the 2-step smoke test. For `none`, report role-file convergence. Check [effective permissions](permissions-and-safety.md) before launching a session.
 
 ## Remove an installation
 

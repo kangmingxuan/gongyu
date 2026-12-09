@@ -100,7 +100,7 @@ class WheelTests(unittest.TestCase):
 
             self.assertEqual(len(report("show")["assets"]), 15)
             self.assertEqual(report("show", "roles/tech-lead.md")["content"], (ROOT / "roles/tech-lead.md").read_text(encoding="utf-8"))
-            self.assertTrue(invoke(gongyu, "show", "START-HERE.md", runtime=True).startswith("# Start here"))
+            self.assertTrue(invoke(gongyu, "show", "docs/setup.md", runtime=True).startswith("# Setup"))
             report("show", "../README.md", expected=2)
             report("apply", "--check", "--dry-run", expected=2)
             self.assertEqual(report("doctor")["summary"]["state"], "fresh")

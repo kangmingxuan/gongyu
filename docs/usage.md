@@ -1,4 +1,4 @@
-# First Run — 1-Minute Smoke Test & Day-1 Prompts
+# Usage — Launch, Smoke Test & Daily Prompts
 
 Run `gongyu doctor --strict --json`. Require exit code `0`, `summary.state` equal to `converged`, and `selection.runtime` equal to `herdr`. Open Herdr GUI in any workspace. Confirm that `herdr-app ls` lists the lead's own `HC_TERMINAL_ID` before dispatch.
 
@@ -25,6 +25,14 @@ From your already-loaded instructions, quote my Primary Tech Lead declaration an
 - **If Step 1 fails or says `"bindings unavailable"`:** **stop—do not paste Step 2.** Verify your generated role file with `gongyu apply --check` and confirm your launch command matches Section 1, then retry Step 1 in a fresh Tech Lead session.
 
 ### Step 2 — Herdr GUI Worker Handoff (~1 minute, read-only)
+
+After Step 1 passes, send this one-line trigger to your Tech Lead (it reads this section on demand via `gongyu show`):
+
+```text
+Run Step 2 of the smoke test in gongyu show docs/usage.md.
+```
+
+Or paste the full Step 2 instruction directly:
 
 ```text
 Dispatch one approved worker via `hc run --bg` to compute SHA-256 of `~/.agents/sources/tech-lead.md`. Grant read access to that file and write access to one fresh result file under `~/.agents/local/runs/`. Give the worker its exact result path and literal parent callback. Keep the workspace read-only. Use no nested workers. Wait for the callback, read that result, and hash the same file independently. After the hashes match, use `hc kill` and `hc rm` on this worker. Report SMOKE PASS or the failed step.

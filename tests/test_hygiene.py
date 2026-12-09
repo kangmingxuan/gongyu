@@ -168,8 +168,8 @@ def main(argv: list[str] | None = None) -> int:
                 if herdr.WILDCARD.search(content):
                     errors.append(f"{tpl.relative_to(root).as_posix()}: wildcard 'shell(hc send:*)' grant not allowed")
 
-    actual = {f.relative_to(root).as_posix() for f in files if f.name == "START-HERE.md"
-              or f.relative_to(root).parts[0] in {"herdr", "roles", "skills", "docs"}}
+    actual = {f.relative_to(root).as_posix() for f in files
+              if f.relative_to(root).parts[0] in {"herdr", "roles", "skills", "docs"}}
     if actual != set(assets.CATALOG):
         errors.append(f"Asset catalog mismatch: {sorted(actual ^ set(assets.CATALOG))}")
     role = root / "roles/tech-lead.md"

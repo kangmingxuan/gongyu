@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gongyu"
-version = "0.6.1"
+version = "0.6.2"
 description = "Install and inspect role-scoped orchestration for AI coding harnesses"
 readme = "README.md"
 license = "MIT"
@@ -18,12 +18,12 @@ gongyu = "gongyu.cli:main"
 packages = ["src/gongyu"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"START-HERE.md" = "gongyu/_assets/START-HERE.md"
 "docs/advanced.md" = "gongyu/_assets/docs/advanced.md"
-"docs/first-run.md" = "gongyu/_assets/docs/first-run.md"
 "docs/methodology.md" = "gongyu/_assets/docs/methodology.md"
 "docs/overlays.md" = "gongyu/_assets/docs/overlays.md"
 "docs/permissions-and-safety.md" = "gongyu/_assets/docs/permissions-and-safety.md"
+"docs/setup.md" = "gongyu/_assets/docs/setup.md"
+"docs/usage.md" = "gongyu/_assets/docs/usage.md"
 "herdr/config.toml" = "gongyu/_assets/herdr/config.toml"
 "herdr/programs.json.template" = "gongyu/_assets/herdr/programs.json.template"
 "herdr/templates/agy.md.template" = "gongyu/_assets/herdr/templates/agy.md.template"
@@ -35,4 +35,4 @@ packages = ["src/gongyu"]
 "skills/dispatch-brief/SKILL.md" = "gongyu/_assets/skills/dispatch-brief/SKILL.md"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/gongyu", "/START-HERE.md", "/docs", "/herdr", "/roles", "/skills", "/tests", "/README.md", "/LICENSE", "/pyproject.toml", "/AGENTS.md", "/.gitattributes"]
+include = ["/src/gongyu", "/docs", "/herdr", "/roles", "/skills", "/tests", "/README.md", "/LICENSE", "/pyproject.toml", "/AGENTS.md", "/.gitattributes"]

@@ -5,5 +5,5 @@ Gongyu is a public project for cross-family orchestration. Use American English 
 - Keep credentials, private hosts, internal tools, personal aliases, and unreleased model names out of public files.
 - Use semantic placeholders in starter templates and documentation. Keep `roles/tech-lead.md` free of placeholders.
 - Keep runtime dependencies empty. Keep the CLI behavior consistent on Windows, macOS, and Linux.
-- Maintain a single source for the assets in `roles/`, `skills/`, `herdr/`, `docs/`, and `START-HERE.md`. Check wheel and source-distribution parity when changing an asset.
+- Maintain a single source for the assets in `roles/`, `skills/`, `herdr/`, and `docs/`. Check wheel and source-distribution parity when changing an asset.
 - Run `python -B tests/test_hygiene.py` and `python -B -m unittest -v` before committing. The wheel test needs uv or the Python build frontend.

@@ -4,12 +4,12 @@ from importlib.resources import files
 from pathlib import Path
 
 CATALOG = {
-    "START-HERE.md": "Follow the four onboarding phases.",
-    "docs/first-run.md": "Verify a Tech Lead role and worker handoff.",
-    "docs/advanced.md": "Configure launcher entries, templates, and custom homes.",
+    "docs/setup.md": "Follow the four setup phases.",
+    "docs/usage.md": "Launch the Tech Lead, run the smoke test, and start daily tasks.",
     "docs/overlays.md": "Identify managed files and owner-local bindings.",
     "docs/permissions-and-safety.md": "Check permissions before a dispatch.",
     "docs/methodology.md": "Select workers and verify their results.",
+    "docs/advanced.md": "Configure launcher entries, templates, and custom homes.",
     "roles/tech-lead.md": "Portable Tech Lead policy.",
     "roles/local-tech-lead.md.template": "Starter for machine-local bindings.",
     "skills/dispatch-brief/SKILL.md": "Checklist for worker briefs.",

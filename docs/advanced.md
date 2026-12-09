@@ -59,7 +59,7 @@ Run these live drills after `gongyu doctor --strict` passes when troubleshooting
 
 - **Role isolation check:** confirm a plain worker session does not load `tech-lead` instructions, while explicit `--agent tech-lead` / `codex -p tech-lead` loads your composed role.
 - **Antigravity (`agy`) tool boundary check:** launch `agy --agent tech-lead` from `$HOME` and from a repo checkout; confirm it resolves `~/.gemini/config/agents/tech-lead.md` with only the 9 allowlisted built-in tools (no built-in `invoke_subagent` / `swarm` tools).
-- **End-to-end handoff smoke (Herdr GUI):** follow the 2-step smoke test in **[docs/first-run.md](first-run.md)**.
+- **End-to-end handoff smoke (Herdr GUI):** follow the 2-step smoke test in **[docs/usage.md](usage.md)**.
 
 ## 5. Uninstall
 

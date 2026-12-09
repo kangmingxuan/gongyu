@@ -3,7 +3,7 @@
 [![CI](https://github.com/kangmingxuan/gongyu/actions/workflows/ci.yml/badge.svg)](https://github.com/kangmingxuan/gongyu/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/kangmingxuan/gongyu)](https://github.com/kangmingxuan/gongyu/releases)
 
-Pure cross-family multi-agent orchestration for **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, and **Antigravity CLI** (`agy`), with optional persistent terminal delegation via **Herdr GUI** (`herdr-app` + `hc`).
+Pure cross-family multi-agent orchestration for **Claude Code**, **Codex CLI**, **GitHub Copilot CLI**, and **Antigravity CLI** (`agy`) running on **Herdr GUI** (`herdr-app` + `hc`) persistent, observable worker terminals.
 
 *Inspired by the Chinese proverb "他山之石，可以攻玉" — stones from another hill can polish jade.*
 
@@ -39,23 +39,23 @@ Read START-HERE.md and follow its Agent Convergence Protocol.
 Run Phase 1 (read-only audit via core/scripts/audit.py --json) first, summarize the state, and wait for my approval before installing or changing any files.
 ```
 
-Prefer running manually? Preview with zero disk writes first:
+Prefer running manually? Install **Herdr GUI** (`herdr-app` + `hc`) first, then preview with zero disk writes:
 
 - **Read-only audit:** `python3 core/scripts/audit.py --json` (macOS/Linux) or `python core\scripts\audit.py --json` (Windows)
-- **macOS / Linux:** `bash ./scripts/install.sh --harnesses claude,codex --skip-herdr --dry-run`
-- **Windows (PowerShell 7):** `& .\scripts\install.ps1 -Harnesses copilot,codex -SkipHerdr -DryRun`
+- **macOS / Linux:** `bash ./scripts/install.sh --harnesses claude,codex --dry-run`
+- **Windows (PowerShell 7):** `& .\scripts\install.ps1 -Harnesses copilot,codex -DryRun`
 
-Omit `--skip-herdr` / `-SkipHerdr` when **Herdr GUI** (`herdr-app` + `hc`) is installed.
+Add `--skip-herdr` / `-SkipHerdr` only for role-files-only or headless CI runs. Once `audit.py --strict` reports `state: converged` with `selection.herdr_route == "herdr-gui"`, follow **[docs/first-run.md](docs/first-run.md)** for the 1-minute smoke test and your first real task.
 
-## Supported Harnesses
+## Supported Harnesses & Runtime
 
-| Harness | Tech Lead | Worker Dispatch | What Gongyu Manages |
+| Component | Tech Lead | Worker Dispatch | What Gongyu Manages |
 | --- | --- | --- | --- |
 | `claude` | `--agent tech-lead` | Yes | Read-only `~/.claude/agents/tech-lead.md` + orchestration skill links in `~/.claude/skills/` |
 | `agy` | `--agent tech-lead` | Yes | Read-only `~/.gemini/config/agents/tech-lead.md` (explicit 9-tool allowlist) + skill links in `~/.gemini/config/skills/` |
-| `copilot` | `--agent tech-lead` | Yes | Read-only `<effective Copilot home>/agents/tech-lead.agent.md` (`disable-model-invocation: true`, zero symlinks needed) |
-| `codex` | `-p tech-lead` | Yes | Read-only `<effective Codex home>/tech-lead.config.toml` (Profile V2, zero symlinks needed) |
-| `Herdr GUI` (`herdr-app` + `hc`) | Optional | Optional | Persistent addressable worker terminals, screen inspection, and worktree coordination |
+| `copilot` | `--agent tech-lead --model <model>` | Yes | Read-only `<effective Copilot home>/agents/tech-lead.agent.md` (`disable-model-invocation: true`, zero symlinks needed) |
+| `codex` | `--no-daemon -p tech-lead` | Yes | Read-only `<effective Codex home>/tech-lead.config.toml` (Profile V2, zero symlinks needed) |
+| **Herdr GUI** (`herdr-app` + `hc`) | Required for dispatch | Required | Persistent addressable worker terminals (`hc run --bg`), screen inspection (`hc read`), human takeover (`hc attach`), and worktree coordination |
 
 ## Repository Layout
 
@@ -77,21 +77,23 @@ gongyu/
 │   └── install.ps1                     # Windows PowerShell 7 two-phase installer
 ├── tests/                              # Hygiene, sync/audit unit, Bash & PowerShell test suites
 └── docs/
+    ├── first-run.md                    # 1-minute smoke test & first real task inside Herdr GUI
     ├── methodology.md                  # Multi-agent orchestration methodology
     ├── overlays.md                     # Ownership layers & coexistence with personal dotfiles
     ├── permissions-and-safety.md       # Safety layers, callback grants & safe delegation default
     ├── migration.md                    # Upgrading from v0.1.0, v0.2.0, or v0.3.x
-    └── advanced.md                     # Optional Herdr GUI setup, shell shortcuts & live drills
+    └── advanced.md                     # Optional Herdr GUI templates, shortcuts, custom homes & cleanup
 ```
 
 ## Documentation
 
 - [START-HERE.md](START-HERE.md) — Lean 4-phase convergence protocol (fresh install and routine updates)
+- [docs/first-run.md](docs/first-run.md) — Exact launch commands, 1-minute smoke test, and Day-1 prompts inside Herdr GUI
 - [docs/methodology.md](docs/methodology.md) — Why separate roles, cross-family review, and Shadow Trials
 - [docs/overlays.md](docs/overlays.md) — Directory ownership boundaries and coexistence with personal dotfiles
 - [docs/permissions-and-safety.md](docs/permissions-and-safety.md) — Safety boundaries, callback scopes, and default safe delegation
 - [docs/migration.md](docs/migration.md) — Migrating from `v0.1.0`, `v0.2.0`, or `v0.3.x`
-- [docs/advanced.md](docs/advanced.md) — Optional Herdr GUI templates, shell shortcuts, custom homes, and live drills
+- [docs/advanced.md](docs/advanced.md) — Optional Herdr GUI templates, shell shortcuts, custom homes, live drills, and manual cleanup
 
 ## Companion Project
 

@@ -1119,7 +1119,7 @@ def run_audit(
     if skip_herdr:
         herdr_enabled = False
         herdr_mode = "skipped"
-        herdr_route = "direct-cli"
+        herdr_route = "none"
     elif herdr_gui_detected:
         herdr_enabled = True
         herdr_mode = "gui"
@@ -1127,11 +1127,11 @@ def run_audit(
     elif herdr_explicit_home:
         herdr_enabled = True
         herdr_mode = "config-only"
-        herdr_route = "direct-cli"
+        herdr_route = "none"
     else:
         herdr_enabled = False
-        herdr_mode = "direct-cli-auto"
-        herdr_route = "direct-cli"
+        herdr_mode = "missing-runtime"
+        herdr_route = "none"
     if herdr_gui_detected and os.name == "nt":
         clis["sh.exe"] = probe_cli("sh.exe", probe_versions)
 

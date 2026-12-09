@@ -39,5 +39,5 @@ Choose one approved Tech Lead row as primary (`assigned`) after owner confirmati
 
 ## Local Herdr Templates & Delegation
 
-- **Installed Herdr GUI templates**: list installed worker templates under your Herdr templates directory (or `None — direct CLI mode`).
+- **Installed Herdr GUI templates**: list installed worker templates under your Herdr templates directory (or `None — direct hc run launches`).
 - **Delegation override**: `DEFAULT` (inherits upstream safe in-scope worker prompt delegation after `hc read <t>`; prohibited under delegation are `hc send --force`, credential entry, and other sessions' terminals; explicit per-action/per-target human approval is still required for persistent folder trust, live hosts, pushes, and irreversible or out-of-scope actions). Set to `DISABLED` for manual owner confirmation on every worker prompt, or record an explicit owner-approved per-target scope.

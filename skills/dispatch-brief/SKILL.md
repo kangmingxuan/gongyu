@@ -5,7 +5,7 @@ description: Checklist for writing a handoff brief from the Tech Lead to another
 
 # Dispatch Brief
 
-Pick the worker from `~/.agents/local/tech-lead.md` following `~/.agents/sources/tech-lead.md` (`Dispatch Gate`, `Collaboration & Review`, `Role Matrix & Shadow Trials`). Record notable lessons in `~/.agents/local/dispatch-log.md`; put machine-local notes in `~/.agents/local/tech-lead.md` (then re-run `sync.py`) and portable checklist lessons upstream in `gongyu`. Never edit generated files directly or name private hosts, projects, or networks in upstream files.
+Pick the worker from `~/.agents/local/tech-lead.md` following `~/.agents/sources/tech-lead.md` (`Dispatch Gate`, `Collaboration & Review`, `Role Matrix & Shadow Trials`). Record notable lessons in `~/.agents/local/dispatch-log.md`; put machine-local notes in `~/.agents/local/tech-lead.md` (then run `gongyu apply`) and portable checklist lessons upstream in `gongyu`. Never edit generated files directly or name private hosts, projects, or networks in upstream files.
 
 ## Every brief
 

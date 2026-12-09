@@ -5,3 +5,9 @@ Thumbs.db
 *.bak
 .local/
 tmp/
+.venv/
+dist/
+build/
+__pycache__/
+*.egg-info/
+*.pyc

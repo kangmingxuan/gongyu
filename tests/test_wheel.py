@@ -1,0 +1,117 @@
+"""Exercise the distribution and console script from outside the source tree."""
+
+import email
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+import unittest
+import venv
+import zipfile
+from pathlib import Path
+
+from tests import OVERLAY, ROOT
+from gongyu.assets import CATALOG
+
+
+class WheelTests(unittest.TestCase):
+    def test_wheel_inputs_are_exact_catalog_files(self):
+        config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        includes = config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+        self.assertEqual(includes, {name: "gongyu/_assets/" + name for name in CATALOG})
+
+    def test_sdist_to_wheel_and_isolated_console(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch).resolve()
+            self.assertFalse(work.is_relative_to(ROOT))
+            out = work / "artifacts"
+            out.mkdir()
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", PIP_DISABLE_PIP_VERSION_CHECK="1")
+            for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+                env.pop(key, None)
+
+            def invoke(*args, expected=0, runtime=False):
+                process = subprocess.run(list(map(str, args)), cwd=work, env=isolated if runtime else env,
+                                         capture_output=True, timeout=180, encoding="utf-8", errors="replace")
+                self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
+                return process.stdout
+
+            sdist = out / "gongyu-0.6.0.tar.gz"
+            wheel = out / "gongyu-0.6.0-py3-none-any.whl"
+            if importlib.util.find_spec("build"):
+                invoke(sys.executable, "-m", "build", "--sdist", "--outdir", out, ROOT)
+                shutil.unpack_archive(sdist, work / "source")
+                invoke(sys.executable, "-m", "build", "--wheel", "--outdir", out, work / "source/gongyu-0.6.0")
+            else:
+                uv = shutil.which("uv")
+                self.assertIsNotNone(uv, "Install uv or the Python build frontend for distribution tests")
+                invoke(uv, "build", "--python", sys.executable, "--sdist", "--out-dir", out, ROOT)
+                invoke(uv, "build", "--python", sys.executable, "--wheel", "--out-dir", out, sdist)
+
+            with tarfile.open(sdist) as archive:
+                members = {m.name for m in archive.getmembers() if m.isfile()}
+                for name in (*CATALOG, "tests/test_wheel.py", ".gitattributes", "AGENTS.md", "pyproject.toml", "LICENSE"):
+                    self.assertIn(f"gongyu-0.6.0/{name}", members)
+            with zipfile.ZipFile(wheel) as archive:
+                prefix = "gongyu/_assets/"
+                self.assertEqual({p.removeprefix(prefix) for p in archive.namelist() if p.startswith(prefix)}, set(CATALOG))
+                for key in CATALOG:
+                    self.assertEqual(archive.read(prefix + key), (ROOT / key).read_bytes())
+                meta = email.message_from_bytes(archive.read("gongyu-0.6.0.dist-info/METADATA"))
+                self.assertEqual(meta["Requires-Python"], ">=3.11")
+                self.assertIsNone(meta["Requires-Dist"])
+                self.assertIn("gongyu/py.typed", archive.namelist())
+
+            environment = work / "venv"
+            venv.EnvBuilder(with_pip=True).create(environment)
+            bindir = environment / ("Scripts" if os.name == "nt" else "bin")
+            python = bindir / ("python.exe" if os.name == "nt" else "python")
+            gongyu = bindir / ("gongyu.exe" if os.name == "nt" else "gongyu")
+            invoke(python, "-I", "-m", "pip", "install", "--no-index", "--no-deps", wheel)
+            tools = work / "bin"
+            tools.mkdir()
+            stub = tools / ("codex.cmd" if os.name == "nt" else "codex")
+            stub.write_bytes(b"@echo fixture\r\n" if os.name == "nt" else b"#!/bin/sh\necho fixture\n")
+            stub.chmod(0o755)
+            home = work / "owner"
+            home.mkdir()
+            isolated = dict(env, PATH=os.pathsep.join(map(str, (tools, bindir))), HOME=str(home), USERPROFILE=str(home))
+            isolated.pop("PYTHONDONTWRITEBYTECODE", None)
+            for key in ("CODEX_HOME", "COPILOT_HOME", "HERDR_APP_HOME", "APPDATA", "PYTHONPYCACHEPREFIX"):
+                isolated.pop(key, None)
+            origin = invoke(python, "-I", "-c", "import gongyu; print(gongyu.__file__)", runtime=True)
+            self.assertTrue(Path(origin.strip()).resolve().is_relative_to(environment))
+            self.assertEqual(invoke(gongyu, "--version", runtime=True).strip(), "gongyu 0.6.0")
+            self.assertIn("doctor", invoke(python, "-I", "-m", "gongyu", "--help", runtime=True))
+
+            def report(cmd, *args, expected=0):
+                raw = invoke(gongyu, cmd, *args, "--json", expected=expected, runtime=True)
+                data = json.loads(raw)
+                self.assertEqual((data["schema_version"], data["command"], data["version"], data["exit_code"]),
+                                 (1, cmd, "0.6.0", expected))
+                return data
+
+            self.assertEqual(len(report("show")["assets"]), 15)
+            self.assertEqual(report("show", "roles/tech-lead.md")["content"], (ROOT / "roles/tech-lead.md").read_text(encoding="utf-8"))
+            self.assertTrue(invoke(gongyu, "show", "START-HERE.md", runtime=True).startswith("# Start here"))
+            report("show", "../README.md", expected=2)
+            report("apply", "--check", "--dry-run", expected=2)
+            self.assertEqual(report("doctor")["summary"]["state"], "fresh")
+            self.assertIn("State: fresh", invoke(gongyu, "doctor", runtime=True))
+            report("doctor", "--strict", expected=1)
+            report("apply", "--check", expected=1)
+            report("apply", "--dry-run")
+            self.assertEqual(list(home.iterdir()), [])
+            report("apply")
+            self.assertEqual(report("doctor")["summary"]["state"], "needs-onboarding")
+            (home / ".agents/local/tech-lead.md").write_bytes(OVERLAY.encode())
+            self.assertEqual(report("doctor")["summary"]["state"], "needs-apply")
+            report("apply")
+            self.assertEqual(report("apply", "--check")["summary"]["planned_writes"], 0)
+            self.assertTrue(report("doctor", "--strict")["summary"]["converged"])
+            self.assertFalse(list(home.rglob("__pycache__")))

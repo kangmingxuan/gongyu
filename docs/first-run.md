@@ -1,10 +1,10 @@
 # First Run — 1-Minute Smoke Test & Day-1 Prompts
 
-Run this guide once `audit.py --strict` reports `state: converged` **and** `selection.herdr_route == "herdr-gui"` (if `selection.herdr_route == "none"`, install Herdr GUI and re-run the installer without `--skip-herdr` first). Worker dispatch runs through **Herdr GUI** (`herdr-app` + `hc`) persistent terminals (hidden in the background by default; inspect anytime with `hc read <t>` or take over with `hc attach <t>`).
+Run `gongyu doctor --strict --json`. Require exit code `0`, `summary.state` equal to `converged`, and `selection.runtime` equal to `herdr`. Open Herdr GUI in any workspace. Confirm that `herdr-app ls` lists the lead's own `HC_TERMINAL_ID` before dispatch.
 
 ## 1. Launch Your Tech Lead Inside Herdr GUI
 
-Open a terminal inside **Herdr GUI** in your `gongyu` clone (for the smoke test) or any project repository, and launch your approved Primary Tech Lead (verify effective harness permissions per [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) first; replace `<...>` with verified local values from `~/.agents/local/tech-lead.md`; include the bracketed effort flag when your approved row specifies an effort, and omit it when the row leaves effort unset):
+Open a terminal inside **Herdr GUI** in your workspace, and launch your approved Primary Tech Lead (verify effective harness permissions per [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) first; replace `<...>` with verified local values from `~/.agents/local/tech-lead.md`; include the bracketed effort flag when your approved row specifies an effort, and omit it when the row leaves effort unset):
 
 - **Claude Code:** `claude --agent tech-lead --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
@@ -13,7 +13,7 @@ Open a terminal inside **Herdr GUI** in your `gongyu` clone (for the smoke test)
 
 ## 2. Two-Step Smoke Test (~1 Minute, Read-Only)
 
-Run **Step 1** first inside the fresh Tech Lead session in your `gongyu` clone, and verify it passes before pasting **Step 2**:
+Run **Step 1** first inside the fresh Tech Lead session in your workspace, and verify it passes before pasting **Step 2**:
 
 ### Step 1 — Role Load Check (~15 seconds, zero tool calls)
 
@@ -22,15 +22,21 @@ From your already-loaded instructions, quote my Primary Tech Lead declaration an
 ```
 
 - **Pass:** The quoted declaration and full row match your `~/.agents/local/tech-lead.md` with zero file reads. A single-family host can pass this check.
-- **If Step 1 fails or says `"bindings unavailable"`:** **stop—do not paste Step 2.** Verify your generated role file with `sync.py --check` and confirm your launch command matches Section 1, then retry Step 1 in a fresh Tech Lead session.
+- **If Step 1 fails or says `"bindings unavailable"`:** **stop—do not paste Step 2.** Verify your generated role file with `gongyu apply --check` and confirm your launch command matches Section 1, then retry Step 1 in a fresh Tech Lead session.
 
 ### Step 2 — Herdr GUI Worker Handoff (~1 minute, read-only)
 
 ```text
-Dispatch one approved worker via Herdr GUI (hc run --bg) from this checkout to run `git hash-object --no-filters -- LICENSE` and write the full object ID to a fresh, unused run path under ~/.agents/local/runs/<YYYY-MM-DD>-smoke-<id>/result-r1.md (never overwrite an existing result file). Keep the checkout strictly read-only, use no nested workers, wait for the literal hc send callback, read back that exact result file, compare it against your own `git hash-object --no-filters -- LICENSE`, and clean up the worker terminal with hc kill and hc rm after verification. Report SMOKE PASS or SMOKE FAIL.
+Dispatch one approved worker via `hc run --bg` to compute SHA-256 of `~/.agents/sources/tech-lead.md`. Grant read access to that file and write access to one fresh result file under `~/.agents/local/runs/`. Give the worker its exact result path and literal parent callback. Keep the workspace read-only. Use no nested workers. Wait for the callback, read that result, and hash the same file independently. After the hashes match, use `hc kill` and `hc rm` on this worker. Report SMOKE PASS or the failed step.
 ```
 
-**Pass:** Tech Lead dispatches via `hc run --bg`, receives the literal `hc send <parent>` callback, matches the object ID independently from that exact result file, leaves `git status --short` unchanged, and leaves no smoke worker running in `hc ls`. *(A same-family worker proves Herdr transport; it earns no cross-family review credit.)*
+**Pass:** Tech Lead dispatches via `hc run --bg`, receives the literal `hc send <parent>` callback, matches the SHA-256 digest in that exact result file, preserves the workspace, and leaves no smoke worker running in `hc ls`. *(A same-family worker proves Herdr transport; it earns no cross-family review credit.)*
+
+Use the same file for both reads. For a default home, this command prints its digest on all supported platforms:
+
+```sh
+python -c "import hashlib, pathlib; print(hashlib.sha256((pathlib.Path.home() / '.agents/sources/tech-lead.md').read_bytes()).hexdigest())"
+```
 
 ## 3. First Real Tasks (Copy-Paste Prompts)
 

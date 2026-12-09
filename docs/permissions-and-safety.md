@@ -2,6 +2,8 @@
 
 Gongyu separates **non-negotiable safety structure** from **per-machine permission knobs**. Harness permission modes start conservative (lower-friction auto modes, callback grants, and any approval scope beyond the safe in-scope default require explicit owner opt-in), while safe in-scope worker prompt delegation after `hc read <t>` is enabled by default and can be disabled per machine.
 
+Run `gongyu doctor --strict` to check managed roles, active shadows, and Herdr launch configuration. Inspect effective permissions before each launch.
+
 ## Four Layers of Safety
 
 | Layer | How to apply it |
@@ -74,10 +76,10 @@ On personal macOS or Linux machines (unlike disposable isolated VMs), prefer kee
 
 ## Safe In-Scope Delegation
 
-`core/sources/tech-lead.md` enables **safe in-scope worker prompt delegation by default** (overridable in `~/.agents/local/tech-lead.md`):
+`roles/tech-lead.md` enables **safe in-scope worker prompt delegation by default** (overridable in `~/.agents/local/tech-lead.md`):
 
 - **Allowed by default (after `hc read <t>`):** the Tech Lead may approve safe, in-scope prompts (**one-time folder trust**, **authorized worktree/repo writes**, and **routine in-scope local shell commands**) via `hc keys <t> ...`.
-- **Opt-out & legacy precedence:** owners who prefer manual confirmation for every worker prompt can set `` - **Delegation override**: `DISABLED` `` in `~/.agents/local/tech-lead.md`. On upgraded hosts whose overlay still carries a legacy `User-granted delegation` entry (`DISABLED` or an explicit scope) without `Delegation override`, that legacy entry remains in effect until the owner replaces it.
+- **Delegation override:** Set `Delegation override` to `DISABLED` in `~/.agents/local/tech-lead.md` to require manual confirmation for every worker prompt. Run `gongyu apply` after editing it.
 - **Hard stops (never covered by delegated worker approval):**
   - **Prohibited under delegation:** never use `hc send --force`, never enter credentials, and never touch terminals started by another session.
   - **Requires explicit human approval naming the specific action and target:** persistent folder trust (which modifies global harness config such as `trustedWorkspaces` in `agy`, `~/.copilot/config.json`, or `[projects.*]` in Codex — only when the owner's grant explicitly names that folder and persistent change), live host/router/DNS/provider changes, pushes, and irreversible or out-of-scope actions.

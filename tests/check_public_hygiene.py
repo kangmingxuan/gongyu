@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         assert spec is not None and spec.loader is not None
         audit_mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(audit_mod)
-        for src_rel in ("core/sources/global.md", "core/sources/tech-lead.md"):
+        for src_rel in ("core/sources/tech-lead.md",):
             src_path = root / src_rel
             if src_path.is_file():
                 found = audit_mod.find_placeholders(src_path.read_text(encoding="utf-8"))

@@ -23,13 +23,13 @@ Choose the **harness** for its tools and the **model** for the task:
 
 Choose a **second model family** when the first worker's assumptions matter. A GPT implementer and a Claude or Gemini reviewer approach the same problem with different blind spots. Two models from the same family running in different CLIs do not provide cross-family independence. Even a different family can miss a bug unless given concrete checks.
 
-## 3. One Source of Truth and Separate Roles
+## 3. Separate Tech Lead and Worker Roles (Zero Global Intrusion)
 
-- Separate upstream portable policy (`~/.agents/sources/global.md` and `~/.agents/sources/tech-lead.md`) from owner/machine-local overlays (`~/.agents/local/global.md` and `~/.agents/local/tech-lead.md`) so upstream upgrades never overwrite personal preferences or earned local evidence.
-- Generate read-only outputs deterministically with `~/.agents/scripts/sync.py` (Python 3.11+): `~/.agents/AGENTS.md` (shared global instructions), `~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, and `<effective Copilot home>/agents/tech-lead.agent.md` (kept outside `~/.agents/agents/` so `agy --agent tech-lead` is never shadowed by workspace discovery when launched from `$HOME`).
-- Load the Tech Lead role **only** explicitly via `--agent tech-lead` (`claude`, `agy`, `copilot`) or `-p tech-lead` (`codex`).
+- Separate upstream portable orchestration policy (`~/.agents/sources/tech-lead.md`) from machine-local bindings (`~/.agents/local/tech-lead.md`) so upstream upgrades never overwrite earned local evidence.
+- Generate read-only per-harness Tech Lead configs deterministically with `~/.agents/scripts/sync.py` (Python 3.11+): `~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, and `<effective Copilot home>/agents/tech-lead.agent.md` (kept outside `~/.agents/agents/` so `agy --agent tech-lead` is never shadowed by workspace discovery when launched from `$HOME`).
+- Load the Tech Lead role via `--agent tech-lead` (`claude`, `agy`, `copilot`) or `-p tech-lead` (`codex`). User-owned global instruction files (`AGENTS.md` / `CLAUDE.md`) remain completely untouched; note that Claude Code can still auto-discover registered agents in `~/.claude/agents/` by description.
 - Start workers in their ordinary default role and pass their exact scope, allowed writes, stop conditions, and callback in the task brief. Workers must not inherit orchestration or approval authority.
-- Keep portable skills under `~/.agents/skills/` and machine-local state (`global.md`, `tech-lead.md`, `dispatch-log.md`, `runs/<YYYY-MM-DD>-<topic>/`) under `~/.agents/local/`. Share the portable rules; keep every machine's overlays, logs, and run evidence local.
+- Keep machine-local state (`tech-lead.md`, `dispatch-log.md`, `runs/<YYYY-MM-DD>-<topic>/`) under `~/.agents/local/`.
 
 ## 4. Dispatch and Review by Consequence
 
@@ -41,8 +41,7 @@ Ask whether a change affects **command execution, effective permissions, data ha
 | Work type | Required review & verification |
 | --- | --- |
 | Implementation | Writer verifies every proposed review finding against the governing code before editing (must not apply findings that do not hold). Reviewer checks affected behavior, real test output, and consequences. Dispatch heavy implementation. |
-| Human-facing guide | A GPT worker drafts from primary sources. The Tech Lead restructures/polishes without inventing facts (any added fact goes into an evidence file first). A checker from a different family than the editor verifies every claim and command against sources. Repeat cross-family checks after any fix that changes a fact, condition, scope, or command. |
-| Agent-facing instructions or operation record | A GPT worker drafts directly (accuracy first, no polish pass). A non-GPT checker verifies against sources. Repeat cross-family checks from the fixer whenever a fix alters a fact, condition, scope, or command. |
+| Documentation & factual claims | A checker from a different model family than the last substantive editor verifies newly written factual claims, conditions, scopes, commands, or link replacements against primary sources. Repeat cross-family checks after any fix that changes a fact, condition, scope, or command. |
 | Complex audit | Split co-reviewers by **perspective**, not by file: assign factual verification and command/permission consequences to the cross-family reviewer, and consistency, duplication, edge cases, and navigation to the paired reviewer. |
 
 Additional stop rules:
@@ -54,22 +53,12 @@ Additional stop rules:
 
 ## 5. Evidence-Based Role Matrix and Shadow Trials
 
-Maintain a local **Role Matrix** in `~/.agents/local/tech-lead.md` (and re-run `sync.py --only global,<approved-harnesses>` after edits, omitting `--only` only when all four harnesses are approved) keyed by harness, model, and use (`untested`, `trial`, `assigned`, `excluded`) backed by an append-only `~/.agents/local/dispatch-log.md`:
+Do not copy model rankings from another machine or another month. Endpoints, model catalogs, tool adapters, and prompt behavior drift.
 
-- Start every new machine at **`n = 0`** so assignments reflect actual local routes and tool versions.
-- Record submit time, completion time, elapsed duration, and outcome after every dispatch.
-- Log the Tech Lead's own errors in the same format (what a checker or user caught, severity, and whether a Tech Lead edit introduced it).
-- Run a **Shadow Trial** when quota allows, the task is medium-sized, and outcomes are verifiable:
-  - Give primary and shadow the same scope, isolated `git worktree` checkouts for writing tasks, and distinct result filenames.
-  - Write scoring criteria before reading outputs.
-  - Only the primary delivers code or text; verify any shadow finding before adopting it. Never shadow live external mutations (have the shadow submit a plan instead).
-- Promote or change a role only after **3 consistent real-task samples** for that specific use (or an explicit owner decision). Synthetic smoke tests and writing contests do not increment `n`.
-
-## 6. Observable Execution and Isolated Workspaces
-
-Run workers inside persistent, addressable terminals (such as Herdr / `hc`) rather than opaque subagents whenever you need live inspection, steering, or human takeover (`hc read`, `hc wait`, `hc attach`):
-
-- Give parallel writers disjoint file ownership and separate `git worktree` checkouts.
-- A single writer and read-only reviewers may share a checkout only when workers do not run `git add` or `git commit`.
-- Store briefs and per-worker, per-round result files under `~/.agents/local/runs/<YYYY-MM-DD>-<topic>/` outside the repository checkout so reports never pollute diffs or clean-worktree gates.
-- Do not treat file existence or bare `idle` as completion; require the worker's round callback or finished turn **and** read back the complete result file.
+1. Start every machine's `~/.agents/local/tech-lead.md` from `core/templates/local-tech-lead.md.template` with `n = 0` on every row.
+2. Log notable observations, trials, Tech Lead self-audits, and promotion evidence in `~/.agents/local/dispatch-log.md`.
+3. Use **Shadow Trials** to evaluate `trial` or `untested` rows on medium, verifiable tasks:
+   - Run the shadow in its own isolated `git worktree` (for writing tasks) with a distinct result file.
+   - Only the primary worker's output counts; the shadow never commits, pushes, or makes live changes.
+   - Score both outputs against criteria written before reading them.
+4. Promote or change a role only after **3 consistent real-task samples** (or an explicit user decision). Keep `excluded` rows excluded until new evidence arrives.

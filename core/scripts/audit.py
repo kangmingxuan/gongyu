@@ -34,18 +34,15 @@ if str(SCRIPT_DIR) not in sys.path:
 import sync as sync_mod  # noqa: E402
 
 UPSTREAM_CORE_FILES: tuple[str, ...] = (
-    "sources/global.md",
     "sources/tech-lead.md",
     "scripts/sync.py",
     "scripts/audit.py",
     "skills/dispatch-brief/SKILL.md",
-    "skills/maintain-local-ai-tools/SKILL.md",
-    "skills/maintain-local-ai-tools/agents/openai.yaml",
 )
 
 EXECUTABLE_CORE_FILES = frozenset({"scripts/sync.py", "scripts/audit.py"})
 ALL_HARNESSES: tuple[str, ...] = ("claude", "agy", "codex", "copilot")
-CORE_SKILLS: tuple[str, ...] = ("dispatch-brief", "maintain-local-ai-tools")
+CORE_SKILLS: tuple[str, ...] = ("dispatch-brief",)
 HERDR_SKILLS: tuple[str, ...] = ("hc", "herdr-app")
 
 CONFIG_PLACEHOLDERS: tuple[str, ...] = (
@@ -56,14 +53,11 @@ CONFIG_PLACEHOLDERS: tuple[str, ...] = (
     "<agy-audit-model>",
     "<codex-primary-model>",
     "<codex-checker-model>",
+    "<claude-or-agy-checker-model>",  # Retired v0.3.x Writing & Review placeholder
     "<copilot-model>",
     "<copilot-lead-model>",
-    "<claude-or-agy-checker-model>",
     "<effort>",
     "<assigned-or-untested>",
-    "<preferred-language>",
-    "<browser-name>",
-    "<profile-name>",
 )
 
 ANGLE_PLACEHOLDER_RE = re.compile(r"<[A-Za-z][A-Za-z0-9 _./:-]*>")
@@ -72,7 +66,7 @@ WILDCARD_HC_SEND_RE = re.compile(r"shell\(\s*hc\s+send\s*:\s*\*\s*\)")
 
 def detect_default_repo() -> Path | None:
     candidate = SCRIPT_DIR.parent.parent
-    if (candidate / "core/sources/global.md").is_file() and (candidate / "core/scripts/sync.py").is_file():
+    if (candidate / "core/sources/tech-lead.md").is_file() and (candidate / "core/scripts/sync.py").is_file():
         return candidate
     return None
 
@@ -501,7 +495,6 @@ def audit_local_overlays(
     result: dict[str, dict[str, Any]] = {}
 
     for key, filename, required in (
-        ("global", "global.md", False),
         ("tech_lead", "tech-lead.md", True),
     ):
         path = local_dir / filename
@@ -642,50 +635,10 @@ def check_symlink(expected_target: Path, link_path: Path, kind: str) -> dict[str
     return row
 
 
-def check_claude_import(home: Path) -> dict[str, Any]:
-    claude_md = home / ".claude/CLAUDE.md"
-    row: dict[str, Any] = {
-        "path": str(claude_md),
-        "expected_import": "@~/.agents/AGENTS.md",
-        "kind": "import",
-        "ownership": "harness-import",
-    }
-    try:
-        sync_mod.check_full_ancestors(claude_md)
-        info = os.lstat(claude_md)
-    except FileNotFoundError:
-        row["status"] = "missing"
-        return row
-    except (OSError, ValueError) as exc:
-        row["status"] = "conflict"
-        row["detail"] = sanitize_io_detail(exc)
-        return row
-
-    if stat.S_ISLNK(info.st_mode) or sync_mod.is_reparse_point(info) or not stat.S_ISREG(info.st_mode):
-        row["status"] = "conflict"
-        row["detail"] = "CLAUDE.md is a symlink, reparse point, or non-regular file"
-        return row
-
-    try:
-        text = claude_md.read_bytes().decode("utf-8").lstrip("\ufeff").replace("\r\n", "\n")
-    except (OSError, UnicodeDecodeError) as exc:
-        row["status"] = "conflict"
-        row["detail"] = sanitize_io_detail(exc)
-        return row
-
-    if any(line == "@~/.agents/AGENTS.md" for line in text.split("\n")):
-        row["status"] = "ok"
-    else:
-        row["status"] = "missing-import"
-    return row
-
-
 def audit_links(
     home: Path,
     selected_harnesses: list[str],
     herdr_enabled: bool,
-    codex_home: Path | None,
-    copilot_home: Path | None,
 ) -> list[dict[str, Any]]:
     agents_home = home / ".agents"
     skills: list[str] = list(CORE_SKILLS)
@@ -701,17 +654,11 @@ def audit_links(
 
     rows: list[dict[str, Any]] = []
     if "claude" in selected_harnesses:
-        rows.append(check_claude_import(home))
         for skill in skills:
             rows.append(check_symlink(agents_home / "skills" / skill, home / ".claude/skills" / skill, "dir"))
     if "agy" in selected_harnesses:
-        rows.append(check_symlink(agents_home / "AGENTS.md", home / ".gemini/AGENTS.md", "file"))
         for skill in skills:
             rows.append(check_symlink(agents_home / "skills" / skill, home / ".gemini/config/skills" / skill, "dir"))
-    if "codex" in selected_harnesses and codex_home is not None:
-        rows.append(check_symlink(agents_home / "AGENTS.md", codex_home / "AGENTS.md", "file"))
-    if "copilot" in selected_harnesses and copilot_home is not None:
-        rows.append(check_symlink(agents_home / "AGENTS.md", copilot_home / "copilot-instructions.md", "file"))
     return rows
 
 
@@ -745,26 +692,44 @@ def audit_deprecated_and_shadows(
             continue
         findings.append({"path": str(path), "kind": kind, "reason": reason})
 
+    return findings
+
+
+def audit_handoff_advisories(home: Path) -> list[dict[str, Any]]:
+    """Report non-blocking v0.3.x global-instruction handoff notices without blocking strict orchestration convergence."""
+    advisories: list[dict[str, Any]] = []
+    global_src = home / ".agents/sources/global.md"
+    try:
+        os.lstat(global_src)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as exc:
+        advisories.append({
+            "path": str(global_src),
+            "kind": "v0.3.0-global-source",
+            "reason": sanitize_io_detail(exc),
+        })
+    else:
+        advisories.append({
+            "path": str(global_src),
+            "kind": "v0.3.0-global-source",
+            "reason": "Optional global handoff notice (non-blocking): Gongyu v0.4.0 no longer manages global AGENTS.md; keep if personal dotfiles or symlinks consume it, or retire per docs/migration.md",
+        })
+
     agents_md = home / ".agents/AGENTS.md"
     try:
         info = os.lstat(agents_md)
-        if stat.S_ISLNK(info.st_mode):
-            findings.append({
-                "path": str(agents_md),
-                "kind": "unmanaged-agents-md",
-                "reason": "Symlink at ~/.agents/AGENTS.md; v0.3.0 generates read-only AGENTS.md from sources/global.md + local/global.md",
-            })
-        elif stat.S_ISREG(info.st_mode):
-            if not sync_mod.is_generated_file("global", agents_md.read_bytes()):
-                findings.append({
+        if not stat.S_ISLNK(info.st_mode) and stat.S_ISREG(info.st_mode):
+            if sync_mod.is_retired_global_generated(agents_md.read_bytes()):
+                advisories.append({
                     "path": str(agents_md),
-                    "kind": "unmanaged-agents-md",
-                    "reason": "Unmanaged ~/.agents/AGENTS.md without sync.py header; extract personal rules to ~/.agents/local/global.md before migrating",
+                    "kind": "v0.3.0-generated-agents-md",
+                    "reason": "Optional global handoff notice (non-blocking): file carries the retired v0.3.x sync.py header; Gongyu v0.4.0 no longer refreshes AGENTS.md (leave untouched if owned by a personal generator, or hand off per docs/migration.md)",
                 })
-    except (FileNotFoundError, OSError):
+    except (FileNotFoundError, NotADirectoryError, OSError):
         pass
 
-    return findings
+    return advisories
 
 
 def audit_herdr_safety(
@@ -956,6 +921,9 @@ def resolve_effective_homes(
     copilot_home_arg: Path | None,
 ) -> tuple[Path | None, Path | None, dict[str, str]]:
     agents_root = home / ".agents"
+    known_reserved = sync_mod.known_reserved_global_paths(
+        home, home_overridden, codex_home_arg, copilot_home_arg,
+    )
     codex_home: Path | None = None
     copilot_home: Path | None = None
     home_errors: dict[str, str] = {}
@@ -972,6 +940,7 @@ def resolve_effective_homes(
         try:
             if sync_mod.is_same_or_under(ch, agents_root):
                 raise ValueError(f"effective Codex home must not be inside {agents_root}")
+            sync_mod.validate_home_not_reserved_global(ch, "Codex", known_reserved)
         except OSError as exc:
             home_errors["codex"] = f"conflict: boundary check failed ({sanitize_io_detail(exc)})"
         else:
@@ -988,6 +957,7 @@ def resolve_effective_homes(
         try:
             if sync_mod.is_same_or_under(cph, agents_root):
                 raise ValueError(f"effective Copilot home must not be inside {agents_root}")
+            sync_mod.validate_home_not_reserved_global(cph, "Copilot", known_reserved)
         except OSError as exc:
             home_errors["copilot"] = f"conflict: boundary check failed ({sanitize_io_detail(exc)})"
         else:
@@ -998,6 +968,7 @@ def resolve_effective_homes(
 
 def summarize_audit(
     repo: Path | None,
+    selected_harnesses: list[str],
     upstream_core: list[dict[str, Any]],
     local_overlays: dict[str, dict[str, Any]],
     generated: list[dict[str, Any]],
@@ -1006,12 +977,13 @@ def summarize_audit(
     herdr: dict[str, Any] | None,
 ) -> dict[str, Any]:
     core_by_rel = {r["rel"]: r["status"] for r in upstream_core}
-    global_src_missing = core_by_rel.get("sources/global.md") == "missing"
     tl_src_missing = core_by_rel.get("sources/tech-lead.md") == "missing"
     all_core_missing = all(row["status"] == "missing" for row in upstream_core)
 
     def is_recognized_migration_generated(row: dict[str, Any]) -> bool:
         st = row["status"]
+        if st.startswith("conflict: planned "):
+            return False
         return (
             st.startswith("conflict: destination is a symlink")
             or st.startswith("conflict: independent file")
@@ -1021,11 +993,7 @@ def summarize_audit(
         )
 
     def is_expected_missing_source_err(row: dict[str, Any]) -> bool:
-        if not row["status"].startswith("conflict: source error:"):
-            return False
-        if row["target"] == "global":
-            return global_src_missing
-        return tl_src_missing
+        return row["status"].startswith("conflict: source error:") and tl_src_missing
 
     has_deprecated = len(deprecated_and_shadows) > 0
     has_migration_generated = any(is_recognized_migration_generated(row) for row in generated)
@@ -1046,8 +1014,7 @@ def summarize_audit(
     )
 
     any_surviving_local_evidence = (
-        local_overlays["global"]["status"] != "missing-optional"
-        or local_overlays["tech_lead"]["status"] != "missing-required"
+        local_overlays["tech_lead"]["status"] != "missing-required"
         or local_overlays["dispatch_log"]["status"] != "missing"
         or local_overlays["runs_dir"]["status"] != "missing"
     )
@@ -1058,10 +1025,11 @@ def summarize_audit(
         or local_overlays["runs_dir"]["status"] == "missing"
     )
     any_gen_update = any(row["status"] in ("missing", "out-of-date", "writable") for row in generated)
-    any_link_update = any(row["status"] in ("missing", "missing-import") for row in links)
+    any_link_update = any(row["status"] == "missing" for row in links)
+    no_harnesses_selected = len(selected_harnesses) == 0
     needs_onboarding = (
-        local_overlays["tech_lead"]["status"] in ("missing-required", "unresolved-placeholders", "incomplete-bindings")
-        or local_overlays["global"]["status"] == "unresolved-placeholders"
+        no_harnesses_selected
+        or local_overlays["tech_lead"]["status"] in ("missing-required", "unresolved-placeholders", "incomplete-bindings")
         or (herdr is not None and any(i["kind"] == "unresolved-placeholders" for i in herdr["issues"]))
     )
 
@@ -1071,18 +1039,24 @@ def summarize_audit(
         actions.append("Resolve reported path, wrong-target link, overlay, or Herdr safety conflicts before running install or sync.")
     elif has_deprecated or has_migration_generated:
         state = "needs-migration"
-        actions.append("Back up unmanaged or deprecated files (including old ~/.agents/sources/tech-lead.md, v0.1 nested agy symlinks, and v0.2 generated role files), extract personal rules/bindings to ~/.agents/local/{global,tech-lead}.md, remove approved retired paths and dependent instruction symlinks, then install and sync.")
+        actions.append("Follow docs/migration.md to back up and retire deprecated v0.1/v0.2/v0.3 files, preserve ~/.agents/local/tech-lead.md, then install and sync.")
     elif all_core_missing and not any(row["status"] == "ok" for row in generated) and not any_surviving_local_evidence:
         state = "fresh"
-        actions.append("Run START-HERE.md Phase 2 choices, preview install (--dry-run / -DryRun), install core and links, then create ~/.agents/local/tech-lead.md (n=0) and re-run sync.py.")
+        if no_harnesses_selected:
+            actions.append("No supported harness CLIs (claude, agy, codex, copilot) were detected on PATH; install at least one or pass --harnesses / --all-harnesses.")
+        else:
+            actions.append("Follow START-HERE.md: confirm harnesses and Primary Tech Lead, preview install (--dry-run / -DryRun), install core, create ~/.agents/local/tech-lead.md (n=0), and run sync.py.")
     elif any_core_update or any_local_scaffold_missing or any_gen_update or any_link_update:
         state = "needs-update"
-        actions.append("Preview install with --force-core --dry-run (or -ForceCore -DryRun) using your approved --harnesses subset to install/update upstream core and re-sync generated outputs while preserving existing ~/.agents/local/ overlays and earned n counts.")
+        actions.append("Preview install with --force-core --dry-run (or -ForceCore -DryRun) using your approved --harnesses subset to update upstream core and re-sync Tech Lead outputs while preserving ~/.agents/local/.")
         if needs_onboarding:
             actions.append("Create or finalize ~/.agents/local/tech-lead.md (with Active Matrix, an assigned primary Tech Lead, and zero unresolved <...> placeholders) and re-run sync.py.")
     elif needs_onboarding:
         state = "needs-onboarding"
-        actions.append("Finalize ~/.agents/local/tech-lead.md (include '## Active Matrix' with an assigned Tech Lead row and zero <...> placeholders) and optional ~/.agents/local/global.md, then run sync.py and re-verify with audit.py --strict.")
+        if no_harnesses_selected:
+            actions.append("No supported harness CLIs (claude, agy, codex, copilot) were detected on PATH; install at least one or pass --harnesses / --all-harnesses.")
+        else:
+            actions.append("Finalize ~/.agents/local/tech-lead.md (include '## Active Matrix' with '- **Primary Tech Lead**: `<harness>` · `<model>`' and a matching assigned row, zero <...> placeholders), then run sync.py and re-verify with audit.py --strict.")
     elif repo is None or any_core_unverified:
         state = "unverified"
         actions.append("Upstream core parity was not checked because no gongyu checkout was provided; re-run with --repo <path-to-gongyu> --strict to certify convergence.")
@@ -1135,14 +1109,31 @@ def run_audit(
         selected_harnesses = [h for h in ALL_HARNESSES if shutil.which(h) is not None]
         harness_selection_mode = "auto-detected"
 
-    herdr_enabled = not skip_herdr
     py_name = "python3" if os.name != "nt" else "python"
-    cli_names: list[str] = [*selected_harnesses, py_name, "mise", "chezmoi"]
-    if herdr_enabled:
+    cli_names: list[str] = [*selected_harnesses, py_name]
+    if not skip_herdr:
         cli_names.extend(["hc", "herdr-app"])
-        if os.name == "nt":
-            cli_names.append("sh.exe")
     clis = {cmd: probe_cli(cmd, probe_versions) for cmd in dict.fromkeys(cli_names)}
+    herdr_gui_detected = (not skip_herdr) and clis["hc"]["installed"] and clis["herdr-app"]["installed"]
+    herdr_explicit_home = (not skip_herdr) and (herdr_core_home_arg is not None or herdr_app_home_arg is not None)
+    if skip_herdr:
+        herdr_enabled = False
+        herdr_mode = "skipped"
+        herdr_route = "direct-cli"
+    elif herdr_gui_detected:
+        herdr_enabled = True
+        herdr_mode = "gui"
+        herdr_route = "herdr-gui"
+    elif herdr_explicit_home:
+        herdr_enabled = True
+        herdr_mode = "config-only"
+        herdr_route = "direct-cli"
+    else:
+        herdr_enabled = False
+        herdr_mode = "direct-cli-auto"
+        herdr_route = "direct-cli"
+    if herdr_gui_detected and os.name == "nt":
+        clis["sh.exe"] = probe_cli("sh.exe", probe_versions)
 
     codex_home, copilot_home, home_errors = resolve_effective_homes(
         home, home_overridden, selected_harnesses, codex_home_arg, copilot_home_arg,
@@ -1151,14 +1142,18 @@ def run_audit(
     upstream_core = audit_upstream_core(home, repo)
     local_overlays = audit_local_overlays(home, home_overridden, selected_harnesses, codex_home, copilot_home)
 
-    sync_selected = ["global", *(h for h in selected_harnesses if h not in home_errors)]
-    plans = sync_mod.evaluate_targets(
-        selected=sync_selected,
-        home=home,
-        home_overridden=home_overridden,
-        codex_home=codex_home,
-        copilot_home=copilot_home,
-        check_only=True,
+    sync_selected = [h for h in selected_harnesses if h not in home_errors]
+    plans = (
+        sync_mod.evaluate_targets(
+            selected=sync_selected,
+            home=home,
+            home_overridden=home_overridden,
+            codex_home=codex_home if codex_home is not None else codex_home_arg,
+            copilot_home=copilot_home if copilot_home is not None else copilot_home_arg,
+            check_only=True,
+        )
+        if sync_selected
+        else []
     )
     generated = [
         {"target": key, "path": str(target), "ownership": "generated", "status": status}
@@ -1167,8 +1162,9 @@ def run_audit(
     for err_harness, err_status in home_errors.items():
         generated.append({"target": err_harness, "path": "", "ownership": "generated", "status": err_status})
 
-    links = audit_links(home, selected_harnesses, herdr_enabled, codex_home, copilot_home)
+    links = audit_links(home, selected_harnesses, herdr_gui_detected)
     deprecated = audit_deprecated_and_shadows(home, selected_harnesses, copilot_home)
+    handoff_advisories = audit_handoff_advisories(home)
     herdr = (
         audit_herdr_safety(home, home_overridden, herdr_core_home_arg, herdr_app_home_arg)
         if herdr_enabled
@@ -1177,6 +1173,7 @@ def run_audit(
 
     summary = summarize_audit(
         repo=repo,
+        selected_harnesses=selected_harnesses,
         upstream_core=upstream_core,
         local_overlays=local_overlays,
         generated=generated,
@@ -1202,6 +1199,8 @@ def run_audit(
             "harnesses": selected_harnesses,
             "mode": harness_selection_mode,
             "herdr_enabled": herdr_enabled,
+            "herdr_mode": herdr_mode,
+            "herdr_route": herdr_route,
         },
         "clis": clis,
         "upstream_core": upstream_core,
@@ -1209,6 +1208,7 @@ def run_audit(
         "generated": generated,
         "links": links,
         "deprecated_and_shadows": deprecated,
+        "handoff_advisories": handoff_advisories,
         "herdr": herdr,
         "summary": summary,
     }
@@ -1220,7 +1220,7 @@ def format_human_report(report: dict[str, Any]) -> str:
     lines = [
         f"Gongyu Audit State: {summary['state']} (converged={summary['converged']})",
         f"Host: {report['host']['os']} ({report['host']['arch']}), Python {report['host']['python_version']}",
-        f"Harnesses ({report['selection']['mode']}): {', '.join(report['selection']['harnesses']) or 'none'} | Herdr: {report['selection']['herdr_enabled']}",
+        f"Harnesses ({report['selection']['mode']}): {', '.join(report['selection']['harnesses']) or 'none'} | Herdr: {report['selection']['herdr_route']} ({report['selection']['herdr_mode']})",
         f"Upstream core: {counts['upstream_core_ok']}/{counts['upstream_core_total']} ok | Generated: {counts['generated_ok']}/{counts['generated_total']} ok | Links: {counts['links_ok']}/{counts['links_total']} ok | Deprecated/shadows: {counts['deprecated_or_shadows']}",
     ]
     for section_label, rows, status_key, path_key in (
@@ -1241,6 +1241,8 @@ def format_human_report(report: dict[str, Any]) -> str:
             lines.append(f"  Local overlay [{row['status']}]: {key} ({row['path']}){detail}{extra}")
     for item in report["deprecated_and_shadows"]:
         lines.append(f"  Deprecated/shadow [{item['kind']}]: {item['path']} — {item['reason']}")
+    for item in report.get("handoff_advisories", []):
+        lines.append(f"  Advisory [{item['kind']}]: {item['path']} — {item['reason']}")
     if report["herdr"] and report["herdr"]["issues"]:
         for item in report["herdr"]["issues"]:
             lines.append(f"  Herdr safety [{item['kind']}]: {item['ref']}")
@@ -1269,7 +1271,7 @@ def main(argv: list[str]) -> int:
 
     home = Path(os.path.abspath((args.home or Path.home()).expanduser()))
     repo = args.repo.expanduser().resolve() if args.repo else detect_default_repo()
-    if args.repo is not None and not (repo / "core/sources/global.md").is_file():
+    if args.repo is not None and not (repo / "core/sources/tech-lead.md").is_file():
         parser.error(f"--repo does not look like a gongyu checkout: {repo}")
 
     try:

@@ -72,20 +72,23 @@ chmod +x "$DRY_BIN/mktemp"
 [[ -z "$(ls -A "$HOME1")" ]] || fail "dry-run must write zero files in HOME"
 [[ -z "$(ls -A "$DRY_TMP")" ]] || fail "dry-run must write zero temp files in TMPDIR"
 
-# Test 2: Real apply with --harnesses copilot,codex --skip-herdr
+# Test 2: Real apply with --harnesses copilot,codex --skip-herdr creates zero global files and zero symlinks
 HOME="$HOME1" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot,codex --skip-herdr >/dev/null
-[[ -f "$HOME1/.agents/AGENTS.md" && ! -L "$HOME1/.agents/AGENTS.md" ]] || fail "generated AGENTS.md missing"
-[[ -f "$HOME1/.agents/sources/global.md" ]] || fail "sources/global.md missing"
+[[ ! -e "$HOME1/.agents/AGENTS.md" && ! -L "$HOME1/.agents/AGENTS.md" ]] || fail "Option 2A must not create ~/.agents/AGENTS.md"
+[[ ! -e "$HOME1/.agents/sources/global.md" && ! -L "$HOME1/.agents/sources/global.md" ]] || fail "Option 2A must not install sources/global.md"
+[[ ! -e "$HOME1/.agents/skills/maintain-local-ai-tools" ]] || fail "Option 2A must not install maintain-local-ai-tools"
 [[ -f "$HOME1/.agents/sources/tech-lead.md" ]] || fail "sources/tech-lead.md missing"
+[[ -f "$HOME1/.agents/skills/dispatch-brief/SKILL.md" ]] || fail "skills/dispatch-brief/SKILL.md missing"
 [[ -f "$HOME1/.agents/scripts/sync.py" && -x "$HOME1/.agents/scripts/sync.py" ]] || fail "executable scripts/sync.py missing"
 [[ -f "$HOME1/.agents/scripts/audit.py" && -x "$HOME1/.agents/scripts/audit.py" ]] || fail "executable scripts/audit.py missing"
 [[ -f "$HOME1/.agents/local/dispatch-log.md" ]] || fail "dispatch-log.md missing"
 [[ -d "$HOME1/.agents/local/runs" ]] || fail "local/runs missing"
-[[ -L "$HOME1/.copilot/copilot-instructions.md" ]] || fail "copilot symlink missing"
+[[ ! -e "$HOME1/.copilot/copilot-instructions.md" && ! -L "$HOME1/.copilot/copilot-instructions.md" ]] || fail "Option 2A must not create copilot-instructions.md"
 [[ -f "$HOME1/.copilot/agents/tech-lead.agent.md" && ! -L "$HOME1/.copilot/agents/tech-lead.agent.md" ]] || fail "copilot generated regular tech-lead.agent.md missing"
-[[ -L "$HOME1/.codex/AGENTS.md" ]] || fail "codex symlink missing"
+[[ ! -e "$HOME1/.codex/AGENTS.md" && ! -L "$HOME1/.codex/AGENTS.md" ]] || fail "Option 2A must not create .codex/AGENTS.md"
 [[ -f "$HOME1/.codex/tech-lead.config.toml" && ! -L "$HOME1/.codex/tech-lead.config.toml" ]] || fail "codex generated regular tech-lead.config.toml missing"
-HOME="$HOME1" python3 -B "$HOME1/.agents/scripts/sync.py" --home "$HOME1" --only global,codex,copilot --check >/dev/null || fail "sync.py --check failed for global,codex,copilot"
+[[ -z "$(find "$HOME1" -type l)" ]] || fail "copilot,codex --skip-herdr must create zero symlinks"
+HOME="$HOME1" python3 -B "$HOME1/.agents/scripts/sync.py" --home "$HOME1" --only codex,copilot --check >/dev/null || fail "sync.py --check failed for codex,copilot"
 [[ ! -e "$HOME1/.claude" && ! -L "$HOME1/.claude" ]] || fail "unselected .claude must not be created"
 [[ ! -e "$HOME1/.gemini" && ! -L "$HOME1/.gemini" ]] || fail "unselected .gemini must not be created"
 [[ ! -e "$HOME1/.agents/skills/hc" && ! -L "$HOME1/.agents/skills/hc" ]] || fail "--skip-herdr must not generate hc manual"
@@ -95,19 +98,27 @@ printf '\nCustom entry\n' >> "$HOME1/.agents/local/dispatch-log.md"
 HOME="$HOME1" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot,codex --skip-herdr >/dev/null
 grep -q "Custom entry" "$HOME1/.agents/local/dispatch-log.md" || fail "dispatch-log.md not preserved"
 
-# Test 4: Real apply with --harnesses claude,agy generates read-only tech-lead copies, generates Herdr manuals & preserves exact BOM/CRLF CLAUDE.md bytes
+# Test 4: Real apply with --harnesses claude,agy generates tech-lead + Herdr manuals, leaves user-owned global configs & third-party skills 100% byte-identical (even read-only CLAUDE.md), and passes audit.py --strict
 HOME2="$SCRATCH/home2"
-mkdir -p -- "$HOME2/.claude"
-python3 - "$HOME2/.claude/CLAUDE.md" <<'PY'
+mkdir -p -- "$HOME2/.agents/skills/maintain-local-ai-tools" "$HOME2/.claude" "$HOME2/.gemini" "$HOME2/.codex" "$HOME2/.copilot"
+python3 - "$HOME2" <<'PY'
 import pathlib, sys
-pathlib.Path(sys.argv[1]).write_bytes(b'\xef\xbb\xbf# Local Claude\r\nKeep line 1.\r\nKeep line 2.\r\n')
+h = pathlib.Path(sys.argv[1])
+(h / ".agents/AGENTS.md").write_bytes(b"# Personal Global Rules\n\nOwned by dotfiles.\n")
+(h / ".claude/CLAUDE.md").write_bytes(b"\xef\xbb\xbf# Local Claude\r\nKeep line 1.\r\nKeep line 2.\r\n")
+(h / ".gemini/AGENTS.md").write_bytes(b"# Personal Gemini Rules\n")
+(h / ".codex/AGENTS.md").write_bytes(b"# Personal Codex Rules\n")
+(h / ".copilot/copilot-instructions.md").write_bytes(b"# Personal Copilot Rules\n")
+(h / ".agents/skills/maintain-local-ai-tools/SKILL.md").write_bytes(b"# Third-party maintenance skill\n")
 PY
+chmod 0444 "$HOME2/.claude/CLAUDE.md"
 HOME="$HOME2" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses claude,agy >/dev/null
 [[ -f "$HOME2/.agents/skills/hc/SKILL.md" ]] || fail "hc manual not generated"
 [[ -f "$HOME2/.agents/skills/herdr-app/SKILL.md" ]] || fail "herdr-app manual not generated"
 [[ -f "$HOME2/.gemini/config/agents/tech-lead.md" && ! -L "$HOME2/.gemini/config/agents/tech-lead.md" ]] || fail "agy generated regular tech-lead.md missing"
 [[ -f "$HOME2/.claude/agents/tech-lead.md" && ! -L "$HOME2/.claude/agents/tech-lead.md" ]] || fail "claude generated regular tech-lead.md missing"
-HOME="$HOME2" python3 -B "$HOME2/.agents/scripts/sync.py" --home "$HOME2" --only global,claude,agy --check >/dev/null || fail "sync.py --check failed for global,claude,agy"
+HOME="$HOME2" python3 -B "$HOME2/.agents/scripts/sync.py" --home "$HOME2" --only claude,agy --check >/dev/null || fail "sync.py --check failed for claude,agy"
+[[ -L "$HOME2/.claude/skills/dispatch-brief" ]] || fail "claude dispatch-brief skill not linked"
 [[ -L "$HOME2/.claude/skills/hc" ]] || fail "claude hc skill not linked"
 [[ -L "$HOME2/.gemini/config/skills/herdr-app" ]] || fail "agy herdr-app skill not linked"
 cat > "$HOME2/.agents/local/tech-lead.md" <<'EOF'
@@ -121,14 +132,24 @@ cat > "$HOME2/.agents/local/tech-lead.md" <<'EOF'
 | --- | --- | --- | --- | --- |
 | `claude` · `test-model` (`high`) | Tech Lead carrier | `assigned` | 0 | Test |
 EOF
-HOME="$HOME2" python3 -B "$HOME2/.agents/scripts/sync.py" --home "$HOME2" --only global,claude,agy >/dev/null
-HOME="$HOME2" python3 -B "$REPO_ROOT/core/scripts/audit.py" --repo "$REPO_ROOT" --home "$HOME2" --harnesses claude,agy --strict >/dev/null || fail "audit.py --strict failed on converged HOME2"
-python3 - "$HOME2/.claude/CLAUDE.md" <<'PY'
+HOME="$HOME2" python3 -B "$HOME2/.agents/scripts/sync.py" --home "$HOME2" --only claude,agy >/dev/null
+HOME="$HOME2" python3 -B "$REPO_ROOT/core/scripts/audit.py" --repo "$REPO_ROOT" --home "$HOME2" --harnesses claude,agy --strict >/dev/null || fail "audit.py --strict failed on converged HOME2 with user-owned global configs and third-party skills"
+python3 - "$HOME2" <<'PY'
 import pathlib, sys
-raw = pathlib.Path(sys.argv[1]).read_bytes()
-expected = b'\xef\xbb\xbf@~/.agents/AGENTS.md\r\n\r\n# Local Claude\r\nKeep line 1.\r\nKeep line 2.\r\n'
-assert raw == expected, f"Unexpected full bytes: {raw!r} != {expected!r}"
+h = pathlib.Path(sys.argv[1])
+checks = {
+    ".agents/AGENTS.md": b"# Personal Global Rules\n\nOwned by dotfiles.\n",
+    ".claude/CLAUDE.md": b"\xef\xbb\xbf# Local Claude\r\nKeep line 1.\r\nKeep line 2.\r\n",
+    ".gemini/AGENTS.md": b"# Personal Gemini Rules\n",
+    ".codex/AGENTS.md": b"# Personal Codex Rules\n",
+    ".copilot/copilot-instructions.md": b"# Personal Copilot Rules\n",
+    ".agents/skills/maintain-local-ai-tools/SKILL.md": b"# Third-party maintenance skill\n",
+}
+for rel, expected in checks.items():
+    got = (h / rel).read_bytes()
+    assert got == expected, f"{rel} was modified: {got!r} != {expected!r}"
 PY
+chmod 0644 "$HOME2/.claude/CLAUDE.md"
 
 # Test 5: --skip-herdr omits BOTH hc and herdr-app links (neither files nor dangling symlinks) when both manuals exist
 HOME3="$SCRATCH/home3"
@@ -142,16 +163,16 @@ for rel in .claude/skills/hc .claude/skills/herdr-app .gemini/config/skills/hc .
 done
 [[ "$out3" != *"herdr-core/config.toml"* ]] || fail "--skip-herdr footer must omit Herdr setup line"
 
-# Test 6: Destination symlink at ~/.agents/AGENTS.md rejected even with --force-core
+# Test 6: Destination symlink at ~/.copilot/agents/tech-lead.agent.md rejected even with --force-core (zero writes)
 HOME4="$SCRATCH/home4"
-mkdir -p -- "$HOME4/.agents"
+mkdir -p -- "$HOME4/.copilot/agents"
 printf 'do-not-touch' > "$SCRATCH/decoy.txt"
-ln -s -- "$SCRATCH/decoy.txt" "$HOME4/.agents/AGENTS.md"
+ln -s -- "$SCRATCH/decoy.txt" "$HOME4/.copilot/agents/tech-lead.agent.md"
 if HOME="$HOME4" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot --skip-herdr --force-core >/dev/null 2>&1; then
-  fail "symlink at AGENTS.md destination must fail even with --force-core"
+  fail "symlink at tech-lead.agent.md destination must fail even with --force-core"
 fi
 [[ "$(cat "$SCRATCH/decoy.txt")" == "do-not-touch" ]] || fail "decoy file modified"
-[[ ! -e "$HOME4/.copilot" && ! -L "$HOME4/.copilot" ]] || fail "zero writes must occur after preflight abort"
+[[ ! -e "$HOME4/.agents" && ! -L "$HOME4/.agents" ]] || fail "zero writes must occur after preflight abort"
 
 # Test 7: Symlinked pre-existing ~/.agents/skills/hc directory rejected in preflight even with --skip-skills-gen
 HOME5="$SCRATCH/home5"
@@ -163,17 +184,22 @@ if HOME="$HOME5" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses claude,agy --sk
 fi
 [[ ! -e "$HOME5/.claude" && ! -L "$HOME5/.claude" ]] || fail "zero writes after symlinked skill source abort"
 
-# Test 8: Case-variant @~/.agents/agents.md is NOT treated as already imported
+# Test 8: 0-harness auto-detect installs core files cleanly in both --dry-run and apply without invoking sync.py
 HOME6="$SCRATCH/home6"
-mkdir -p -- "$HOME6/.claude"
-printf '@~/.agents/agents.md\n# Note\n' > "$HOME6/.claude/CLAUDE.md"
-HOME="$HOME6" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses claude --skip-herdr >/dev/null
-python3 - "$HOME6/.claude/CLAUDE.md" <<'PY'
-import pathlib, sys
-raw = pathlib.Path(sys.argv[1]).read_bytes()
-expected = b'@~/.agents/AGENTS.md\n\n@~/.agents/agents.md\n# Note\n'
-assert raw == expected, f"Expected exact prepend on case-variant import, got {raw!r}"
-PY
+MIN_BIN="$SCRATCH/min-bin"
+mkdir -p -- "$HOME6" "$MIN_BIN"
+for tool in python3 bash awk sed grep tr mkdir cp rm mv ln chmod cat env ls head tail wc uname dirname basename mktemp touch cmp cygpath; do
+  if p="$(command -v "$tool" 2>/dev/null || true)" && [[ -n "$p" ]]; then
+    ln -s -- "$p" "$MIN_BIN/$tool"
+  fi
+done
+HOME="$HOME6" PATH="$MIN_BIN" bash "$INSTALLER" --skip-herdr --dry-run >/dev/null || fail "0-harness auto-detect dry-run failed"
+[[ -z "$(ls -A "$HOME6")" ]] || fail "0-harness dry-run must write zero files"
+out6="$(HOME="$HOME6" PATH="$MIN_BIN" bash "$INSTALLER" --skip-herdr)"
+[[ -f "$HOME6/.agents/sources/tech-lead.md" ]] || fail "0-harness apply missing sources/tech-lead.md"
+[[ -f "$HOME6/.agents/local/dispatch-log.md" ]] || fail "0-harness apply missing dispatch-log.md"
+[[ ! -e "$HOME6/.claude" && ! -e "$HOME6/.gemini" && ! -e "$HOME6/.codex" && ! -e "$HOME6/.copilot" ]] || fail "0-harness apply must not create any harness directory"
+[[ "$out6" != *"--only "* ]] || fail "0-harness output must not print empty --only sync command"
 
 # Test 9: Invalid HOME values (empty, relative, root alias '/.', symlinked ancestor) and invalid --harnesses fail cleanly
 if HOME="" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot --skip-herdr --dry-run >/dev/null 2>&1; then
@@ -201,11 +227,9 @@ do
   fi
 done
 
-# Test 10: Local overlays survive --force-core updates and differing upstream core files fail Phase 1 without --force-core
-printf '# Personal Overlay\n\n- Talk to the user in French.\n' > "$HOME1/.agents/local/global.md"
+# Test 10: Local tech-lead overlay survives --force-core updates and differing upstream core files fail Phase 1 without --force-core
 printf '# Machine-Local Tech Lead Bindings\n\n- local-customization (n=3)\n' > "$HOME1/.agents/local/tech-lead.md"
 HOME="$HOME1" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot,codex --skip-herdr >/dev/null
-grep -q "Talk to the user in French." "$HOME1/.agents/AGENTS.md" || fail "local/global.md overlay not composed into AGENTS.md"
 grep -q "local-customization (n=3)" "$HOME1/.copilot/agents/tech-lead.agent.md" || fail "local/tech-lead.md not composed into copilot copy"
 grep -q "local-customization (n=3)" "$HOME1/.codex/tech-lead.config.toml" || fail "local/tech-lead.md not composed into codex copy"
 
@@ -214,9 +238,8 @@ if HOME="$HOME1" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot,codex -
   fail "differing upstream core file must fail Phase 1 without --force-core"
 fi
 HOME="$HOME1" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot,codex --skip-herdr --force-core >/dev/null
-grep -q "Talk to the user in French." "$HOME1/.agents/AGENTS.md" || fail "--force-core must preserve local/global.md composition"
 grep -q "local-customization (n=3)" "$HOME1/.copilot/agents/tech-lead.agent.md" || fail "--force-core must preserve local/tech-lead.md composition"
-HOME="$HOME1" python3 -B "$HOME1/.agents/scripts/sync.py" --home "$HOME1" --only global,codex,copilot --check >/dev/null || fail "post --force-core --check failed"
+HOME="$HOME1" python3 -B "$HOME1/.agents/scripts/sync.py" --home "$HOME1" --only codex,copilot --check >/dev/null || fail "post --force-core --check failed"
 
 # H1 regression: owner overlay symlinked to upstream sources/tech-lead.md must fail Phase 1 even with --force-core
 HOME_OV="$SCRATCH/home-ov-trap"
@@ -255,15 +278,15 @@ for script_rel in scripts/sync.py scripts/audit.py; do
   done
 done
 
-# Test 13: Custom CODEX_HOME and COPILOT_HOME receive both instruction symlinks and generated Tech Lead configs
+# Test 13: Custom CODEX_HOME and COPILOT_HOME receive generated Tech Lead configs without touching global instruction files
 HOME9="$SCRATCH/home9"
 CUSTOM_CODEX="$SCRATCH/custom-codex"
 CUSTOM_COPILOT="$SCRATCH/custom-copilot"
 mkdir -p -- "$HOME9" "$CUSTOM_CODEX" "$CUSTOM_COPILOT"
 HOME="$HOME9" CODEX_HOME="$CUSTOM_CODEX" COPILOT_HOME="$CUSTOM_COPILOT" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex,copilot --skip-herdr >/dev/null
-[[ -L "$CUSTOM_CODEX/AGENTS.md" ]] || fail "custom CODEX_HOME missing AGENTS.md symlink"
+[[ ! -e "$CUSTOM_CODEX/AGENTS.md" && ! -L "$CUSTOM_CODEX/AGENTS.md" ]] || fail "custom CODEX_HOME must not create AGENTS.md"
 [[ -f "$CUSTOM_CODEX/tech-lead.config.toml" && ! -L "$CUSTOM_CODEX/tech-lead.config.toml" ]] || fail "custom CODEX_HOME missing generated tech-lead.config.toml"
-[[ -L "$CUSTOM_COPILOT/copilot-instructions.md" ]] || fail "custom COPILOT_HOME missing copilot-instructions.md symlink"
+[[ ! -e "$CUSTOM_COPILOT/copilot-instructions.md" && ! -L "$CUSTOM_COPILOT/copilot-instructions.md" ]] || fail "custom COPILOT_HOME must not create copilot-instructions.md"
 [[ -f "$CUSTOM_COPILOT/agents/tech-lead.agent.md" && ! -L "$CUSTOM_COPILOT/agents/tech-lead.agent.md" ]] || fail "custom COPILOT_HOME missing generated tech-lead.agent.md"
 [[ ! -e "$HOME9/.codex" && ! -e "$HOME9/.copilot" ]] || fail "default .codex/.copilot must not be created when custom homes are set"
 
@@ -289,7 +312,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   fi
 fi
 
-# Test 15: Planned-path collisions (CODEX_HOME=$HOME/.agents, repeated slash $HOME//.agents, file-as-parent COPILOT_HOME=$HOME/.codex/AGENTS.md) and newline in HOME all fail Phase 1 with zero writes
+# Test 15: Planned-path collisions (CODEX_HOME=$HOME/.agents, repeated slash $HOME//.agents, file-as-parent COPILOT_HOME=$HOME/.codex/tech-lead.config.toml) and newline in HOME all fail Phase 1 with zero writes
 HOME11="$SCRATCH/home11"
 mkdir -p -- "$HOME11"
 for bad_codex in "$HOME11/.agents" "$HOME11//.agents"; do
@@ -300,11 +323,47 @@ for bad_codex in "$HOME11/.agents" "$HOME11//.agents"; do
     fail "apply must reject CODEX_HOME=$bad_codex overlapping ~/.agents"
   fi
 done
-if HOME="$HOME11" COPILOT_HOME="$HOME11/.codex/AGENTS.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex,copilot --skip-herdr --dry-run >/dev/null 2>&1; then
-  fail "dry-run must reject COPILOT_HOME nested under planned Codex AGENTS.md file"
+if HOME="$HOME11" COPILOT_HOME="$HOME11/.codex/tech-lead.config.toml" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex,copilot --skip-herdr --dry-run >/dev/null 2>&1; then
+  fail "dry-run must reject COPILOT_HOME nested under planned Codex tech-lead.config.toml file"
 fi
-if HOME="$HOME11" COPILOT_HOME="$HOME11/.codex/AGENTS.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex,copilot --skip-herdr >/dev/null 2>&1; then
-  fail "apply must reject COPILOT_HOME nested under planned Codex AGENTS.md file"
+if HOME="$HOME11" COPILOT_HOME="$HOME11/.codex/tech-lead.config.toml" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex,copilot --skip-herdr >/dev/null 2>&1; then
+  fail "apply must reject COPILOT_HOME nested under planned Codex tech-lead.config.toml file"
+fi
+if HOME="$HOME11" CODEX_HOME="$HOME11/.claude/CLAUDE.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr --dry-run >/dev/null 2>&1; then
+  fail "dry-run must reject CODEX_HOME overlapping reserved ~/.claude/CLAUDE.md"
+fi
+if HOME="$HOME11" CODEX_HOME="$HOME11/.claude/CLAUDE.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr >/dev/null 2>&1; then
+  fail "apply must reject CODEX_HOME overlapping reserved ~/.claude/CLAUDE.md"
+fi
+if HOME="$HOME11" COPILOT_HOME="$SCRATCH/excl-cop-r2" CODEX_HOME="$SCRATCH/excl-cop-r2/copilot-instructions.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr --dry-run >/dev/null 2>&1; then
+  fail "dry-run must reject CODEX_HOME overlapping excluded COPILOT_HOME/copilot-instructions.md"
+fi
+if HOME="$HOME11" COPILOT_HOME="$SCRATCH/excl-cop-r2" CODEX_HOME="$SCRATCH/excl-cop-r2/copilot-instructions.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr >/dev/null 2>&1; then
+  fail "apply must reject CODEX_HOME overlapping excluded COPILOT_HOME/copilot-instructions.md"
+fi
+if HOME="$HOME11" CODEX_HOME="$SCRATCH/excl-cod-r2" COPILOT_HOME="$SCRATCH/excl-cod-r2/AGENTS.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot --skip-herdr --dry-run >/dev/null 2>&1; then
+  fail "dry-run must reject COPILOT_HOME overlapping excluded CODEX_HOME/AGENTS.md"
+fi
+if HOME="$HOME11" CODEX_HOME="$SCRATCH/excl-cod-r2" COPILOT_HOME="$SCRATCH/excl-cod-r2/AGENTS.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot --skip-herdr >/dev/null 2>&1; then
+  fail "apply must reject COPILOT_HOME overlapping excluded CODEX_HOME/AGENTS.md"
+fi
+if HOME="$HOME11" CODEX_HOME="$HOME11/.codex" COPILOT_HOME="$HOME11/.codex/tech-lead.config.toml" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr --dry-run >/dev/null 2>&1; then
+  fail "dry-run must reject codex-only output overlapping excluded COPILOT_HOME"
+fi
+if HOME="$HOME11" CODEX_HOME="$HOME11/.codex" COPILOT_HOME="$HOME11/.codex/tech-lead.config.toml" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr >/dev/null 2>&1; then
+  fail "apply must reject codex-only output overlapping excluded COPILOT_HOME"
+fi
+if HOME="$HOME11" COPILOT_HOME="$HOME11/.copilot" CODEX_HOME="$HOME11/.copilot/agents/tech-lead.agent.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot --skip-herdr --dry-run >/dev/null 2>&1; then
+  fail "dry-run must reject copilot-only output overlapping excluded CODEX_HOME"
+fi
+if HOME="$HOME11" COPILOT_HOME="$HOME11/.copilot" CODEX_HOME="$HOME11/.copilot/agents/tech-lead.agent.md" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses copilot --skip-herdr >/dev/null 2>&1; then
+  fail "apply must reject copilot-only output overlapping excluded CODEX_HOME"
+fi
+if HOME="$HOME11" COPILOT_HOME="$HOME11/.claude" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses claude,copilot --skip-herdr --dry-run >/dev/null 2>&1; then
+  fail "dry-run must reject COPILOT_HOME=$HOME/.claude colliding with claude/copilot tech-lead definition"
+fi
+if HOME="$HOME11" COPILOT_HOME="$HOME11/.claude" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses claude,copilot --skip-herdr >/dev/null 2>&1; then
+  fail "apply must reject COPILOT_HOME=$HOME/.claude colliding with claude/copilot tech-lead definition"
 fi
 if HOME="$HOME11" CODEX_HOME="$HOME11/.claude/skills/dispatch-brief" PATH="$TEST_PATH" bash "$INSTALLER" --all-harnesses --skip-herdr --dry-run >/dev/null 2>&1; then
   fail "dry-run must reject CODEX_HOME nested at planned directory symlink"
@@ -329,9 +388,9 @@ fi
 
 # R2-M14 regression: owner overlay backed by an existing regular file under preserved local/runs must NOT be rejected
 mkdir -p -- "$HOME_OV/.agents/local/runs/notes"
-printf '# Valid overlay\n' > "$HOME_OV/.agents/local/runs/notes/global-src.md"
+printf '# Valid overlay\n' > "$HOME_OV/.agents/local/runs/notes/tech-lead-src.md"
 rm -f -- "$HOME_OV/.agents/local/tech-lead.md"
-ln -s -- "$HOME_OV/.agents/local/runs/notes/global-src.md" "$HOME_OV/.agents/local/global.md"
+ln -s -- "$HOME_OV/.agents/local/runs/notes/tech-lead-src.md" "$HOME_OV/.agents/local/tech-lead.md"
 HOME="$HOME_OV" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr --dry-run >/dev/null || fail "overlay backed by existing file under preserved local/runs must pass dry-run"
 
 # Test 16: Printed sync and audit follow-up commands preserve literal '$' and live HERDR_APP_HOME context (R2-H3)
@@ -365,15 +424,47 @@ fi
 printf '{"programs":{"ok":{"run":["codex","--no-daemon","-p","tech-lead"]}}}\n' > "$CUSTOM_HERDR_APP/programs.json"
 R3_LITERAL_NAME="expanded" PATH="$TEST_PATH" bash -c "$audit16" >/dev/null || fail "printed audit --strict command failed after fixing HERDR_APP_HOME: $audit16"
 
-# Test 17: Harness symlink pointing to a hard-link alias of AGENTS.md must fail preflight (R4-M5)
-ln "$HOME1/.agents/AGENTS.md" "$HOME1/hard-agents-alias.md"
-rm -f -- "$HOME1/.codex/AGENTS.md"
-ln -s -- "$HOME1/hard-agents-alias.md" "$HOME1/.codex/AGENTS.md"
-if HOME="$HOME1" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr --dry-run >/dev/null 2>&1; then
-  fail "dry-run must reject harness symlink pointing to a hard-link alias of AGENTS.md"
+# Test 17: Harness skill symlink pointing to a wrong sibling directory fails preflight in both dry-run and apply
+mkdir -p -- "$SCRATCH/decoy-dispatch-brief"
+cp -- "$HOME2/.agents/skills/dispatch-brief/SKILL.md" "$SCRATCH/decoy-dispatch-brief/SKILL.md"
+rm -f -- "$HOME2/.claude/skills/dispatch-brief"
+ln -s -- "$SCRATCH/decoy-dispatch-brief" "$HOME2/.claude/skills/dispatch-brief"
+if HOME="$HOME2" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses claude --skip-herdr --dry-run >/dev/null 2>&1; then
+  fail "dry-run must reject harness skill symlink pointing to a different directory"
 fi
-if HOME="$HOME1" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses codex --skip-herdr >/dev/null 2>&1; then
-  fail "apply must reject harness symlink pointing to a hard-link alias of AGENTS.md"
+if HOME="$HOME2" PATH="$TEST_PATH" bash "$INSTALLER" --harnesses claude --skip-herdr >/dev/null 2>&1; then
+  fail "apply must reject harness skill symlink pointing to a different directory"
 fi
 
-echo "BASH INSTALLER TESTS OK (17/17 passed)"
+# Test 18: Partial Herdr (hc-only without herdr-app) defaults cleanly to direct CLI (--skip-herdr) even with a stale wildcard template
+HOME13="$SCRATCH/home13"
+HC_ONLY_BIN="$SCRATCH/hc-only-bin"
+mkdir -p -- "$HOME13/.config/herdr-core/templates" "$HC_ONLY_BIN"
+cp -- "$FAKE_BIN/claude" "$FAKE_BIN/hc" "$HC_ONLY_BIN/"
+chmod +x "$HC_ONLY_BIN"/*
+cat > "$HOME13/.config/herdr-core/templates/stale.md" <<'EOF'
+---
+name: stale
+description: old
+command: copilot --allow-tool="shell(hc send:*)"
+---
+EOF
+out18="$(HOME="$HOME13" PATH="$HC_ONLY_BIN:$MIN_BIN" bash "$INSTALLER" --harnesses claude)"
+[[ ! -e "$HOME13/.agents/skills/hc" && ! -L "$HOME13/.claude/skills/hc" ]] || fail "hc-only install must not generate or link hc skill"
+audit18="$(printf '%s\n' "$out18" | sed -n 's/^.*Verify convergence with: //p' | head -n 1)"
+[[ -n "$audit18" && "$audit18" == *"--skip-herdr"* ]] || fail "hc-only extracted follow-up audit command must contain --skip-herdr: $audit18"
+cat > "$HOME13/.agents/local/tech-lead.md" <<'EOF'
+# Machine-Local Tech Lead Bindings
+
+## Active Matrix
+
+- **Primary Tech Lead**: `claude` · `test-model`
+
+| Agent · model | Use | Status | n | Basis |
+| --- | --- | --- | --- | --- |
+| `claude` · `test-model` (`high`) | Tech Lead carrier | `assigned` | 0 | Test |
+EOF
+HOME="$HOME13" python3 -B "$HOME13/.agents/scripts/sync.py" --home "$HOME13" --only claude >/dev/null
+HOME="$HOME13" PATH="$HC_ONLY_BIN:$MIN_BIN" python3 -B "$REPO_ROOT/core/scripts/audit.py" --repo "$REPO_ROOT" --home "$HOME13" --harnesses claude --strict >/dev/null || fail "hc-only strict audit must pass without Herdr conflict"
+
+echo "BASH INSTALLER TESTS OK (18/18 passed)"

@@ -6,7 +6,7 @@ This repository is a public open-source project for cross-family multi-agent orc
 
 - Keep all repository files, docs, scripts, tests, commits, and PRs in English (American spelling). The only permitted non-English text is the project name and Chinese proverb in `README.md`.
 - Never commit company-internal tool names, private hosts, internal MCP servers, personal emails/aliases, credentials, or unreleased/internal model codenames.
-- Use semantic placeholders (such as `<claude-lead-model>`, `<codex-primary-model>`, `<effort>`) in documentation, `core/templates/local-*.md.template`, and `herdr/` templates instead of hardcoding volatile or provider-private model IDs. Keep active upstream policies (`core/sources/global.md`, `core/sources/tech-lead.md`) free of configuration placeholders.
+- Use semantic placeholders (such as `<claude-lead-model>`, `<codex-primary-model>`, `<effort>`) in documentation, `core/templates/local-tech-lead.md.template`, and `herdr/` templates instead of hardcoding volatile or provider-private model IDs. Keep active upstream policy (`core/sources/tech-lead.md`) free of configuration placeholders.
 - Keep `scripts/install.sh` and `scripts/install.ps1` behaviorally symmetric across flags (`--dry-run`/`-DryRun`, `--force-core`/`-ForceCore`, `--skip-skills-gen`/`-SkipSkillsGen`, `--skip-herdr`/`-SkipHerdr`, `--all-harnesses`/`-AllHarnesses`, `--harnesses`/`-Harnesses`).
 
 ## Verification

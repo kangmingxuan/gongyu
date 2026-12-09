@@ -2,51 +2,42 @@
 
 <!--
 Copy or adapt this starter template to ~/.agents/local/tech-lead.md after
-probing your installed CLIs and live model catalogs (START-HERE.md Step 2).
+probing your installed CLIs and live model catalogs (START-HERE.md).
 Replace every <...> placeholder before syncing; keep n = 0 on a fresh machine
 so evidence is earned locally (preserve earned n counts when migrating).
 Then run your scoped sync command (append --codex-home / --copilot-home
 whenever custom harness homes are configured):
-  python3 "$HOME/.agents/scripts/sync.py" --home "$HOME" --only global,<approved-targets>
-  python "$HOME\.agents\scripts\sync.py" --home "$HOME" --only global,<approved-targets>
+  python3 "$HOME/.agents/scripts/sync.py" --home "$HOME" --only <approved-targets>
+  python "$HOME\.agents\scripts\sync.py" --home "$HOME" --only <approved-targets>
 
 Gongyu composes ~/.agents/sources/tech-lead.md + this file into read-only
-per-harness Tech Lead configs and never overwrites ~/.agents/local/.
+per-harness Tech Lead configs and never touches your global AGENTS.md or
+~/.agents/local/.
 -->
 
 ## Harnesses & Capabilities
 
-Verify each installed harness's active authentication, model catalog, and live tool availability on this machine:
-
-| Harness | Tech Lead Capable | Capabilities & Constraints (Verified Locally) |
+| Harness | Tech Lead Route | Capabilities & Constraints (Verified Locally) |
 | --- | --- | --- |
-| `claude` | Yes (`--agent tech-lead`) | Record verified web tools, configured MCPs, and outside-cwd read rules |
-| `agy` | Yes (`--agent tech-lead`) | Record verified batch tools, configured MCPs, web search availability, and effective permission settings |
-| `codex` | Yes (`-p tech-lead`) | Record verified `--no-daemon`, `web_search`, and sandbox/exec-policy settings on this OS |
-| `copilot` | Yes (`--agent tech-lead`) | Record verified web/browser tools, MCPs, and `--add-dir` / `--allow-tool` path rules (never rely on bare `copilot` without explicit `--model`) |
+| `claude` | `claude --agent tech-lead` | Record verified web tools, MCPs, and outside-cwd read rules |
+| `agy` | `agy --agent tech-lead` | Record verified batch tools, MCPs, web tools, and permission settings |
+| `codex` | `codex -p tech-lead` | Record verified `--no-daemon`, `web_search`, and sandbox/exec-policy settings |
+| `copilot` | `copilot --agent tech-lead` | Record verified web/browser tools, MCPs, and `--add-dir` / `--allow-tool` rules (never rely on bare `copilot` without explicit `--model`) |
 
 ## Active Matrix
 
 - **Primary Tech Lead**: `<primary-harness>` · `<primary-model>`
 
-Choose one approved Tech Lead row (`claude`, `agy`, `codex`, or `copilot`) as primary (`assigned`) after owner confirmation. Keep all worker rows `untested` (`n = 0`) until local evidence is collected in `~/.agents/local/dispatch-log.md`:
+Choose one approved Tech Lead row as primary (`assigned`) after owner confirmation. Keep worker rows `untested` (`n = 0`) until local evidence is earned:
 
 | Agent · model | Use | Status | n | Basis |
 | --- | --- | --- | --- | --- |
-| `claude` · `<claude-lead-model>` (`<effort>`) | Tech Lead carrier, planning, human-facing polish, architectural & cross-family review | `<assigned-or-untested>` | 0 | Verified local Claude CLI catalog |
+| `claude` · `<claude-lead-model>` (`<effort>`) | Tech Lead carrier, planning, architectural & cross-family review | `<assigned-or-untested>` | 0 | Verified local Claude CLI catalog |
 | `agy` · `<agy-lead-model>` (`<effort>`) | Tech Lead carrier, planning, cross-family review | `<assigned-or-untested>` | 0 | Verified local Antigravity CLI catalog |
-| `agy` · `<agy-audit-model>` (`<effort>`) | Long-horizon deep audits, paired co-review, codebase verification, RCA, escalation | `untested` | 0 | Verified local deep-audit Gemini model |
-| `codex` · `<codex-primary-model>` (`<effort>`) | Primary GPT implementation, fact-bound drafting, cross-family review, deep RCA & security audits, or optional Tech Lead (`-p tech-lead`) | `<assigned-or-untested>` | 0 | Verified local Codex CLI catalog |
-| `codex` · `<codex-checker-model>` (`<effort>`) | Doc fact-checking (second GPT model), routine implementation candidate & shadow vs primary Codex | `untested` | 0 | Verified local fast/accurate GPT checker model |
-| `copilot` · `<copilot-model>` (`<effort>`) | Alternate Tech Lead, cross-family worker, web/browser tasks, or quota-overflow fallback | `<assigned-or-untested>` | 0 | Verified local Copilot CLI model picker |
-
-## Writing and Review Bindings
-
-- **Primary drafting model**: `codex` · `<codex-primary-model>`
-- **Primary doc fact-checker (when Tech Lead is non-GPT)**: `codex` · `<codex-checker-model>`
-- **Cross-family checker (when Tech Lead is GPT)**: `<claude-or-agy-checker-model>`
+| `codex` · `<codex-primary-model>` (`<effort>`) | Primary implementation, fact-bound drafting, cross-family review, deep audits | `<assigned-or-untested>` | 0 | Verified local Codex CLI catalog |
+| `copilot` · `<copilot-model>` (`<effort>`) | Alternate Tech Lead, cross-family worker, web/browser tasks, or quota fallback | `<assigned-or-untested>` | 0 | Verified local Copilot CLI catalog |
 
 ## Local Herdr Templates & Delegation
 
-- **Installed templates**: list local `<harness>-<model ID>-<effort>` templates installed under your Herdr templates directory (or state `None — Herdr not enabled`).
-- **Delegation override**: `DEFAULT` (inherits upstream safe in-scope delegation: after reading with `hc read <t>`, the Tech Lead may approve one-time folder trust, authorized worktree/repo writes, and routine in-scope local shell commands via `hc keys <t> ...`; prohibited under delegation are `hc send --force`, credential entry, and other sessions' terminals; explicit per-action/per-target human approval is still required for persistent folder trust, live hosts, pushes, and irreversible or out-of-scope actions). Set to `DISABLED` if you want manual owner confirmation for every worker prompt, or record an explicit owner-approved per-target scope if extending delegation.
+- **Installed Herdr GUI templates**: list installed worker templates under your Herdr templates directory (or `None — direct CLI mode`).
+- **Delegation override**: `DEFAULT` (inherits upstream safe in-scope worker prompt delegation after `hc read <t>`; prohibited under delegation are `hc send --force`, credential entry, and other sessions' terminals; explicit per-action/per-target human approval is still required for persistent folder trust, live hosts, pushes, and irreversible or out-of-scope actions). Set to `DISABLED` for manual owner confirmation on every worker prompt, or record an explicit owner-approved per-target scope.

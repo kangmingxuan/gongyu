@@ -7,46 +7,25 @@ on:
 
 jobs:
   hygiene:
-    name: Public Hygiene, ShellCheck & Links
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - name: Run public hygiene, JSON, template, and link checks
-        run: python3 tests/check_public_hygiene.py
-      - name: Lint Bash scripts with ShellCheck
-        run: shellcheck scripts/install.sh tests/test_install.sh
+          python-version: '3.11'
+      - run: python3 -B tests/test_hygiene.py
 
-  unix-installer:
-    name: Bash Installer & Sync Tests (${{ matrix.os }})
+  test:
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ['3.11', '3.13']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - name: Run sync.py and audit.py unit tests
-        run: python3 -B -m unittest -v tests/test_sync.py tests/test_audit.py
-      - name: Run isolated Bash installer tests
-        run: bash tests/test_install.sh
-
-  windows-installer:
-    name: PowerShell Installer & Sync Tests (windows-latest)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Run sync.py and audit.py unit tests
-        shell: pwsh
-        run: python -B -m unittest -v tests/test_sync.py tests/test_audit.py
-      - name: Run isolated PowerShell installer tests
-        shell: pwsh
-        run: pwsh -NoProfile -File tests/test_install.ps1
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install build
+      - run: python -B -m unittest discover -s tests -v

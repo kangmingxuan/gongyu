@@ -26,7 +26,7 @@ Choose a **second model family** when the first worker's assumptions matter. A G
 ## 3. Separate Tech Lead and Worker Roles (Zero Global Intrusion)
 
 - Separate upstream portable orchestration policy (`~/.agents/sources/tech-lead.md`) from machine-local bindings (`~/.agents/local/tech-lead.md`) so upstream upgrades never overwrite earned local evidence.
-- Generate read-only per-harness Tech Lead configs deterministically with `~/.agents/scripts/sync.py` (Python 3.11+): `~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, and `<effective Copilot home>/agents/tech-lead.agent.md` (kept outside `~/.agents/agents/` so `agy --agent tech-lead` is never shadowed by workspace discovery when launched from `$HOME`).
+- Generate read-only per-harness Tech Lead configs deterministically with `gongyu apply`: `~/.claude/agents/tech-lead.md`, `~/.gemini/config/agents/tech-lead.md`, `<effective Codex home>/tech-lead.config.toml`, and `<effective Copilot home>/agents/tech-lead.agent.md` (kept outside `~/.agents/agents/` so `agy --agent tech-lead` is never shadowed by workspace discovery when launched from `$HOME`).
 - Load the Tech Lead role via `--agent tech-lead` (`claude`, `agy`, `copilot`) or `-p tech-lead` (`codex`). User-owned global instruction files (`AGENTS.md` / `CLAUDE.md`) remain completely untouched; note that Claude Code can still auto-discover registered agents in `~/.claude/agents/` by description.
 - Start workers in their ordinary default role and pass their exact scope, allowed writes, stop conditions, and callback in the task brief. Workers must not inherit orchestration or approval authority.
 - Keep machine-local state (`tech-lead.md`, `dispatch-log.md`, `runs/<YYYY-MM-DD>-<topic>/`) under `~/.agents/local/`.
@@ -55,7 +55,7 @@ Additional stop rules:
 
 Do not copy model rankings from another machine or another month. Endpoints, model catalogs, tool adapters, and prompt behavior drift.
 
-1. Start every machine's `~/.agents/local/tech-lead.md` from `core/templates/local-tech-lead.md.template` with `n = 0` on every row.
+1. Start every machine's `~/.agents/local/tech-lead.md` from `gongyu show roles/local-tech-lead.md.template` with `n = 0` on every row.
 2. Log notable observations, trials, Tech Lead self-audits, and promotion evidence in `~/.agents/local/dispatch-log.md`.
 3. Use **Shadow Trials** to evaluate `trial` or `untested` rows on medium, verifiable tasks:
    - Run the shadow in its own isolated `git worktree` (for writing tasks) with a distinct result file.

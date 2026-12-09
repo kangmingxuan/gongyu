@@ -11,12 +11,12 @@ Gongyu targets the **Herdr GUI** app (`herdr-app` together with its bundled `hc`
 | macOS / Linux | `~/.config/herdr-core/` | `~/.config/herdr-app/` (or `$HERDR_APP_HOME`) |
 | Windows | `%APPDATA%\herdr-core\` | `~/.config/herdr-app/` (or `$HERDR_APP_HOME`) |
 
-1. Copy `herdr/config.toml` (`restore_screen = true`) into `<herdr-core-dir>/config.toml` (only if not already present or after owner-approved merge).
+1. Read `gongyu show herdr/config.toml`. Copy the setting (`restore_screen = true`) into `<herdr-core-dir>/config.toml` (only if not already present or after owner-approved merge).
 2. In `<herdr-app-dir>/settings.json`, leave `worktrees.directory` unset (defaults to `~/.herdr/worktrees`) or set a machine-appropriate absolute path.
-3. **Optional GUI launcher menu (`programs.json`):** stage a copy of `herdr/programs.json.template`, adapt each `"run"` array to its approved row in `~/.agents/local/tech-lead.md` (fill verified model IDs; include `"--effort", "<value>"` on Claude/`agy`, `"--reasoning-effort", "<value>"` on Copilot, or `"-c", "model_reasoning_effort=<value>"` on Codex when that row specifies an effort, and remove the entire effort flag+value pair whenever the approved row leaves effort unset), verify every `"run"` array against [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) and your approved row, validate JSON syntax, and merge approved entries into `<herdr-app-dir>/programs.json`.
-4. **Optional reusable worker templates:** generate `<harness>-<model ID>-<effort>.md` files in `<herdr-core-dir>/templates/` from `herdr/templates/*.md.template` (matching each file's `name:` frontmatter to its filename stem, replacing `/` and `:` in `<model ID>` with `-`, and filling verified model/effort values).
+3. **Optional GUI launcher menu (`programs.json`):** read `gongyu show herdr/programs.json.template` and stage a local copy, adapt each `"run"` array to its approved row in `~/.agents/local/tech-lead.md` (fill verified model IDs; include `"--effort", "<value>"` on Claude/`agy`, `"--reasoning-effort", "<value>"` on Copilot, or `"-c", "model_reasoning_effort=<value>"` on Codex when that row specifies an effort, and remove the entire effort flag+value pair whenever the approved row leaves effort unset), verify every `"run"` array against [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) and your approved row, validate JSON syntax, and merge approved entries into `<herdr-app-dir>/programs.json`.
+4. **Optional reusable worker templates:** generate `<harness>-<model ID>-<effort>.md` files in `<herdr-core-dir>/templates/` from the corresponding asset listed by `gongyu show` (matching each file's `name:` frontmatter to its filename stem, replacing `/` and `:` in `<model ID>` with `-`, and filling verified model/effort values).
    - Never add `--allow-tool="shell(hc send:*)"` to a template; pass `--allow-tool="shell(hc send <parent_id>:*)"` per dispatch on direct Copilot launches.
-   - Verify `herdr/templates/` and `programs.json` with `audit.py --strict` (without `--skip-herdr`).
+   - Verify `herdr/templates/` and `programs.json` with `gongyu doctor --runtime herdr --strict`.
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
 
@@ -51,11 +51,11 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c mod
 ## 3. Custom `CODEX_HOME` and `COPILOT_HOME`
 
 - `CODEX_HOME` and `COPILOT_HOME` must be absolute paths outside `~/.agents/`. `COPILOT_HOME` must not contain a literal `~` (Copilot CLI does not expand `~`).
-- Whenever passing `--home` to `sync.py` or `audit.py`, environment overrides are suppressed; append `--codex-home <abs-path>` and/or `--copilot-home <abs-path>` explicitly (the installer prints the exact command).
+- `--home` ignores ambient harness homes. Supply custom paths with `--codex-home` or `--copilot-home` on each invocation. `~/.agents/gongyu.json` records only the logical selection.
 
 ## 4. Optional Live Verification Drills
 
-Run these live drills after `audit.py --strict` passes when troubleshooting or validating a new harness setup:
+Run these live drills after `gongyu doctor --strict` passes when troubleshooting or validating a new harness setup:
 
 - **Role isolation check:** confirm a plain worker session does not load `tech-lead` instructions, while explicit `--agent tech-lead` / `codex -p tech-lead` loads your composed role.
 - **Antigravity (`agy`) tool boundary check:** launch `agy --agent tech-lead` from `$HOME` and from a repo checkout; confirm it resolves `~/.gemini/config/agents/tech-lead.md` with only the 9 allowlisted built-in tools (no built-in `invoke_subagent` / `swarm` tools).
@@ -65,7 +65,7 @@ Run these live drills after `audit.py --strict` passes when troubleshooting or v
 
 Because Gongyu never modifies your global `AGENTS.md` / `CLAUDE.md` or third-party skills, verify ownership before changing any attribute or deleting any file (keep `~/.agents/local/` if you want to retain your `tech-lead.md`, `dispatch-log.md`, and run history):
 
-1. **Remove verified Gongyu-generated Tech Lead role files** — inspect each file first to confirm it is a regular file carrying Gongyu's `GENERATED from ~/.agents/sources/tech-lead.md by sync.py` header (leave independent files untouched), then clear read-only (`chmod u+w` on macOS/Linux or `attrib -R` on Windows) and remove only verified generated files:
+1. **Remove verified Gongyu-generated Tech Lead role files** — inspect each file first to confirm it is a regular file carrying Gongyu's `GENERATED from ~/.agents/sources/tech-lead.md by gongyu` header (leave independent files untouched), then clear read-only (`chmod u+w` on macOS/Linux or `attrib -R` on Windows) and remove only verified generated files:
    - `~/.claude/agents/tech-lead.md`
    - `~/.gemini/config/agents/tech-lead.md`
    - `<effective Codex home>/tech-lead.config.toml`
@@ -73,5 +73,7 @@ Because Gongyu never modifies your global `AGENTS.md` / `CLAUDE.md` or third-par
 2. **Unlink verified Gongyu skill symlinks** (if `claude` or `agy` was configured) — confirm each entry is a symlink whose target resolves to `~/.agents/skills/<name>` before unlinking (leave independently managed directories or symlinks untouched):
    - `~/.claude/skills/{dispatch-brief,hc,herdr-app}`
    - `~/.gemini/config/skills/{dispatch-brief,hc,herdr-app}`
-3. **Remove individual Gongyu-managed files (and empty directories only)** — delete only the managed files `~/.agents/sources/tech-lead.md`, `~/.agents/scripts/sync.py`, `~/.agents/scripts/audit.py`, and `~/.agents/skills/dispatch-brief/SKILL.md` (plus `~/.agents/skills/{hc,herdr-app}/SKILL.md` only if generated by Gongyu rather than owner-supplied); remove any parent directory **only when empty** (`rmdir`) so sibling owner files are preserved.
+3. **Remove individual Gongyu-managed files (and empty directories only)** — delete only the managed files `~/.agents/sources/tech-lead.md`, `~/.agents/gongyu.json`, and `~/.agents/skills/dispatch-brief/SKILL.md` (plus `~/.agents/skills/{hc,herdr-app}/SKILL.md` only if generated by Gongyu rather than owner-supplied); remove any parent directory **only when empty** (`rmdir`) so sibling owner files are preserved.
 4. **Optional launcher entries & shortcuts** — if you added Gongyu entries in `<herdr-app-dir>/programs.json`, `<herdr-core-dir>/templates/`, or shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), remove only those specific entries/functions while preserving the rest of `programs.json` and your shell profile.
+
+To remove the CLI installed by uv, run `uv tool uninstall gongyu`.

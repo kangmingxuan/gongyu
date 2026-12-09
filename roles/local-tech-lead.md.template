@@ -1,18 +1,10 @@
 # Machine-Local Tech Lead Bindings
 
 <!--
-Copy or adapt this starter template to ~/.agents/local/tech-lead.md after
-probing your installed CLIs and live model catalogs (START-HERE.md).
-Replace every <...> placeholder before syncing; keep n = 0 on a fresh machine
-so evidence is earned locally (preserve earned n counts when migrating).
-Then run your scoped sync command (append --codex-home / --copilot-home
-whenever custom harness homes are configured):
-  python3 "$HOME/.agents/scripts/sync.py" --home "$HOME" --only <approved-targets>
-  python "$HOME\.agents\scripts\sync.py" --home "$HOME" --only <approved-targets>
-
-Gongyu composes ~/.agents/sources/tech-lead.md + this file into read-only
-per-harness Tech Lead configs and never touches your global AGENTS.md or
-~/.agents/local/.
+Use this starter for ~/.agents/local/tech-lead.md. Run gongyu doctor first.
+Keep rows only for approved harnesses. Replace each placeholder with a verified value.
+Start new rows at n = 0. Keep earned counts when editing existing bindings.
+Run gongyu apply. Verify the generated roles with gongyu doctor --strict.
 -->
 
 ## Harnesses & Capabilities
@@ -40,4 +32,4 @@ Choose one approved Tech Lead row as primary (`assigned`) after owner confirmati
 ## Local Herdr Templates & Delegation
 
 - **Installed Herdr GUI templates**: list installed worker templates under your Herdr templates directory (or `None — direct hc run launches`).
-- **Delegation override**: `DEFAULT` (inherits upstream safe in-scope worker prompt delegation after `hc read <t>`; prohibited under delegation are `hc send --force`, credential entry, and other sessions' terminals; explicit per-action/per-target human approval is still required for persistent folder trust, live hosts, pushes, and irreversible or out-of-scope actions). Set to `DISABLED` for manual owner confirmation on every worker prompt, or record an explicit owner-approved per-target scope.
+- **Delegation override**: `DEFAULT` (inherits upstream safe in-scope worker prompt delegation after `hc read TERMINAL_ID`; prohibited under delegation are `hc send --force`, credential entry, and other sessions' terminals; explicit per-action/per-target human approval is still required for persistent folder trust, live hosts, pushes, and irreversible or out-of-scope actions). Set to `DISABLED` for manual owner confirmation on every worker prompt, or record an explicit owner-approved per-target scope.

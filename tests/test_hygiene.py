@@ -9,8 +9,12 @@ import os
 import pathlib
 import re
 import sys
+import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+from gongyu import assets, herdr
 
 # Generic patterns that should never appear in public documentation or configs.
 GENERIC_LEAK_PATTERNS = [
@@ -35,10 +39,12 @@ MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 def iter_repo_files(root: pathlib.Path) -> list[pathlib.Path]:
     files: list[pathlib.Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in {".git", "__pycache__", ".pytest_cache"}]
+        dirnames[:] = [d for d in dirnames if d not in {".git", "__pycache__", ".pytest_cache", ".venv", "build", "dist"}
+                      and not d.endswith(".egg-info")]
         cur = pathlib.Path(dirpath)
         for name in sorted(filenames):
-            files.append(cur / name)
+            if not name.endswith(".pyc"):
+                files.append(cur / name)
     return sorted(files)
 
 
@@ -159,81 +165,25 @@ def main(argv: list[str] | None = None) -> int:
         for tpl in sorted(herdr_dir.rglob("*")):
             if tpl.is_file():
                 content = tpl.read_text(encoding="utf-8")
-                if "shell(hc send:*)" in content:
+                if herdr.WILDCARD.search(content):
                     errors.append(f"{tpl.relative_to(root).as_posix()}: wildcard 'shell(hc send:*)' grant not allowed")
 
-    # Verify active upstream sources contain zero onboarding config placeholders,
-    # and verify exact bidirectional UPSTREAM_CORE_FILES parity across audit.py and both installers.
-    audit_script = root / "core" / "scripts" / "audit.py"
-    if not audit_script.is_file():
-        errors.append("core/scripts/audit.py: required manifest source is missing")
-    else:
-        import importlib.util
+    actual = {f.relative_to(root).as_posix() for f in files if f.name == "START-HERE.md"
+              or f.relative_to(root).parts[0] in {"herdr", "roles", "skills", "docs"}}
+    if actual != set(assets.CATALOG):
+        errors.append(f"Asset catalog mismatch: {sorted(actual ^ set(assets.CATALOG))}")
+    role = root / "roles/tech-lead.md"
+    if role.is_file() and herdr.PLACEHOLDER.search(role.read_text(encoding="utf-8")):
+        errors.append("roles/tech-lead.md: active policy contains a placeholder")
+    for error in errors:
+        print(error, file=sys.stderr)
+    print(f"HYGIENE {'FAILED' if errors else 'OK'} ({len(files)} files checked, {len(errors)} issues)")
+    return int(bool(errors))
 
-        spec = importlib.util.spec_from_file_location("hygiene_audit", audit_script)
-        assert spec is not None and spec.loader is not None
-        audit_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(audit_mod)
-        for src_rel in ("core/sources/tech-lead.md",):
-            src_path = root / src_rel
-            if src_path.is_file():
-                found = audit_mod.find_placeholders(src_path.read_text(encoding="utf-8"))
-                if found:
-                    errors.append(f"{src_rel}: active upstream source contains config placeholder(s): {found}")
 
-        expected_core = set(audit_mod.UPSTREAM_CORE_FILES)
-        for core_rel in sorted(expected_core):
-            if not (root / "core" / core_rel).is_file():
-                errors.append(f"core/{core_rel}: listed in audit.py UPSTREAM_CORE_FILES but missing in repo")
-
-        def strip_hash_comments(raw_text: str) -> str:
-            cleaned_lines: list[str] = []
-            for raw_line in raw_text.splitlines():
-                if raw_line.lstrip().startswith("#"):
-                    continue
-                cleaned_lines.append(re.sub(r"\s+#.*$", "", raw_line))
-            return "\n".join(cleaned_lines)
-
-        install_sh = strip_hash_comments((root / "scripts" / "install.sh").read_text(encoding="utf-8"))
-        sh_block = re.search(r"CORE_FILES=\((.*?)\)", install_sh, re.DOTALL)
-        sh_core: set[str] = set()
-        if not sh_block:
-            errors.append("scripts/install.sh: missing CORE_FILES=(...) declaration")
-        else:
-            sh_core.update(re.findall(r'"([^"]+)"', sh_block.group(1)))
-            for extra in re.findall(r'CORE_FILES\+=\("([^"]+)"\)', install_sh):
-                sh_core.add(extra)
-            if sh_core != expected_core:
-                errors.append(
-                    f"scripts/install.sh: CORE_FILES mismatch vs audit.py "
-                    f"(missing={sorted(expected_core - sh_core)}, extra={sorted(sh_core - expected_core)})"
-                )
-
-        install_ps1_raw = (root / "scripts" / "install.ps1").read_text(encoding="utf-8")
-        # Strip PowerShell <# ... #> block comments before stripping # line comments (R3-M6).
-        install_ps1 = strip_hash_comments(re.sub(r"<#.*?#>", "", install_ps1_raw, flags=re.DOTALL))
-        ps_block = re.search(r"\$coreFiles\s*=\s*\[System\.Collections\.Generic\.List\[string\]\]@\((.*?)\)", install_ps1, re.DOTALL)
-        ps_core: set[str] = set()
-        if not ps_block:
-            errors.append("scripts/install.ps1: missing $coreFiles list declaration")
-        else:
-            ps_core.update(item.replace("\\", "/") for item in re.findall(r"'([^']+)'", ps_block.group(1)))
-            for extra in re.findall(r"\$coreFiles\.Add\('([^']+)'\)", install_ps1):
-                ps_core.add(extra.replace("\\", "/"))
-            if ps_core != expected_core:
-                errors.append(
-                    f"scripts/install.ps1: $coreFiles mismatch vs audit.py "
-                    f"(missing={sorted(expected_core - ps_core)}, extra={sorted(ps_core - expected_core)})"
-                )
-
-    if errors:
-        print(f"HYGIENE CHECK FAILED ({len(errors)} issue(s)):", file=sys.stderr)
-        for err in errors:
-            print(f"  - {err}", file=sys.stderr)
-        return 1
-
-    print(f"HYGIENE OK ({len(files)} files checked, 0 issues)")
-    return 0
+class HygieneTests(unittest.TestCase):
+    def test_public_tree(self):
+        self.assertEqual(main([]), 0)
 
 
 if __name__ == "__main__":

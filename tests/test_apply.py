@@ -1,0 +1,184 @@
+import os
+import tomllib
+from unittest.mock import patch
+
+from tests import HostCase, OVERLAY
+from gongyu import assets, paths
+
+
+class ApplyTests(HostCase):
+    def test_concurrent_apply_stops_before_writing_and_can_retry(self):
+        with paths.installation_lock(self.home):
+            self.assertIn("Another gongyu apply", str(self.call("apply", code=1)["issues"]))
+            self.assertEqual(list(self.home.iterdir()), [])
+        self.call("apply")
+
+    def test_two_phase_and_day_n(self):
+        globals_ = [self.put(name, "Owner rules") for name in (".agents/AGENTS.md", ".claude/CLAUDE.md",
+                    ".gemini/AGENTS.md", ".codex/AGENTS.md", ".copilot/copilot-instructions.md")]
+        before = set(self.home.rglob("*"))
+        self.call("apply", "--dry-run")
+        self.call("apply", "--check", code=1)
+        self.assertEqual(set(self.home.rglob("*")), before)
+        self.call("apply")
+        role = self.home / ".codex/tech-lead.config.toml"
+        self.assertTrue(paths.is_readonly(role.stat().st_mode))
+        self.call("apply", "--check")
+        log = self.put(".agents/local/dispatch-log.md", "An earned sample\n")
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--check", code=1)
+        self.call("apply")
+        self.assertIn(OVERLAY, tomllib.loads(role.read_text(encoding="utf-8"))["developer_instructions"])
+        self.assertEqual(self.call("doctor", "--strict")["summary"]["state"], "converged")
+        source = self.put(".agents/sources/tech-lead.md", "local change")
+        self.assertIn("--update-core", str(self.call("apply", code=1)["issues"]))
+        self.call("apply", "--update-core")
+        self.assertEqual(source.read_bytes(), assets.read("roles/tech-lead.md"))
+        self.assertEqual(log.read_bytes(), b"An earned sample\n")
+        self.assertTrue(all(path.read_bytes() == b"Owner rules" for path in globals_))
+        role.chmod(0o600)
+        self.call("apply", "--check", code=1)
+        self.call("apply")
+        self.assertTrue(paths.is_readonly(role.stat().st_mode))
+
+    def test_independent_late_role_blocks_every_write(self):
+        self.which.side_effect = lambda name: name
+        role = self.put(".copilot/agents/tech-lead.agent.md", "independent")
+        before = set(self.home.rglob("*"))
+        for flag in ([], ["--dry-run"], ["--check"], ["--update-core"]):
+            self.call("apply", "--harnesses", "codex,copilot", "--runtime", "none", *flag, code=1)
+            self.assertEqual(set(self.home.rglob("*")), before)
+            self.assertEqual(role.read_bytes(), b"independent")
+
+    def test_missing_cli_and_empty_selection(self):
+        self.which.side_effect = lambda n: None
+        self.call("apply", code=1)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.call("apply", "--harnesses", "codex,copilot", "--runtime", "none")
+        self.assertTrue((self.home / ".codex/tech-lead.config.toml").is_file())
+        self.assertTrue((self.home / ".copilot/agents/tech-lead.agent.md").is_file())
+        self.call("apply", "--check")
+        diag = self.call("doctor", "--strict", code=1)
+        self.assertEqual(diag["summary"]["state"], "needs-attention")
+        self.assertEqual(len([s for s in diag["issues"] if "missing from PATH" in s]), 2)
+
+    def test_readonly_scope_conflict_blocks_other_writes(self):
+        self.call("apply")
+        scope = self.home / ".agents/gongyu.json"
+        scope.chmod(0o444)
+        try:
+            data = self.call("apply", "--harnesses", "codex,copilot", code=1)
+            self.assertIn({"group": "scope", "path": str(scope), "status": "conflict"}, data["actions"])
+            self.assertFalse((self.home / ".copilot").exists())
+        finally:
+            scope.chmod(0o600)
+
+    def test_shadow_inspection_follows_owner_directory(self):
+        if os.name == "nt" and not paths.can_create_symlinks():
+            self.skipTest("Host cannot create symlinks")
+        (self.home / ".agents").mkdir()
+        owner = self.root / "owner-agents"
+        owner.mkdir()
+        (self.home / ".agents/agents").symlink_to(owner, target_is_directory=True)
+        self.call("apply", "--runtime", "none", "--harnesses", "agy")
+        self.assertEqual(list(owner.iterdir()), [])
+        self.put(owner / "tech-lead.md", "owner role")
+        self.assertIn("Active harness shadow", str(self.call("apply", code=1)["issues"]))
+
+    def test_each_active_shadow_blocks(self):
+        self.which.side_effect = lambda n: n
+        for harness, rel in (("copilot", ".copilot/agents/tech-lead.md"),
+                             ("agy", ".gemini/config/agents/tech-lead/agent.md"),
+                             ("agy", ".agents/agents/tech-lead.md"), ("agy", ".agents/agents/tech-lead/agent.md")):
+            shadow = self.put(rel, "independent definition")
+            self.call("apply", "--harnesses", harness, "--runtime", "none", code=1)
+            self.assertIn(str(shadow), self.call("doctor", "--harnesses", harness, "--runtime", "none")["shadows"])
+            self.assertFalse((self.home / ".agents/sources").exists())
+            shadow.unlink()
+
+    def test_scope_write_failure_restores_all_prior_files(self):
+        self.call("apply")
+        self.which.side_effect = lambda n: n
+        role = self.home / ".codex/tech-lead.config.toml"
+        original = role.read_bytes()
+        scope = self.home / ".agents/gongyu.json"
+        record = scope.read_bytes()
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        replace = os.replace
+
+        def fail_record(src, dest):
+            if dest == scope:
+                raise PermissionError("fixture record write failed")
+            replace(src, dest)
+
+        with patch("os.replace", side_effect=fail_record):
+            self.call("apply", "--harnesses", "codex,copilot", code=1)
+        self.assertEqual(role.read_bytes(), original)
+        self.assertTrue(paths.is_readonly(role.stat().st_mode))
+        self.assertEqual(record, scope.read_bytes())
+        self.assertFalse((self.home / ".copilot").exists())
+        self.assertFalse(list(self.home.rglob(".gongyu-*")))
+        self.call("apply", "--harnesses", "codex,copilot")
+
+    def test_role_replacement_failure_retains_attributes(self):
+        self.call("apply")
+        role = self.home / ".codex/tech-lead.config.toml"
+        before = role.read_bytes()
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        with patch("os.replace", side_effect=PermissionError("fixture replacement failed")):
+            self.call("apply", code=1)
+        self.assertEqual(role.read_bytes(), before)
+        self.assertTrue(paths.is_readonly(role.stat().st_mode))
+
+    def test_symlink_capability_denial_blocks_preflight(self):
+        with patch.object(paths, "can_create_symlinks", return_value=False) as capability:
+            self.call("apply", "--harnesses", "claude", "--runtime", "none", code=1)
+            capability.assert_called_once_with()
+            self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_live_skill_link_creation_readback_and_rollback(self):
+        dest = self.home / ".claude/skills/dispatch-brief"
+        if os.name == "nt":
+            probe = self.root / "probe"
+            try:
+                probe.symlink_to(self.home, target_is_directory=True)
+            except OSError as exc:
+                if exc.winerror != 1314:
+                    raise
+                self.skipTest("Host lacks symlink creation privileges")
+            probe.unlink()
+        scope_path = self.home / ".agents/gongyu.json"
+        write = paths.atomic_file
+
+        def fail_after_links(path, *args):
+            if path == scope_path:
+                self.assertTrue(dest.is_symlink())
+                raise PermissionError("fixture record write failed")
+            write(path, *args)
+
+        with patch.object(paths, "atomic_file", side_effect=fail_after_links):
+            self.call("apply", "--harnesses", "claude,agy", "--runtime", "none", code=1)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.call("apply", "--harnesses", "claude,agy", "--runtime", "none")
+        self.assertTrue(dest.is_symlink())
+        self.assertEqual(dest.resolve(), self.home / ".agents/skills/dispatch-brief")
+        with patch.object(paths, "can_create_symlinks", side_effect=AssertionError("unnecessary gate")):
+            self.call("apply", "--check")
+        dest.unlink()
+        dest.symlink_to(self.root, target_is_directory=True)
+        self.call("apply", code=1)
+
+    def test_global_alias_and_hardlinked_file(self):
+        self.call("apply")
+        source = self.put(".agents/sources/tech-lead.md", "Owner rules")
+        reserved = self.home / ".agents/AGENTS.md"
+        os.link(source, reserved)
+        self.call("apply", "--update-core", code=1)
+        self.assertEqual(reserved.read_bytes(), b"Owner rules")
+        reserved.unlink()
+        try:
+            reserved.symlink_to(source)
+        except OSError as exc:
+            self.skipTest(f"symlink unavailable: {exc}")
+        self.call("apply", "--update-core", code=1)
+        self.assertEqual(reserved.read_bytes(), b"Owner rules")

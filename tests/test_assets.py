@@ -38,6 +38,10 @@ class AssetTests(unittest.TestCase):
         for key in assets.CATALOG:
             self.assertEqual(assets.read(key), (ROOT / key).read_bytes())
 
+    def test_first_run_links_to_the_removal_guide(self):
+        guide = assets.read("docs/first-run.md").decode("utf-8")
+        self.assertTrue(any("removal" in line and "(advanced.md)" in line for line in guide.splitlines()))
+
     def test_asset_ids_are_exact(self):
         for key in ("", "../README.md", "/START-HERE.md", "./START-HERE.md", "roles\\tech-lead.md", "README.md"):
             with self.subTest(key=key), self.assertRaises(assets.UnknownAsset):

@@ -62,4 +62,4 @@ All briefs and per-round worker outputs stay outside your repository under `~/.a
 └── result-review-r1.md        # Independent cross-family verification
 ```
 
-For optional Herdr GUI worker templates, `programs.json`, shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), custom homes, or manual cleanup, see **[docs/advanced.md](advanced.md)**.
+For optional Herdr GUI worker templates, `programs.json`, shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), custom homes, or removal, see **[docs/advanced.md](advanced.md)**.

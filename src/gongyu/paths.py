@@ -133,14 +133,16 @@ def ancestors(path: Path) -> None:
             raise ValueError(f"Unsafe ancestor: {parent}")
 
 
-def directory(path: Path) -> bool:
+def directory_info(path: Path) -> os.stat_result | None:
     ancestors(path)
     info = entry(path)
-    if info is None:
-        return False
-    if not stat.S_ISDIR(info.st_mode) or is_reparse_point(info):
+    if info is not None and (not stat.S_ISDIR(info.st_mode) or is_reparse_point(info)):
         raise ValueError(f"Expected an ordinary directory: {path}")
-    return True
+    return info
+
+
+def directory(path: Path) -> bool:
+    return directory_info(path) is not None
 
 
 def regular(path: Path) -> os.stat_result | None:
@@ -266,12 +268,16 @@ def overlap(a: Path, b: Path) -> bool:
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
-def points_to(link: Path, target: Path) -> bool:
+def link_target(link: Path) -> Path:
     raw = os.readlink(link)
     if os.name == "nt":
         # Windows returns a substitution path, even for an ordinary DOS path.
         raw = "\\\\" + raw[8:] if raw.startswith("\\\\?\\UNC\\") else raw.removeprefix("\\\\?\\")
-    actual = link.parent / raw
+    return link.parent / raw
+
+
+def points_to(link: Path, target: Path) -> bool:
+    actual = link_target(link)
     ancestors(actual)
     return identity(actual, follow=False) == identity(target)
 
@@ -279,15 +285,15 @@ def points_to(link: Path, target: Path) -> bool:
 def check_posix_home_access(home: Path, info: os.stat_result) -> None:
     user = os.geteuid()
     if not os.access(home, os.W_OK) or (user != 0 and info.st_uid != user):
-        raise PermissionError(f"Apply requires a writable home owned by the current user: {home}")
+        raise PermissionError(f"Gongyu requires a writable home owned by the current user: {home}")
 
 
 @contextmanager
 def installation_lock(home: Path):
-    """Keep real applies to one home from interleaving. Leave no lock file."""
+    """Serialize apply and uninstall for this home. Leave no lock file."""
     if not directory(home):
         raise ValueError(f"Home directory is missing: {home}")
-    busy = "Another gongyu apply is using this home. Retry after it finishes."
+    busy = "Another gongyu apply or uninstall is using this home. Retry after it finishes."
     if os.name == "nt":
         import ctypes
         import hashlib

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gongyu"
-version = "0.6.0"
+version = "0.6.1"
 description = "Install and inspect role-scoped orchestration for AI coding harnesses"
 readme = "README.md"
 license = "MIT"

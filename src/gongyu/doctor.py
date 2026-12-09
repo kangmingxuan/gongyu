@@ -6,7 +6,7 @@ import re
 import sys
 import subprocess
 
-from . import apply, paths
+from . import apply, assets, paths
 from .scope import HARNESSES
 from .herdr import PLACEHOLDER
 
@@ -121,11 +121,14 @@ PRIMARY_TECH_LEAD_RE = re.compile(
     r"^\s*[-*]\s*\*\*Primary Tech Lead\*\*\s*:\s*(.+?)\s*$",
     re.IGNORECASE,
 )
+BINDING_PLACEHOLDER = re.compile(r"<[^<>]*>")
 
 
 def parse_agent_model_spec(raw: str) -> tuple[str, str, str | None] | None:
     """Parse '<harness> · <model> [(<effort>)]' strictly; return (harness, model, effort_lower_or_none)."""
     spec = raw.strip()
+    if BINDING_PLACEHOLDER.search(spec):
+        return None
     single_wrap = re.fullmatch(r"`([^`]+)`", spec)
     if single_wrap:
         spec = single_wrap.group(1).strip()
@@ -143,10 +146,10 @@ def parse_agent_model_spec(raw: str) -> tuple[str, str, str | None] | None:
         return None
     model = m_rest.group(1).strip()
     effort_raw = m_rest.group(2).strip() if m_rest.group(2) is not None else None
-    if not model or PLACEHOLDER.search(model):
+    if not model:
         return None
     if effort_raw is not None:
-        if not effort_raw or PLACEHOLDER.search(effort_raw):
+        if not effort_raw:
             return None
         effort = effort_raw.lower()
     else:
@@ -197,7 +200,11 @@ def has_valid_tech_lead_bindings(visible_text: str, selected_harnesses: list[str
             continue
         row_spec = parse_agent_model_spec(agent_col)
         if row_spec is None:
+            if BINDING_PLACEHOLDER.search(agent_col):
+                return False
             continue
+        if BINDING_PLACEHOLDER.search(status_col):
+            return False
         r_harness, r_model, r_effort = row_spec
         if r_harness == d_harness and r_model == d_model and (d_effort is None or r_effort == d_effort):
             matched_statuses.append(status_col.strip("` ").lower())
@@ -226,11 +233,13 @@ def diagnose(homes, scope, probe=False):
         if not scope.clis[key]:
             plan.issues.append(f"Selected harness is missing from PATH: {key}")
     visible = strip_markdown_comments_and_fences(plan.overlay or "")
+    starter = assets.read("roles/local-tech-lead.md.template").decode("utf-8")
+    tokens = set(PLACEHOLDER.findall(strip_markdown_comments_and_fences(starter)))
     if not plan.overlay_checked:
         overlay = "unverified"
     elif plan.overlay is None:
         overlay = "missing"
-    elif PLACEHOLDER.search(visible):
+    elif any(token in visible for token in tokens):
         overlay = "unresolved-placeholders"
     elif not has_valid_tech_lead_bindings(visible, scope.harnesses):
         overlay = "incomplete-bindings"
@@ -238,8 +247,8 @@ def diagnose(homes, scope, probe=False):
         overlay = "ok"
     if plan.issues:
         state = "needs-attention"
-    elif (scope.saved is None and overlay == "missing" and all(
-        a.status in ("create", "optional-missing") for a in plan.actions
+    elif (scope.saved is None and overlay in ("missing", "ok") and all(
+        a.status == "create" for a in plan.actions if a.group in ("core", "role", "link", "scope")
     )):
         state = "fresh"
     elif overlay != "ok":

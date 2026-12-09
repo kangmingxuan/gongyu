@@ -1,0 +1,338 @@
+import json
+import os
+import stat
+from pathlib import Path
+from unittest.mock import patch
+
+from tests import HostCase, OVERLAY
+from gongyu import __version__, paths, roles, uninstall
+from gongyu.cli import make_parser, run
+
+
+def snapshot(root):
+    entries = {}
+    for path in root.rglob("*"):
+        info = path.lstat()
+        data = None
+        if stat.S_ISLNK(info.st_mode):
+            data = os.readlink(path)
+        elif stat.S_ISREG(info.st_mode):
+            data = path.read_bytes()
+        entries[path] = (info.st_ino, info.st_mode, info.st_mtime_ns, data)
+    return entries
+
+
+class UninstallTests(HostCase):
+    def install_all(self, *args):
+        self.which.side_effect = lambda name: name
+        with patch("gongyu.herdr.generate", side_effect=lambda tool: f"{tool} manual\n".encode()):
+            self.call("apply", "--harnesses", "all", "--runtime", "herdr", *args)
+
+    def test_round_trip_checks_every_destination_and_preserves_owner_files(self):
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.put(".agents/local/runs/example/result.md", "dispatch result")
+        self.put(".agents/local/backups/owner.md", "backup")
+        self.put(".agents/local/dispatch-log.md", "earned samples")
+        for path in (".agents/AGENTS.md", ".claude/CLAUDE.md", ".gemini/AGENTS.md", ".codex/AGENTS.md",
+                     ".copilot/copilot-instructions.md", ".config/herdr-app/settings.json"):
+            self.put(path, "{}")
+        core = "AppData/Roaming/herdr-core" if os.name == "nt" else ".config/herdr-core"
+        self.put(f"{core}/config.toml", "# keep\n")
+        owner_files = {p: entry for p, entry in snapshot(self.home).items() if p.is_file()}
+        self.install_all("--manuals", "generate")
+        self.call("doctor", "--strict")
+
+        before = snapshot(self.home)
+        with patch("gongyu.cli.installation_lock", side_effect=AssertionError("dry-run took the lock")):
+            preview = self.call("uninstall", "--dry-run")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(preview["summary"], {"mode": "dry-run", "planned_removals": 20})
+        self.assertEqual(preview["actions"][-1]["group"], "scope")
+        result = self.call("uninstall")
+        self.assertEqual(result["actions"], preview["actions"])
+        self.assertEqual(result["issues"], [])
+        for row in result["actions"]:
+            self.assertEqual(row["status"], "remove", row)
+            self.assertFalse(os.path.lexists(row["path"]), row)
+        self.assertEqual({p: entry for p, entry in snapshot(self.home).items() if p.is_file()}, owner_files)
+        self.assertEqual(self.call("uninstall")["summary"], {"mode": "uninstall", "planned_removals": 0})
+        self.assertEqual(self.call("doctor")["summary"]["state"], "fresh")
+
+    def test_independent_roles_with_quoted_markers_keep_bytes_and_modes(self):
+        data = (f"---\nname: independent\n---\nA quotation follows.\n"
+                f"<!-- {roles.MARKER} — do not edit directly -->\n")
+        files = [self.put(".claude/agents/tech-lead.md", data), self.put(".gemini/config/agents/tech-lead.md", "mine"),
+                 self.put(".codex/tech-lead.config.toml", f"# mine\n# {roles.MARKER} — do not edit directly\n"),
+                 self.put(".copilot/agents/tech-lead.agent.md", data)]
+        for path in files[:3]:
+            path.chmod(0o400)
+        before = snapshot(self.home)
+        with patch.object(Path, "chmod", side_effect=AssertionError("changed independent file attributes")):
+            result = self.call("uninstall")
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual({row["path"] for row in result["actions"] if row["status"] == "skip"}, set(map(str, files)))
+
+    def test_sibling_notes_and_foreign_skill_entries_survive(self):
+        self.install_all()
+        sibling = self.put(".agents/skills/dispatch-brief/my-notes.md", "my notes")
+        foreign = self.put(self.root / "foreign/notes", "outside")
+        link = self.home / ".claude/skills/dispatch-brief"
+        link.unlink()
+        link.symlink_to(foreign.parent, target_is_directory=True)
+        directory = self.home / ".gemini/config/skills/hc"
+        directory.unlink()
+        directory.mkdir()
+        self.put(directory / "mine", "owner skill")
+        result = self.call("uninstall")
+        self.assertFalse((sibling.parent / "SKILL.md").exists())
+        self.assertEqual(sibling.read_bytes(), b"my notes")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((link / "notes").read_bytes(), b"outside")
+        self.assertEqual((directory / "mine").read_bytes(), b"owner skill")
+        skipped = {row["path"] for row in result["actions"] if row["status"] == "skip"}
+        self.assertTrue(set(map(str, (sibling.parent, sibling.parent.parent, link, directory))) <= skipped)
+
+    def test_core_ownership_is_in_frontmatter(self):
+        source = self.put(".agents/sources/tech-lead.md", "---\nname: other\ndescription: Other\n---\nname: tech-lead\n")
+        skill = self.put(".agents/skills/dispatch-brief/SKILL.md", "---\nname: other\n---\nname: dispatch-brief\n")
+        before = snapshot(self.home)
+        result = self.call("uninstall")
+        self.assertEqual({row["status"] for row in result["actions"] if row["group"] == "core"}, {"skip"})
+        self.assertEqual(snapshot(self.home), before)
+        skill.write_bytes(b"---\nname:dispatch-brief\n---\nA scalar, not a YAML mapping.\n")
+        result = self.call("uninstall")
+        self.assertIn({"group": "core", "path": str(skill), "status": "skip"}, result["actions"])
+        source.write_bytes(b"---\nname: tech-lead\ndescription: Older release\n---\nOld policy\n")
+        skill.write_bytes(b"---\nname: dispatch-brief\n---\nOld skill\n")
+        self.call("uninstall")
+        self.assertFalse(source.exists())
+        self.assertFalse(skill.exists())
+
+    def test_manuals_require_valid_generate_scope(self):
+        manuals = [self.put(f".agents/skills/{name}/SKILL.md", "owner manual") for name in ("hc", "herdr-app")]
+        self.install_all("--manuals", "existing")
+        for scenario in ("existing", "absent", "none"):
+            with self.subTest(scenario=scenario):
+                if scenario == "none":
+                    self.call("apply", "--runtime", "none", "--harnesses", "codex")
+                result = self.call("uninstall")
+                self.assertEqual({row["status"] for row in result["actions"] if row["group"] == "manual"}, {"skip"})
+                self.assertTrue(all(path.read_bytes() == b"owner manual" for path in manuals))
+
+    def test_role_link_and_unsafe_ancestor_block_all_removals(self):
+        self.call("apply")
+        role = self.home / ".copilot/agents/tech-lead.agent.md"
+        role.parent.mkdir(parents=True)
+        outside = self.put(self.root / "outside/file", "private")
+        role.symlink_to(outside)
+        for target in (role, role.parent):
+            if target == role.parent:
+                role.unlink()
+                role.parent.rmdir()
+                role.parent.symlink_to(outside.parent, target_is_directory=True)
+            before = snapshot(self.home)
+            result = self.call("uninstall", code=1)
+            self.assertIn({"group": "role", "path": str(role), "status": "conflict"}, result["actions"])
+            self.assertEqual(snapshot(self.home), before)
+            self.assertEqual(outside.read_bytes(), b"private")
+
+    def test_invalid_or_redirected_record_aborts_before_removing_any_file(self):
+        self.install_all()
+        record = self.home / ".agents/gongyu.json"
+        original = record.read_bytes()
+        for raw in (b"{", b"\xff", b"{}", json.dumps({**json.loads(original), "runtime": "other"}).encode()):
+            record.write_bytes(raw)
+            before = snapshot(self.home)
+            self.assertIn("gongyu.json", str(self.call("uninstall", code=1)["issues"]))
+            self.assertEqual(snapshot(self.home), before)
+        record.unlink()
+        record.symlink_to(self.put(self.root / "other.json", original))
+        before = snapshot(self.home)
+        self.call("uninstall", code=1)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_unreadable_scope_blocks_every_removal(self):
+        self.call("apply")
+        record = self.home / ".agents/gongyu.json"
+        before = snapshot(self.home)
+        read_bytes = Path.read_bytes
+
+        def read(path):
+            if path == record:
+                raise PermissionError("scope is unreadable")
+            return read_bytes(path)
+
+        with patch.object(Path, "read_bytes", read):
+            result = self.call("uninstall", code=1)
+        self.assertIn("scope is unreadable", str(result["issues"]))
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_custom_homes_global_aliases_hard_links_and_protected_roots(self):
+        codex, copilot = self.root / "custom codex", self.root / "custom copilot"
+        flags = ("--codex-home", codex, "--copilot-home", copilot)
+        self.call("apply", "--harnesses", "codex,copilot", *flags)
+        reserved = self.put(copilot / "copilot-instructions.md", "owner")
+        role = codex / "tech-lead.config.toml"
+        alias = codex / "AGENTS.md"
+        for link in (os.link, lambda src, dst: dst.symlink_to(src)):
+            link(role, alias)
+            before = snapshot(self.root)
+            self.call("uninstall", *flags, code=1)
+            self.assertEqual(snapshot(self.root), before)
+            if not alias.is_symlink() and os.name == "nt":
+                alias.chmod(0o600)
+            alias.unlink()
+        for root in (self.home, self.home / ".agents/local", self.home / ".claude/CLAUDE.md/sub",
+                     reserved, self.home / ".config/herdr-app/private"):
+            before = snapshot(self.root)
+            self.call("uninstall", *flags, "--codex-home", root, code=1)
+            self.assertEqual(snapshot(self.root), before)
+        self.call("uninstall", *flags)
+        self.assertEqual(reserved.read_bytes(), b"owner")
+        self.assertFalse(role.exists())
+        self.assertFalse((copilot / "agents/tech-lead.agent.md").exists())
+
+    def test_global_instruction_reached_through_a_skill_link_keeps_its_route(self):
+        self.install_all()
+        owner = self.put(".agents/skills/hc/owner-rules.md", "global rules")
+        global_file = self.home / ".agents/AGENTS.md"
+        via_skill = self.home / ".claude/skills/hc" / owner.name
+        redirect = self.root / "dotfiles-rule"
+        redirect.symlink_to(via_skill)
+        global_file.symlink_to(redirect)
+        before = snapshot(self.home)
+        self.call("uninstall", code=1)
+        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(global_file.read_bytes(), b"global rules")
+        global_file.unlink()
+        global_file.symlink_to(owner)
+        self.call("uninstall")
+        self.assertEqual(global_file.read_bytes(), b"global rules")
+
+    def test_relative_global_link_inside_redirected_directory_blocks_uninstall(self):
+        self.install_all()
+        owner = self.put(".agents/skills/hc/owner-rules.md", "global rules")
+        skill_link = self.home / ".claude/skills/hc"
+        nested = self.home / "dotfiles/sub"
+        nested.mkdir(parents=True)
+        (nested / "rules").symlink_to(Path("../../.claude/skills/hc") / owner.name)
+        redirect = self.home / "redirect"
+        redirect.symlink_to(nested, target_is_directory=True)
+        global_file = self.home / ".agents/AGENTS.md"
+        global_file.symlink_to(redirect / "rules")
+        self.assertEqual(global_file.read_bytes(), b"global rules")
+
+        before = snapshot(self.home)
+        for flags in (("--dry-run",), ()):
+            with self.subTest(flags=flags):
+                result = self.call("uninstall", *flags, code=1)
+                self.assertIn({"group": "link", "path": str(skill_link), "status": "conflict"}, result["actions"])
+                self.assertEqual(snapshot(self.home), before)
+                self.assertEqual(global_file.read_bytes(), b"global rules")
+
+    def test_identity_content_and_manual_scope_are_rechecked_before_removal(self):
+        self.install_all()
+        record = self.home / ".agents/gongyu.json"
+        source = self.home / ".agents/sources/tech-lead.md"
+        role = self.home / ".claude/agents/tech-lead.md"
+        execute = uninstall.execute
+
+        def replace_role(plan):
+            replacement = self.put("replacement", role.read_bytes())
+            role.chmod(0o600)
+            os.replace(replacement, role)
+            role.chmod(0o400)
+            execute(plan)
+
+        with patch.object(uninstall, "execute", side_effect=replace_role):
+            self.call("uninstall", code=1)
+        self.assertTrue(role.is_file())
+
+        def edit_source(plan):
+            source.write_bytes(b"owner edit during uninstall")
+            execute(plan)
+
+        with patch.object(uninstall, "execute", side_effect=edit_source):
+            self.call("uninstall", code=1)
+        self.assertEqual(source.read_bytes(), b"owner edit during uninstall")
+        self.assertTrue(record.is_file())
+
+        def change_policy(plan):
+            record.write_text(json.dumps({**json.loads(record.read_bytes()), "manuals": "existing"}), encoding="utf-8")
+            execute(plan)
+
+        with patch.object(uninstall, "execute", side_effect=change_policy):
+            self.call("uninstall", code=1)
+        self.call("uninstall")
+        self.assertFalse(record.exists())
+        self.assertEqual((self.home / ".agents/skills/hc/SKILL.md").read_bytes(), b"hc manual\n")
+
+    def test_unlink_error_restores_readonly_role_and_retry_finishes(self):
+        self.call("apply")
+        role = self.home / ".codex/tech-lead.config.toml"
+        with patch.object(Path, "unlink", side_effect=PermissionError("file in use")):
+            report = self.call("uninstall", code=1)
+        self.assertIn("file in use", str(report["issues"]))
+        self.assertTrue(paths.is_readonly(role.lstat().st_mode))
+        self.assertTrue((self.home / ".agents/gongyu.json").exists())
+        self.call("uninstall")
+
+    def test_new_sibling_during_cleanup_survives_and_scope_is_kept_for_retry(self):
+        self.call("apply")
+        execute = uninstall.execute
+        sibling = self.home / ".agents/skills/dispatch-brief/notes.md"
+
+        def add_sibling(plan):
+            self.put(sibling, "keep")
+            execute(plan)
+
+        with patch.object(uninstall, "execute", side_effect=add_sibling):
+            self.call("uninstall", code=1)
+        self.assertTrue((self.home / ".agents/gongyu.json").is_file())
+        self.call("uninstall")
+        self.assertEqual(sibling.read_bytes(), b"keep")
+
+    def test_busy_lock_missing_home_and_usage_errors_report_json(self):
+        self.call("apply")
+        before = snapshot(self.home)
+        with paths.installation_lock(self.home):
+            locked = self.call("uninstall", code=1)
+            self.assertTrue(locked["issues"])
+            self.assertGreater(self.call("uninstall", "--dry-run")["summary"]["planned_removals"], 0)
+        for flags, code in ((("--home", self.root / "missing"), 1), (("--copilot-home", "relative"), 2),
+                            (("--copilot-home", "~/home"), 2), (("--codex-home", ""), 2), (("--unknown",), 2)):
+            with self.subTest(flags=flags):
+                report = self.call("uninstall", "--dry-run", *flags, code=code)
+                self.assertEqual((report["schema_version"], report["version"]), (1, __version__))
+                self.assertEqual(report["summary"], {"mode": "dry-run", "planned_removals": 0})
+                self.assertEqual(report["actions"], [])
+                self.assertTrue(report["issues"])
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_usage_error_mode_counts_dry_run_only_in_option_position(self):
+        for flags, mode in ((("--json", "--", "--dry-run"), "uninstall"),
+                            (("--json", "--codex-home", "--dry-run"), "uninstall"),
+                            (("--copilot-home=--dry-run",), "uninstall"),
+                            (("--json", "--dry-run", "--unknown"), "dry-run"),
+                            (("--dry-run", "--copilot-home", "relative"), "dry-run")):
+            with self.subTest(flags=flags):
+                result = self.call("uninstall", *flags, code=2)
+                self.assertEqual(result["summary"], {"mode": mode, "planned_removals": 0})
+
+    def test_invalid_ambient_herdr_paths_do_not_block_uninstall(self):
+        self.call("apply")
+        record = self.home / ".agents/gongyu.json"
+        settings = self.put(".config/herdr-app/settings.json", "{}")
+        args = make_parser().parse_args(["uninstall"])
+        env = {"HERDR_APP_HOME": "relative", "APPDATA": "relative"}
+        with patch.object(Path, "home", return_value=self.home), patch.dict(os.environ, env, clear=True):
+            for variable in ("CODEX_HOME", "COPILOT_HOME"):
+                with self.subTest(variable=variable), patch.dict(os.environ, {variable: "relative"}):
+                    code, result = run(args)
+                    self.assertEqual(code, 1)
+                    self.assertTrue(any(variable in issue for issue in result["issues"]))
+                    self.assertTrue(record.is_file())
+            code, result = run(args)
+            self.assertEqual(code, 0, result["issues"])
+        self.assertFalse(record.exists())
+        self.assertEqual(settings.read_bytes(), b"{}")

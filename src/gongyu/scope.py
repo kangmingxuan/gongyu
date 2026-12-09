@@ -35,7 +35,11 @@ def unique_keys(pairs):
 def saved_record(path):
     if regular(path) is None:
         return None
-    data = json.loads(path.read_bytes().decode("utf-8"), object_pairs_hook=unique_keys)
+    return parse_record(path.read_bytes())
+
+
+def parse_record(raw):
+    data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
     keys = {"schema_version", "gongyu_version", "harnesses", "runtime", "manuals"}
     if not isinstance(data, dict) or set(data) != keys:
         raise ValueError("unexpected or missing installation record fields")

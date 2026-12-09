@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 
 from tests import OVERLAY, ROOT
+from gongyu import __version__
 from gongyu.assets import CATALOG
 
 
@@ -41,12 +42,13 @@ class WheelTests(unittest.TestCase):
                 self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
                 return process.stdout
 
-            sdist = out / "gongyu-0.6.0.tar.gz"
-            wheel = out / "gongyu-0.6.0-py3-none-any.whl"
+            distribution = f"gongyu-{__version__}"
+            sdist = out / f"{distribution}.tar.gz"
+            wheel = out / f"{distribution}-py3-none-any.whl"
             if importlib.util.find_spec("build"):
                 invoke(sys.executable, "-m", "build", "--sdist", "--outdir", out, ROOT)
                 shutil.unpack_archive(sdist, work / "source")
-                invoke(sys.executable, "-m", "build", "--wheel", "--outdir", out, work / "source/gongyu-0.6.0")
+                invoke(sys.executable, "-m", "build", "--wheel", "--outdir", out, work / "source" / distribution)
             else:
                 uv = shutil.which("uv")
                 self.assertIsNotNone(uv, "Install uv or the Python build frontend for distribution tests")
@@ -56,13 +58,13 @@ class WheelTests(unittest.TestCase):
             with tarfile.open(sdist) as archive:
                 members = {m.name for m in archive.getmembers() if m.isfile()}
                 for name in (*CATALOG, "tests/test_wheel.py", ".gitattributes", "AGENTS.md", "pyproject.toml", "LICENSE"):
-                    self.assertIn(f"gongyu-0.6.0/{name}", members)
+                    self.assertIn(f"{distribution}/{name}", members)
             with zipfile.ZipFile(wheel) as archive:
                 prefix = "gongyu/_assets/"
                 self.assertEqual({p.removeprefix(prefix) for p in archive.namelist() if p.startswith(prefix)}, set(CATALOG))
                 for key in CATALOG:
                     self.assertEqual(archive.read(prefix + key), (ROOT / key).read_bytes())
-                meta = email.message_from_bytes(archive.read("gongyu-0.6.0.dist-info/METADATA"))
+                meta = email.message_from_bytes(archive.read(f"{distribution}.dist-info/METADATA"))
                 self.assertEqual(meta["Requires-Python"], ">=3.11")
                 self.assertIsNone(meta["Requires-Dist"])
                 self.assertIn("gongyu/py.typed", archive.namelist())
@@ -86,14 +88,14 @@ class WheelTests(unittest.TestCase):
                 isolated.pop(key, None)
             origin = invoke(python, "-I", "-c", "import gongyu; print(gongyu.__file__)", runtime=True)
             self.assertTrue(Path(origin.strip()).resolve().is_relative_to(environment))
-            self.assertEqual(invoke(gongyu, "--version", runtime=True).strip(), "gongyu 0.6.0")
+            self.assertEqual(invoke(gongyu, "--version", runtime=True).strip(), f"gongyu {__version__}")
             self.assertIn("doctor", invoke(python, "-I", "-m", "gongyu", "--help", runtime=True))
 
             def report(cmd, *args, expected=0):
                 raw = invoke(gongyu, cmd, *args, "--json", expected=expected, runtime=True)
                 data = json.loads(raw)
                 self.assertEqual((data["schema_version"], data["command"], data["version"], data["exit_code"]),
-                                 (1, cmd, "0.6.0", expected))
+                                 (1, cmd, __version__, expected))
                 return data
 
             self.assertEqual(len(report("show")["assets"]), 15)
@@ -114,4 +116,13 @@ class WheelTests(unittest.TestCase):
             report("apply")
             self.assertEqual(report("apply", "--check")["summary"]["planned_writes"], 0)
             self.assertTrue(report("doctor", "--strict")["summary"]["converged"])
+            role = home / ".codex/tech-lead.config.toml"
+            preview = report("uninstall", "--dry-run")
+            self.assertGreater(preview["summary"]["planned_removals"], 0)
+            self.assertTrue(role.is_file())
+            self.assertEqual(report("uninstall")["actions"], preview["actions"])
+            self.assertFalse(role.exists())
+            self.assertEqual({p.name for p in (home / ".agents").iterdir()}, {"local"})
+            self.assertEqual((home / ".agents/local/tech-lead.md").read_bytes(), OVERLAY.encode())
+            self.assertEqual(report("doctor")["summary"]["state"], "fresh")
             self.assertFalse(list(home.rglob("__pycache__")))

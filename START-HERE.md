@@ -26,10 +26,14 @@ gongyu apply --harnesses claude,codex --runtime herdr
 
 Require exit code `0` from the preview before running the matching `gongyu apply` command. Supply custom harness homes on both commands. The saved scope contains harness names, runtime, and manual policy.
 
-Read `gongyu show roles/local-tech-lead.md.template`. Create `~/.agents/local/tech-lead.md` if missing. Edit an existing file in place. Preserve earned sample counts, excluded rows, and the owner's delegation limits. Remove unused rows and replace every placeholder. In `## Active Matrix`, declare one Primary Tech Lead and one matching `assigned` row. Specify the effort when needed to distinguish two rows of the same model. Start new rows at `n = 0`.
+Read `gongyu show roles/local-tech-lead.md.template`. Create `~/.agents/local/tech-lead.md` if missing. Edit an existing file in place. Preserve earned sample counts, excluded rows, and the owner's delegation limits. Remove unused rows and replace every starter placeholder. Local command examples may use arguments such as `hc read <t>`. In `## Active Matrix`, declare one Primary Tech Lead and one matching `assigned` row. Use concrete models and efforts. Specify the effort when needed to distinguish two rows of the same model. Start new rows at `n = 0`.
 
 Run `gongyu apply` again with any custom homes. Read back the generated role and verify the owner-approved bindings. The second apply uses the saved scope.
 
 ## 4. Verify convergence
 
 Run `gongyu doctor --strict` with the same home overrides. Require exit code `0` and state `converged`. When `selection.runtime` is `herdr`, give the owner the primary launch command with its verified model and effort. Follow the [first-run guide](docs/first-run.md) inside Herdr GUI. For `none`, report role-file convergence. Check [effective permissions](docs/permissions-and-safety.md) before launching a session.
+
+## Remove an installation
+
+Run `gongyu uninstall --dry-run` with the installation's home options. Review the paths marked `remove` or `skip` and resolve any reported conflicts. Run `gongyu uninstall` with the same options. Check the exit code and inspect the removal plan again. A clean second preview reports zero planned removals. The owner keeps `~/.agents/local/` for future installations.

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from tests import HostCase
-from gongyu import paths
+from gongyu import __version__, paths
 from gongyu.cli import make_parser, run
 
 
@@ -140,7 +140,7 @@ class ScopeTests(HostCase):
             self.assertEqual(report["selection"]["origin"]["harnesses"], "explicit")
             self.assertTrue((custom / "tech-lead.config.toml").is_file())
             saved = json.loads((self.home / ".agents/gongyu.json").read_bytes())
-            self.assertEqual(saved, dict(schema_version=1, gongyu_version="0.6.0", harnesses=["codex"], runtime="none", manuals="existing"))
+            self.assertEqual(saved, dict(schema_version=1, gongyu_version=__version__, harnesses=["codex"], runtime="none", manuals="existing"))
             self.which.side_effect = lambda name: name
             data = self.call("apply", "--dry-run")
             self.assertEqual(data["selection"]["origin"], {"runtime": "persisted", "harnesses": "persisted", "manuals": "auto"})

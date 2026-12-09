@@ -31,7 +31,8 @@ def compose_markdown(upstream_body: str, local_overlay: str | None) -> str:
     return f"{base}\n"
 
 
-def parse_tech_lead_source(raw: str) -> tuple[str, str, str]:
+def parse_frontmatter(raw: str) -> tuple[dict[str, str], str]:
+    """Read the flat name and description fields used by bundled Markdown assets."""
     raw = raw.replace("\r\n", "\n")
     lines = raw.split("\n")
     if lines[0] != "---":
@@ -94,11 +95,15 @@ def parse_tech_lead_source(raw: str) -> tuple[str, str, str]:
                 raise ValueError(f"{location}: quote scalar containing ':' or '#' for {key!r}")
         fields[key] = scalar
 
+    return fields, "\n".join(lines[end + 1 :]).lstrip("\n")
+
+
+def parse_tech_lead_source(raw: str) -> tuple[str, str, str]:
+    fields, body = parse_frontmatter(raw)
     for key in ("name", "description"):
         if key not in fields:
             raise ValueError(f"missing required frontmatter key: {key}")
 
-    body = "\n".join(lines[end + 1 :]).lstrip("\n")
     if not body.strip():
         raise ValueError("body after frontmatter must not be empty")
     if not body.endswith("\n"):

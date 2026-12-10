@@ -5,11 +5,42 @@ build-backend = "hatchling.build"
 [project]
 name = "gongyu"
 version = "0.6.2"
-description = "Install and inspect role-scoped orchestration for AI coding harnesses"
+description = "Cross-family multi-agent orchestration for Claude Code, Codex CLI, Copilot CLI, and Antigravity"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
+authors = [{ name = "Mingxuan Kang" }]
+keywords = [
+    "ai-agents",
+    "agent-orchestration",
+    "claude-code",
+    "codex",
+    "copilot-cli",
+    "antigravity",
+    "herdr",
+    "multi-agent",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/kangmingxuan/gongyu"
+Repository = "https://github.com/kangmingxuan/gongyu"
+Issues = "https://github.com/kangmingxuan/gongyu/issues"
+Releases = "https://github.com/kangmingxuan/gongyu/releases"
 
 [project.scripts]
 gongyu = "gongyu.cli:main"
@@ -35,4 +66,4 @@ packages = ["src/gongyu"]
 "skills/dispatch-brief/SKILL.md" = "gongyu/_assets/skills/dispatch-brief/SKILL.md"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/gongyu", "/docs", "/herdr", "/roles", "/skills", "/tests", "/README.md", "/LICENSE", "/pyproject.toml", "/AGENTS.md", "/.gitattributes"]
+include = ["/src/gongyu", "/docs", "/herdr", "/roles", "/skills", "/tests", "/.github/assets", "/README.md", "/LICENSE", "/pyproject.toml", "/AGENTS.md", "/.gitattributes"]

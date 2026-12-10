@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400" role="img" aria-label="Gongyu — Cross-Family Multi-Agent Orchestration">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A0F12"/>
+      <stop offset="55%" stop-color="#0E1519"/>
+      <stop offset="100%" stop-color="#091311"/>
+    </linearGradient>
+    <radialGradient id="jadeGlow" cx="24%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#2DD4A0" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#14B88A" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0A0F12" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="slateGlow" cx="82%" cy="18%" r="36%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0A0F12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="jadeTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A7F3D0"/>
+      <stop offset="45%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="jadeSide" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#044E3B"/>
+    </linearGradient>
+    <linearGradient id="jadeFace" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#6EE7B7" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#0D9488" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="stoneTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="stoneSide" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#A7F3D0" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#ECFDF5" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#94A3B8" fill-opacity="0.14"/>
+    </pattern>
+    <clipPath id="frameClip">
+      <rect x="0" y="0" width="1280" height="400" rx="20"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#frameClip)">
+    <rect width="1280" height="400" fill="url(#bg)"/>
+    <rect width="1280" height="400" fill="url(#grid)"/>
+    <rect width="1280" height="400" fill="url(#jadeGlow)"/>
+    <rect width="1280" height="400" fill="url(#slateGlow)"/>
+
+    <!-- Subtle architectural hairlines -->
+    <line x1="0" y1="68" x2="1280" y2="68" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+    <line x1="0" y1="332" x2="1280" y2="332" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+    <line x1="392" y1="0" x2="392" y2="400" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+
+    <!-- Minimalist emblem: faceted basalt stone polishing luminous celadon jade -->
+    <g transform="translate(202, 200)">
+      <!-- Outer precision ring -->
+      <circle cx="0" cy="0" r="118" fill="none" stroke="#34D399" stroke-opacity="0.14" stroke-width="1"/>
+      <circle cx="0" cy="0" r="96" fill="none" stroke="#94A3B8" stroke-opacity="0.12" stroke-width="1" stroke-dasharray="3 6"/>
+
+      <!-- Basalt stone prism (left-back: "stone from another hill") -->
+      <polygon points="-76,-28 -18,-78 8,-14 -48,40" fill="url(#stoneTop)" stroke="#94A3B8" stroke-opacity="0.28" stroke-width="1"/>
+      <polygon points="-76,-28 -48,40 -14,76 -54,54" fill="url(#stoneSide)" stroke="#64748B" stroke-opacity="0.22" stroke-width="1"/>
+      <polygon points="-48,40 8,-14 26,34 -14,76" fill="#17202A" stroke="#64748B" stroke-opacity="0.22" stroke-width="1"/>
+
+      <!-- Polished celadon jade prism (right-front: "jade") -->
+      <polygon points="10,-84 78,-34 18,16 -24,-22" fill="url(#jadeTop)" stroke="#D1FAE5" stroke-opacity="0.55" stroke-width="1"/>
+      <polygon points="78,-34 62,54 4,84 18,16" fill="url(#jadeSide)" stroke="#6EE7B7" stroke-opacity="0.35" stroke-width="1"/>
+      <polygon points="-24,-22 18,16 4,84 -32,36" fill="url(#jadeFace)" stroke="#A7F3D0" stroke-opacity="0.45" stroke-width="1"/>
+
+      <!-- Facet light refraction / polishing seam -->
+      <line x1="-24" y1="-22" x2="18" y2="16" stroke="#ECFDF5" stroke-width="2" stroke-opacity="0.9"/>
+      <line x1="18" y1="16" x2="78" y2="-34" stroke="#A7F3D0" stroke-width="1.2" stroke-opacity="0.7"/>
+      <line x1="18" y1="16" x2="4" y2="84" stroke="#6EE7B7" stroke-width="1.2" stroke-opacity="0.65"/>
+      <line x1="-38" y1="-22" x2="46" y2="-22" stroke="url(#spark)" stroke-width="1.5" transform="rotate(-38 -6 -6)"/>
+    </g>
+
+    <!-- Right typography block -->
+    <g transform="translate(456, 0)">
+      <!-- Eyebrow label -->
+      <rect x="0" y="96" width="234" height="28" rx="14" fill="#10B981" fill-opacity="0.12" stroke="#34D399" stroke-opacity="0.32" stroke-width="1"/>
+      <circle cx="16" cy="110" r="4" fill="#34D399"/>
+      <text x="30" y="115" fill="#A7F3D0" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" letter-spacing="1.4">PURE PYTHON · ZERO DEPS</text>
+
+      <!-- Main Wordmark -->
+      <text x="-2" y="198" fill="#F8FAFC" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="76" font-weight="700" letter-spacing="-2.2">Gongyu</text>
+
+      <!-- Tagline -->
+      <text x="2" y="242" fill="#CBD5E1" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="25" font-weight="400" letter-spacing="-0.2">Cross-Family Multi-Agent Orchestration</text>
+
+      <!-- Proverb translation -->
+      <text x="2" y="274" fill="#6EE7B7" fill-opacity="0.82" font-family="Georgia, 'Times New Roman', serif" font-size="16" font-style="italic">Stones from another hill can polish jade.</text>
+
+      <!-- Harness & runtime pills -->
+      <text x="2" y="316" font-family="'Cascadia Code', 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace" font-size="13.5" font-weight="500" fill="#94A3B8">Claude Code<tspan fill="#34D399">&#160;&#160;·&#160;&#160;</tspan>Codex CLI<tspan fill="#34D399">&#160;&#160;·&#160;&#160;</tspan>Copilot CLI<tspan fill="#34D399">&#160;&#160;·&#160;&#160;</tspan>Antigravity<tspan fill="#475569">&#160;&#160;&#160;|&#160;&#160;&#160;</tspan><tspan fill="#6EE7B7">Herdr GUI</tspan></text>
+    </g>
+
+    <!-- Crisp subtle border -->
+    <rect x="0.75" y="0.75" width="1278.5" height="398.5" rx="19.5" fill="none" stroke="#34D399" stroke-opacity="0.22" stroke-width="1.5"/>
+  </g>
+</svg>

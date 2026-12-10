@@ -2,12 +2,14 @@
 
 import argparse
 import json
+import sqlite3
 import sys
 from contextlib import nullcontext
+from pathlib import Path
 
-from . import __version__, apply, assets, doctor, uninstall
-from .paths import Homes, installation_lock
-from .scope import Scope, UsageError, harness_list
+from . import __version__, apply, assets, doctor, ledger, uninstall
+from .paths import Homes, absolute, installation_lock
+from .scope import HARNESSES, Scope, UsageError, harness_list
 
 
 class Parser(argparse.ArgumentParser):
@@ -18,10 +20,53 @@ class Parser(argparse.ArgumentParser):
         raise UsageError(message)
 
 
+def ledger_parser(commands):
+    root = commands.add_parser("ledger", help="Record assignments and manage the local routing matrix.")
+    subs = root.add_subparsers(dest="ledger_command", required=True)
+    assign = subs.add_parser("assign", help="Record an assignment or replay its attempt ID.")
+    assess = subs.add_parser("assess", help="Record assessment evidence for an assignment.")
+    decide = subs.add_parser("decide", help="Record a routing decision.")
+    matrix = subs.add_parser("matrix", help="Refresh and show the routing matrix.")
+    opened = subs.add_parser("open", help="Show unassessed assignments and active grants and cooldowns.")
+    for sub in (assign, assess, decide, matrix, opened):
+        sub.add_argument("--home", metavar="DIR")
+        sub.add_argument("--json", action="store_true")
+    for sub in (assign, decide):
+        sub.add_argument("--attempt-id")
+        sub.add_argument("--role", required=sub is assign)
+        sub.add_argument("--harness", choices=HARNESSES, required=sub is assign)
+        sub.add_argument("--model", required=sub is assign)
+        sub.add_argument("--route", default="default" if sub is assign else None)
+        sub.add_argument("--effort", default="")
+    assign.add_argument("--task-id", required=True)
+    assign.add_argument("--complexity", choices=("low", "med", "high"), default="med")
+    assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"), default="primary")
+    assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"), default="trusted")
+    for name in ("harness-version", "capabilities", "brief", "reason", "terminal-id", "worktree"):
+        assign.add_argument("--" + name, default="")
+    assess.add_argument("--attempt-id", required=True)
+    assess.add_argument("--outcome", choices=ledger.OUTCOMES, required=True)
+    assess.add_argument("--assessor", default="tech-lead")
+    for name in ("reason", "evidence", "target-rev", "lesson"):
+        assess.add_argument("--" + name, default="")
+    for name in ("true-catches", "false-positives", "rework"):
+        assess.add_argument("--" + name, type=int, default=0)
+    assess.add_argument("--scope-clean", choices=("true", "false"))
+    assess.add_argument("--elapsed-s", type=float)
+    assess.add_argument("--supersedes", type=int)
+    assess.add_argument("--guardrail-breach", action="store_true")
+    decide.add_argument("--action", choices=ledger.ACTIONS, required=True)
+    decide.add_argument("--reason", required=True)
+    decide.add_argument("--actor", choices=("owner", "tech-lead"), default="owner")
+    for name in ("target", "expires-at", "evidence-ids"):
+        decide.add_argument("--" + name)
+    matrix.add_argument("--role")
+
+
 def make_parser():
     parser = Parser(prog="gongyu", description="Install, inspect, and remove Tech Lead roles.")
     parser.add_argument("-V", "--version", action="version", version=f"gongyu {__version__}")
-    commands = parser.add_subparsers(dest="command", metavar="{doctor,apply,uninstall,show}")
+    commands = parser.add_subparsers(dest="command")
     diag = commands.add_parser("doctor", help="Inspect the host and report convergence.")
     install = commands.add_parser("apply", help="Plan or apply the selected installation.")
     remove = commands.add_parser("uninstall", help="Remove verified Gongyu files and links.")
@@ -46,10 +91,18 @@ def make_parser():
     mode.add_argument("--check", action="store_true", help="Return exit code 1 for pending writes or conflicts.")
     remove.add_argument("--dry-run", action="store_true", help="Preview removals without changing the home.")
     show.add_argument("asset", metavar="ASSET", nargs="?")
+    ledger_parser(commands)
     return parser
 
 
 def run(args):
+    if args.command == "ledger":
+        raw = str(Path.home()) if args.home is None else args.home
+        try:
+            home = absolute(raw, tilde=Path.home() if Path(raw).parts[:1] == ("~",) else None)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from exc
+        return 0, ledger.run(home, args)
     if args.command == "show":
         if args.asset is not None:
             return 0, {"id": args.asset, "content": assets.read(args.asset).decode("utf-8")}
@@ -99,6 +152,13 @@ def human(report):
     elif "assets" in report:
         for asset in report["assets"]:
             print(f"{asset['id']}  {asset['description']}")
+    elif report["command"] == "ledger":
+        if "markdown" in report:
+            sys.stdout.write(report["markdown"])
+        else:
+            for key, value in report.items():
+                if key not in ("schema_version", "command", "version", "exit_code"):
+                    print(f"{key}: {json.dumps(value, ensure_ascii=False)}")
     else:
         if "selection" in report:
             selection = report["selection"]
@@ -112,6 +172,10 @@ def human(report):
             for key, origin in selection["origin"].items():
                 print(f"{key} ({origin}): {selection[key]}")
             print(f"Overlay: {report['overlay']['status']}  {report['overlay']['path']}")
+            if report["primary_launch_command"]:
+                print(f"Launch: {report['primary_launch_command']}")
+            if selection["runtime"] == "herdr" and not report["runtime_session"]["in_herdr_session"]:
+                print("Hint: Open a Herdr terminal for dispatch (HC_TERMINAL_ID is unset).")
             for name, info in report["clis"].items():
                 print(f"{name}: {info['path'] or 'missing'} {info.get('version') or info.get('version_error', '')}".rstrip())
         elif report["command"] == "uninstall":
@@ -133,14 +197,14 @@ def main(argv=None):
     if not argv:
         parser.print_help()
         return 0
-    cmd = argv[0] if argv[0] in ("doctor", "apply", "uninstall", "show") else None
+    cmd = argv[0] if argv[0] in ("doctor", "apply", "uninstall", "show", "ledger") else None
     json_output = False
     fallback_dry_run = False
     args = None
     try:
         args = parser.parse_args(argv)
         if args.command is None:
-            raise UsageError("Select doctor, apply, uninstall, or show")
+            raise UsageError("Select doctor, apply, uninstall, show, or ledger")
         json_output = args.json
         cmd = args.command
         code, data = run(args)
@@ -158,7 +222,7 @@ def main(argv=None):
                 elif token == "--dry-run":
                     fallback_dry_run = True
         code, data = 2, {"error": str(exc)}
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, OverflowError, sqlite3.Error) as exc:
         code, data = 1, {"error": str(exc)}
     if cmd == "uninstall" and json_output and "error" in data:
         dry_run = args.dry_run if args is not None else fallback_dry_run

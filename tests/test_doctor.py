@@ -1,11 +1,84 @@
+import io
+import json
+import os
+import sqlite3
 import subprocess
+from contextlib import closing, redirect_stdout
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
 from gongyu import assets, doctor, herdr
+from gongyu.cli import main
 
 
 class DoctorTests(HostCase):
+    def test_launch_commands_resolve_matching_effort_and_eligible_status(self):
+        commands = {"claude": ('claude --agent tech-lead --model "example"', ' --effort "high"'),
+                    "agy": ('agy --agent tech-lead --model "example"', ' --effort "high"'),
+                    "copilot": ('copilot --agent tech-lead --model "example"', ' --reasoning-effort "high"'),
+                    "codex": ('codex --no-daemon -p tech-lead -m "example"', ' -c model_reasoning_effort="high"')}
+        for harness, (command, suffix) in commands.items():
+            for status, effort in (("assigned", False), ("qualified", True), ("primary", True)):
+                with self.subTest(harness=harness, status=status):
+                    overlay = OVERLAY.replace("codex", harness).replace("assigned", status)
+                    if effort:
+                        overlay = overlay.replace("`example` |", "`example` (`high`) |")
+                    self.put(".agents/local/tech-lead.md", overlay)
+                    report = self.call("doctor", "--harnesses", harness)
+                    self.assertEqual(report["primary_launch_command"], command + (suffix if effort else ""))
+        self.put(".agents/local/tech-lead.md", OVERLAY.replace("assigned", "retired"))
+        self.assertIsNone(self.call("doctor")["primary_launch_command"])
+
+    def test_herdr_session_hint_is_nonblocking_and_ledger_diagnostics_are_readonly(self):
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.which.side_effect = lambda name: name
+        self.call("apply", "--runtime", "herdr", "--manuals", "existing", "--harnesses", "codex")
+        local = self.home / ".agents/local"
+        with patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            result = self.call("doctor", "--strict")
+            self.assertEqual(result["runtime_session"], dict(in_herdr_session=False, terminal_id=None))
+            self.assertEqual(result["ledger"], dict(exists=True, valid=True, open_attempts=0,
+                             matrix_bytes=(local / "matrix.md").stat().st_size))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(main(["doctor", "--strict", "--home", str(self.home)]), 0)
+            self.assertIn("HC_TERMINAL_ID", out.getvalue())
+            self.assertIn('Launch: codex --no-daemon -p tech-lead -m "example"', out.getvalue())
+        with patch.dict(os.environ, {"HC_TERMINAL_ID": "t42"}):
+            self.assertEqual(self.call("doctor")["runtime_session"], dict(in_herdr_session=True, terminal_id="t42"))
+        database = local / "ledger.db"
+        self.assertFalse(database.with_suffix(".db-shm").exists())
+        with closing(sqlite3.connect(database)) as live:
+            live.execute("SELECT 1 FROM assignments").fetchall()
+            self.call("ledger", "assign", "--role", "review", "--task-id", "task", "--model", "a", "--harness", "codex")
+            wal = database.with_suffix(".db-wal")
+            self.assertGreater(wal.stat().st_size, 0)
+            original = wal.read_bytes()
+            self.assertEqual(self.call("doctor", "--strict")["ledger"]["open_attempts"], 1)
+            self.assertEqual(wal.read_bytes(), original)
+        database.write_bytes(b"corrupt")
+        self.assertFalse(self.call("doctor", "--strict")["ledger"]["valid"])
+
+    def test_v06_assigned_installation_without_dynamic_files_reuses_agy_skill_link(self):
+        self.which.side_effect = lambda name: name
+        self.put(".agents/local/tech-lead.md", OVERLAY.replace("codex", "agy"))
+        self.call("apply", "--harnesses", "agy", "--runtime", "none")
+        record = self.home / ".agents/gongyu.json"
+        self.put(record, json.dumps({**json.loads(record.read_bytes()), "gongyu_version": "0.6.2"}))
+        link = self.home / ".gemini/config/skills/dispatch-brief"
+        self.assertEqual(link.resolve(strict=True), self.home / ".agents/skills/dispatch-brief")
+        before = link.lstat()
+        for name in ("matrix.md", "ledger.db"):
+            (self.home / ".agents/local" / name).unlink()
+        result = self.call("doctor", "--strict")
+        self.assertEqual(result["ledger"], dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0))
+        self.assertEqual(result["primary_launch_command"], 'agy --agent tech-lead --model "example"')
+        self.call("apply")
+        self.assertTrue(os.path.samestat(before, link.lstat()))
+        self.call("doctor", "--strict")
+        self.call("uninstall")
+        self.assertFalse(os.path.lexists(link))
+
     def test_state_transitions_and_zero_write_inspections(self):
         self.assertEqual(self.call("doctor", "--strict", code=1)["summary"]["state"], "fresh")
         self.assertEqual(list(self.home.iterdir()), [])

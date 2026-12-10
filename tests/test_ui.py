@@ -14,7 +14,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY, ROOT
-from gongyu import __version__, assets
+from gongyu import __version__, assets, ui
 from gongyu.cli import main
 
 
@@ -205,7 +205,7 @@ assert 'rich' not in sys.modules
         self.assertIn("action: approve-grant (matrix.md updated)", receipt)
         for stream in (Terminal, io.StringIO):
             work = ledger("open", stream=stream())
-            for value in ("Unassessed Assignments", "Active Grants & Cooldowns", attempt, target, "Next:"):
+            for value in ("Unassessed Assignments", "Active Grants & Cooldowns", attempt, target, "| elapsed ", "Next:"):
                 self.assertIn(value, work)
             self.assertNotIn("fixture-tree", work)
             for value in ("fixture-tree", "Terminal: t1", "Created:"):
@@ -280,3 +280,29 @@ assert 'rich' not in sys.modules
         raw = self.output("ledger", "matrix", "--home", self.home, stream=io.StringIO())
         self.assertNotIn("\x1b", raw)
         self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
+
+    def test_elapsed_formatting(self):
+        now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
+        cases = [
+            ("2026-12-10T12:00:00Z", "0s"),
+            ("2026-12-10T11:59:15+00:00", "45s"),
+            ("2026-12-10T11:59:01Z", "59s"),
+            ("2026-12-10T11:59:00Z", "1m 00s"),
+            ("2026-12-10T11:55:48Z", "4m 12s"),
+            ("2026-12-10T11:00:01Z", "59m 59s"),
+            ("2026-12-10T11:00:00Z", "1h 00m"),
+            ("2026-12-10T10:55:00", "1h 05m"),
+            ("2026-12-09T12:00:01Z", "23h 59m"),
+            ("2026-12-09T12:00:00Z", "1d 0h"),
+            ("2026-12-08T09:00:00Z", "2d 3h"),
+            ("2026-12-10T12:05:00Z", "0s"),
+            ("2026-12-10Z", None),
+            ("20261210", None),
+            (20261210, None),
+            ("not-a-timestamp", None),
+            ("", None),
+            (None, None),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(ui.elapsed(value, now=now), expected)

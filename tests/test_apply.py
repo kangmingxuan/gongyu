@@ -7,6 +7,35 @@ from gongyu import assets, paths
 
 
 class ApplyTests(HostCase):
+    def test_create_selected_overlay_and_preserve_local_files_on_reapply(self):
+        self.call("apply", "--harnesses", "codex,copilot", "--runtime", "none")
+        local = self.home / ".agents/local"
+        overlay = local / "tech-lead.md"
+        starter = assets.read("roles/local-tech-lead.md.template").decode()
+        head, rest = overlay.read_bytes().decode().split("## Harnesses & Capabilities\n")
+        capabilities, tail = rest.split("## Active Matrix\n")
+        for harness in ("claude", "agy", "codex", "copilot"):
+            self.assertEqual(f"| `{harness}` |" in capabilities, harness in ("codex", "copilot"))
+        self.assertTrue(starter.startswith(head) and starter.endswith(tail))
+        self.assertIn(overlay.read_bytes().decode().strip(), tomllib.loads(
+            (self.home / ".codex/tech-lead.config.toml").read_text(encoding="utf-8"))["developer_instructions"])
+        self.put(overlay, OVERLAY)
+        self.call("ledger", "decide", "--role", "review", "--harness", "agy", "--model", "example",
+                  "--action", "promote-primary", "--reason", "owner choice")
+        matrix = local / "matrix.md"
+        expected = matrix.read_bytes()
+        self.assertIn(b"primary", expected)
+        matrix.unlink()
+        self.call("apply")
+        self.assertEqual(matrix.read_bytes(), expected)
+        self.put(matrix, "owner snapshot\n")
+        self.put(local / "dispatch-log.md", "prior evidence\n")
+        private = [overlay, matrix, local / "ledger.db", local / "dispatch-log.md"]
+        before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in private]
+        self.call("apply", "--harnesses", "all", "--update-core")
+        self.call("uninstall")
+        self.assertEqual([(p.read_bytes(), p.stat().st_mtime_ns) for p in private], before)
+
     def test_concurrent_apply_stops_before_writing_and_can_retry(self):
         with paths.installation_lock(self.home):
             self.assertIn("Another gongyu apply", str(self.call("apply", code=1)["issues"]))
@@ -130,11 +159,14 @@ class ApplyTests(HostCase):
         self.assertEqual(role.read_bytes(), before)
         self.assertTrue(paths.is_readonly(role.stat().st_mode))
 
-    def test_symlink_capability_denial_blocks_preflight(self):
+    def test_missing_symlink_capability_uses_windows_fallback(self):
         with patch.object(paths, "can_create_symlinks", return_value=False) as capability:
-            self.call("apply", "--harnesses", "claude", "--runtime", "none", code=1)
+            self.call("apply", "--harnesses", "claude", "--runtime", "none", code=0 if os.name == "nt" else 1)
             capability.assert_called_once_with()
-            self.assertEqual(list(self.home.iterdir()), [])
+            if os.name == "nt":
+                self.assertTrue(paths.is_junction((self.home / ".claude/skills/dispatch-brief").lstat()))
+            else:
+                self.assertEqual(list(self.home.iterdir()), [])
 
     def test_live_skill_link_creation_readback_and_rollback(self):
         dest = self.home / ".claude/skills/dispatch-brief"

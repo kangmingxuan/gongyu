@@ -43,6 +43,9 @@ class UninstallTests(HostCase):
         self.call("doctor", "--strict")
 
         before = snapshot(self.home)
+        for name in ("ledger.db", "matrix.md"):
+            path = self.home / ".agents/local" / name
+            owner_files[path] = before[path]
         with patch("gongyu.cli.installation_lock", side_effect=AssertionError("dry-run took the lock")):
             preview = self.call("uninstall", "--dry-run")
         self.assertEqual(snapshot(self.home), before)
@@ -52,7 +55,8 @@ class UninstallTests(HostCase):
         self.assertEqual(result["actions"], preview["actions"])
         self.assertEqual(result["issues"], [])
         for row in result["actions"]:
-            self.assertEqual(row["status"], "remove", row)
+            expected = "absent" if ".gemini/config/skills" in Path(row["path"]).as_posix() else "remove"
+            self.assertEqual(row["status"], expected, row)
             self.assertFalse(os.path.lexists(row["path"]), row)
         self.assertEqual({p: entry for p, entry in snapshot(self.home).items() if p.is_file()}, owner_files)
         self.assertEqual(self.call("uninstall")["summary"], {"mode": "uninstall", "planned_removals": 0})
@@ -79,7 +83,7 @@ class UninstallTests(HostCase):
         link = self.home / ".claude/skills/dispatch-brief"
         link.unlink()
         link.symlink_to(foreign.parent, target_is_directory=True)
-        directory = self.home / ".gemini/config/skills/hc"
+        directory = self.home / ".gemini/antigravity/skills/hc"
         directory.unlink()
         directory.mkdir()
         self.put(directory / "mine", "owner skill")

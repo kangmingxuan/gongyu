@@ -109,6 +109,10 @@ class WheelTests(unittest.TestCase):
             report("apply", "--check", expected=1)
             report("apply", "--dry-run")
             self.assertEqual(list(home.iterdir()), [])
+            assignment = report("ledger", "assign", "--harness", "codex", "--role", "review",
+                                "--task-id", "fixture", "--model", "example")["assignment"]
+            self.assertEqual(report("ledger", "open")["assignments"][0]["attempt_id"], assignment["attempt_id"])
+            self.assertEqual(report("doctor")["ledger"]["open_attempts"], 1)
             report("apply")
             self.assertEqual(report("doctor")["summary"]["state"], "needs-onboarding")
             (home / ".agents/local/tech-lead.md").write_bytes(OVERLAY.encode())

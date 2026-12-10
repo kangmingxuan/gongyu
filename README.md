@@ -39,7 +39,7 @@ A single coding agent writes code, checks only its own assumptions, and declares
 ```mermaid
 flowchart LR
     U["User"] --> TL["Tech Lead<br/>(--agent tech-lead)"]
-    M["local/matrix.md<br/>(<= 6 KB from ledger.db)"] --> TL
+    M["local/matrix.md<br/>(<= 6,000 UTF-8 bytes from ledger.db)"] --> TL
     TL --> W["Writer<br/>(isolated git worktree)"]
     TL --> R["Cross-Family Reviewer<br/>(Herdr GUI + hc)"]
     W -->|"test evidence + hc send"| TL
@@ -68,7 +68,7 @@ Hand one-shot onboarding to your favorite coding CLI (`claude`, `agy`, `codex`, 
 Or run the flow directly:
 
 ```sh
-gongyu apply --dry-run      # Preview planned writes (zero side effects)
+gongyu apply --dry-run      # Preview planned writes (no managed installation writes)
 gongyu apply                # Install policy, skills, roles, local starter & ledger.db
 # Fill verified models in ~/.agents/local/tech-lead.md
 gongyu apply                # Compile read-only role files with your static bindings
@@ -81,10 +81,10 @@ gongyu doctor --strict      # Confirm convergence and print your Launch command
 
 | Command | Purpose |
 | --- | --- |
-| `gongyu doctor` | Read-only host, shadow, overlay, ledger, and convergence diagnostics; prints copy-pasteable `Launch:` command (`--strict`, `--probe-versions`, `--json`). |
+| `gongyu doctor` | Host, shadow, overlay, ledger, and static convergence diagnostics with no managed installation writes; prints copy-pasteable `Launch:` command (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, NTFS junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr\|none`). |
-| `gongyu ledger` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and `<= 6 KB` routing matrix (`assign`, `assess`, `decide`, `matrix`, `open`, `--json`). |
-| `gongyu uninstall` | Ownership-verified removal of managed roles, skills, and links while preserving `~/.agents/local/` and personal configs (`--dry-run`, `--json`). |
+| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and `<= 6,000 UTF-8 bytes` routing matrix (`assign`, `assess`, `decide`, `matrix`, `open`; `gongyu ledger <subcommand> --json`). |
+| `gongyu uninstall` | Ownership-verified removal of managed roles, core assets, skill links/junctions, and scope-generated `hc`/`herdr-app` manuals while preserving `~/.agents/local/` and personal configs (`--dry-run`, `--json`). |
 | `gongyu show [ASSET]` | List or print version-matched guides, role policies, skills, and Herdr templates bundled inside the wheel. |
 
 ---
@@ -95,7 +95,7 @@ gongyu doctor --strict      # Confirm convergence and print your Launch command
 | --- | --- |
 | [Tech Lead policy](roles/tech-lead.md) | Upstream orchestration rules installed to `~/.agents/sources/tech-lead.md`. |
 | [Local bindings starter](roles/local-tech-lead.md.template) | Static owner bindings in `~/.agents/local/tech-lead.md` (capabilities, Primary Tech Lead, delegation override). |
-| `local/ledger.db` & `local/matrix.md` | Warm SQLite ledger and Hot `<= 6 KB` routing view managed via `gongyu ledger` (Cold artifacts live in `local/runs/`). |
+| `local/ledger.db` & `local/matrix.md` | Warm SQLite ledger and Hot `<= 6,000 UTF-8 bytes` routing view managed via `gongyu ledger` (Cold artifacts live in `local/runs/`). |
 | [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Pre-dispatch and post-run verification skill (`dispatch-brief`) linked into active harnesses. |
 | [Herdr assets](herdr/) | Optional starter configs for `herdr-core` worker templates and `herdr-app` GUI launcher entries. |
 
@@ -104,7 +104,7 @@ gongyu doctor --strict      # Confirm convergence and print your Launch command
 ## Guides
 
 - [Setup guide](docs/setup.md) — Code vs. prompt onboarding boundary, four-phase setup, and Windows junction support.
-- [Usage and smoke test](docs/usage.md) — Launch commands, 1-minute smoke test, capability routing prompts, and `gongyu ledger` loop.
+- [Usage and smoke test](docs/usage.md) — Launch commands, 1-minute workspace-read-only smoke test, capability routing prompts, and `gongyu ledger` loop.
 - [Methodology](docs/methodology.md) — Two-layer architecture, `Agent x Role` state machine, parallel anti-patterns, `Shadow Trials`, and Cold/Warm/Hot memory.
 - [Permissions and safety](docs/permissions-and-safety.md) — Platform-tiered containment, Two-Tier Red Lines, One-Way Authority, taint rules, and reference harness configs.
 - [Installation ownership](docs/overlays.md) — Static vs. dynamic file ownership, read-only role targets, and safe uninstall.

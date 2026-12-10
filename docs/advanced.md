@@ -20,7 +20,7 @@ Gongyu targets the **Herdr GUI** app (`herdr-app` together with its bundled `hc`
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
 
-Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `~/.agents/local/tech-lead.md`; include the effort option whenever the approved row specifies an effort, and omit it when that row leaves effort unset. Always verify effective harness permission settings per **[docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate)** first: omitting `--permission-mode` (`claude`), `--mode` (`agy`), or a prompt-based `defaultPermissionMode` (`copilot`) can inherit `auto` or `assisted` depending on local settings, so add explicit prompt-based flags (e.g., `--permission-mode manual` on `claude`) under stricter prompts and add lower-friction modes only with explicit owner opt-in.
+Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `~/.agents/local/tech-lead.md`; include the effort option whenever the approved row specifies an effort, and omit it when that row leaves effort unset. Always verify effective harness permission settings per **[docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate)** first: omitting `--permission-mode` (`claude`), `--mode` (`agy`), or a prompt-based `defaultPermissionMode` (`copilot`) can inherit `auto`, `allow-all`, `assisted`, or `autopilot` depending on local settings, so add explicit prompt-based flags (e.g., `--permission-mode default` on `claude`) under stricter prompts and add lower-friction modes only with explicit owner opt-in.
 
 **Zsh / Bash (`~/.zshrc` or shell overlay):**
 
@@ -51,7 +51,9 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c mod
 ## 3. Custom `CODEX_HOME` and `COPILOT_HOME`
 
 - `CODEX_HOME` and `COPILOT_HOME` must be absolute paths outside `~/.agents/`. `COPILOT_HOME` must not contain a literal `~` (Copilot CLI does not expand `~`).
-- `--home` ignores ambient harness homes. Supply custom paths with `--codex-home` or `--copilot-home` on each invocation. `~/.agents/gongyu.json` records only the logical selection.
+- `--home` ignores ambient harness homes. Supply custom paths with `--codex-home` or `--copilot-home` on each `gongyu` invocation (`doctor`, `apply`, and `uninstall`), because `~/.agents/gongyu.json` records only the logical selection.
+- **Export custom homes at runtime**: `gongyu doctor` prints `Launch: <command>` without environment prefixes. Export matching `CODEX_HOME` or `COPILOT_HOME` in the actual Herdr GUI terminal (or shell/launcher environment) before running `Launch: <command>`, and run Step 1 of [docs/usage.md](usage.md#step-1-role-load-check) to verify the custom-home role loaded.
+- **Copilot skill lookup under `COPILOT_HOME`**: Gongyu links skills only into `~/.claude/skills/` and `~/.gemini/config/skills/`, and setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. Link or copy `~/.agents/skills/dispatch-brief` (and `hc` / `herdr-app` manuals when using `--runtime herdr`) into `<COPILOT_HOME>/skills/` if you want Copilot to discover them under a custom home.
 
 ## 4. Optional Live Verification Drills
 
@@ -63,6 +65,6 @@ Run these live drills after `gongyu doctor --strict` passes when troubleshooting
 
 ## 5. Uninstall
 
-1. Run `gongyu uninstall --dry-run` with the same custom homes used for installation. Review the planned removals and any ownership conflicts.
+1. Run `gongyu uninstall --dry-run` with the same `--home`, `--codex-home`, and `--copilot-home` flags used for installation. Review the planned `remove` and `skip` actions (including `manual` actions on `~/.agents/skills/hc/SKILL.md` and `herdr-app/SKILL.md` when saved scope is `herdr` + `generate`) and any ownership conflicts.
 2. Run `gongyu uninstall` with those options. A preflight conflict stops all removals. If an I/O error interrupts execution, correct the reported problem and rerun the command. The scope record is removed last.
 3. Optionally remove your Gongyu launcher entries, worker templates, and shell shortcuts. To remove the CLI itself, run `uv tool uninstall gongyu`.

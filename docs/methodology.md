@@ -52,21 +52,30 @@ Every `(harness, route, model, effort, role)` tuple progresses through four core
 ```mermaid
 stateDiagram-v2
     [*] --> Untested
-    Untested --> Trial : first scored assess / decide retest
+    Untested --> Trial : first non-inconclusive assess / decide retest
     Trial --> Qualified : 3 consecutive pass (3 distinct task_ids)
     Trial --> Retired : 2 material_failure in last 3 distinct task_ids
     Qualified --> Trial : 2 material_failure in last 3 distinct task_ids (clears Primary)
+    Qualified --> Trial : 1 material_failure while reverify active (clears Primary)
     Qualified --> Qualified : decide promote-primary / clear-primary
+    Untested --> Qualified : decide promote-primary (--actor owner, sets Primary)
+    Trial --> Qualified : decide promote-primary (--actor owner, sets Primary)
+    Retired --> Qualified : decide promote-primary (--actor owner, sets Primary, clears excluded)
     Untested --> Retired : guardrail-breach / decide retire
     Trial --> Retired : guardrail-breach / decide retire
     Qualified --> Retired : guardrail-breach / decide retire
-    Retired --> Trial : decide retest (owner required if owner_excluded)
+    Retired --> Trial : decide retest (--actor owner required if owner_excluded)
 ```
 
-- **Streak & retry rules**: `inconclusive` outcomes neither advance nor break a streak. Multiple attempts on the same `task_id` collapse to the latest non-superseded assessment so retrying one broken task cannot fabricate a 3-task promotion streak.
-- **`reverify` flag (drift detection)**: computed automatically on a `qualified` row when `last_verified_at` exceeds 21 days or when an observed `harness_version` differs from the last verified pass. One clean `pass` clears `reverify`; a `material_failure` demotes the row to `trial`.
-- **`cooldown` flag (infra vs. competence separation)**: rate limits, endpoint outages, and quota exhaustion are recorded via `gongyu ledger decide --action cooldown --expires-at <ISO8601> --reason "<why>"` without demoting earned `qualified` or `trial` status.
-- **Owner authority floor**: `gongyu ledger decide --action retire --actor owner` sets `owner_excluded=1`. The Tech Lead cannot re-open an owner-excluded row (`retest` rejects `--actor tech-lead`).
+- **Streak, retry & `--supersedes` rules**: `inconclusive` outcomes neither advance nor break a streak, and an `inconclusive` retry on an already-scored `task_id` preserves that task's prior score. Non-inconclusive retries on the same `task_id` update that task's entry in the active state's score window so retrying one broken task cannot fabricate a 3-task promotion streak. Passing `--supersedes <assessment-id>` on `gongyu ledger assess` replaces an earlier assessment for the same `task_id` and role binding during event replay (except `--guardrail-breach` assessments, which cannot be superseded), which is required when correcting an assessment that already triggered a state transition.
+- **`reverify` flag (drift & staleness detection)**: computed automatically on a `qualified` row when a non-null `last_verified_at` timestamp exceeds 21 days (an owner-promoted row without a verification timestamp does not age-expire until verified) or when a **non-empty** observed `--harness-version` differs from `verified_version`. A `pass` assessment without `--scope-clean false` refreshes `last_verified_at` and `verified_version` and clears `reverify` (the Tech Lead must check `git status --porcelain` and pass `--scope-clean true|false` explicitly). While `reverify` is active, **a single `material_failure` immediately demotes `qualified -> trial`** and clears `is_primary`.
+- **`cooldown` flag (infra vs. competence separation)**: rate limits, endpoint outages, and quota exhaustion are recorded with a row selector (`--harness <harness> --model "<model>" --role <role>` plus matching `--route`/`--effort`, or `--attempt-id <id>`), `--actor tech-lead`, a finite `--expires-at`, and `--reason` without demoting earned `qualified` or `trial` status:
+  `gongyu ledger decide --action cooldown --actor tech-lead --harness <harness> --model "<model>" --role <role> --expires-at "<ISO8601>" --reason "<why>"`.
+- **Actor authority & owner overrides**: `decide --actor` defaults to `tech-lead`; pass `--actor tech-lead` explicitly on routine Tech Lead governance (`promote-primary` on an already-`qualified` row, `clear-primary`, `cooldown`, routine `retire`, or `retest` on `untested` or non-excluded `retired` rows; `retest` accepts only `untested` or `retired` rows). `--actor owner` is required for owner overrides:
+  - `gongyu ledger decide --action retire --actor owner --harness <harness> --model "<model>" --role <role> --reason "<why>"` sets `owner_excluded=1`, blocking `--actor tech-lead` on `retest`.
+  - `gongyu ledger decide --action retest --actor owner --harness <harness> --model "<model>" --role <role> --reason "<why>"` re-opens an `owner_excluded` row into `trial` and clears `owner_excluded`.
+  - `gongyu ledger decide --action promote-primary --actor owner --harness <harness> --model "<model>" --role <role> --reason "<why>"` promotes an `untested`, `trial`, or `retired` row directly to `qualified` + `is_primary=1` (clearing `owner_excluded`, resetting the score window if not already `qualified`, and clearing any previous primary for that `role`).
+  - `gongyu ledger decide --action approve-grant --actor owner --target "<exact-op>" --expires-at "<ISO8601>" --reason "<why>"` records an already confirmed, exact, finite-expiry human grant.
 
 ---
 
@@ -78,7 +87,8 @@ Parallelism increases speed or assurance only when tasks are decoupled or intent
 | --- | --- | --- |
 | **Collaborative parallel writers** | Throughput across independent modules | Lock shared contracts (`contract.md`) first; isolate each writer in its own `git worktree` with disjoint file ownership. |
 | **Perspective-split co-review (`co-review`)** | Deep defect detection on high-risk diffs | Pair a cross-family factual/permission reviewer with an architectural/consistency reviewer on the same target revision; take the verified union of findings. |
-| **Competitive `Shadow Trials` (`shadow-trial`)** | Low-risk qualification of candidate tuples | Pair an `untested` or `trial` worker against a primary worker on a bounded, verifiable task; ship only one winning tree. |
+| **Competitive parallel implementations** | Best full design on a hard bounded problem | Isolate each candidate writer in its own `git worktree`; evaluate independently and adopt **one winning worktree whole** (never splice). |
+| **Qualification `Shadow Trials` (`shadow-trial`)** | Low-risk qualification of candidate tuples | Pair an `untested` or `trial` candidate against a primary worker on a verifiable task; the primary ships by default while both runs are scored in `ledger.db`. |
 | **Parallel capability probes** | Fast evidence collection | Run read-only reproducers, log inspections, or browser checks concurrently into separate run files. |
 
 ### Four Parallel Anti-Patterns to Avoid
@@ -90,14 +100,16 @@ Parallelism increases speed or assurance only when tasks are decoupled or intent
 
 ---
 
-## 5. `Shadow Trials` (Why "Trials", Never "Tasks")
+## 5. `Shadow Trials` (Controlled Qualification Trials)
 
-Gongyu standardizes on **`Shadow Trials`** — never "Shadow Tasks" — because the activity is a controlled, hypothesis-driven **qualification trial** of a candidate `(harness, route, model, effort, role)` tuple against pre-declared evaluation criteria, not throwaway background work.
+Gongyu standardizes on **`Shadow Trials`** because each run is a controlled, hypothesis-driven **qualification trial** of a candidate `(harness, route, model, effort, role)` tuple against pre-declared evaluation criteria, rather than unverified background busywork:
 
 1. Pick a verifiable medium-scope task (clear tests, factual check, review precision, or scope discipline) and write evaluation criteria before inspecting outputs.
-2. Register the primary worker (`--mode primary`) and shadow candidate (`--mode shadow-trial`) via `gongyu ledger assign`.
-3. Give a writing shadow its own isolated `git worktree` and distinct result file (`TASK-WORKER-r1.md`). Only the primary worker's output counts toward shipping; the shadow writes its result file only and never commits, pushes, or mutates live systems (for live ops, the shadow writes an execution plan only).
-4. Score both attempts with `gongyu ledger assess` (`--true-catches`, `--false-positives`, `--rework`, `--scope-clean`). Adopt verified findings or test cases cleanly without Frankenstein code merges.
+2. Register the primary worker (`--mode primary`) and shadow candidate (`--mode shadow-trial`) via `gongyu ledger assign` with explicit `--trust-level`.
+3. Match write boundaries to the role under trial:
+   - **Writing `Shadow Trial`** (candidate implementer or doc writer): runs in its **own isolated `git worktree`** with a distinct result file (`TASK-WORKER-r1.md`), edits only in-scope files inside **that isolated worktree** plus its result file to build and test its candidate change, and **never commits, pushes, merges, edits shared/global configs, or mutates live systems**.
+   - **Read-only or live-ops `Shadow Trial`** (candidate reviewer, auditor, or live-ops planner): writes **only its own result file** with zero repository/config edits or live mutations (for live ops, the shadow writes an execution plan only).
+4. Score both attempts with `gongyu ledger assess` (`--true-catches`, `--false-positives`, `--rework`, `--scope-clean`). The primary worker ships by default; selectively adopt verified review findings or standalone test cases from the shadow, or adopt the shadow's verified isolated worktree **whole** only if replacing a failed primary—never splice code hunks.
 
 ---
 
@@ -108,10 +120,10 @@ Flat append-only Markdown logs either grow too large to load into Tech Lead cont
 ```mermaid
 flowchart LR
     Cold["Cold: local/runs/<br/>Briefs, result files & raw evidence"] -->|"gongyu ledger assign / assess"| Warm["Warm: local/ledger.db<br/>SQLite WAL assignments, assessments & decisions"]
-    Warm -->|"deterministic render (<= 6 KB)"| Hot["Hot: local/matrix.md<br/>Compact active routing table"]
+    Warm -->|"deterministic render (<= 6,000 UTF-8 bytes)"| Hot["Hot: local/matrix.md<br/>Compact active routing table"]
     Hot -->|"fast read per dispatch"| TL["Tech Lead Routing"]
 ```
 
 - **Cold (`~/.agents/local/runs/YYYY/MM/YYYY-MM-DD-<topic>/`)**: full dispatch briefs, per-round worker reports, and raw verification outputs. Kept outside repositories and read on demand when auditing specific runs (`~/.agents/local/dispatch-log.md` is preserved untouched for optional narrative notes).
-- **Warm (`~/.agents/local/ledger.db`)**: transactional SQLite database storing structured attempt records, scored outcomes, automatic lifecycle transitions, cooldowns, and temporary approval grants (`gongyu ledger open` recovers active state after session resume or compaction).
-- **Hot (`~/.agents/local/matrix.md`)**: compact Markdown snapshot capped at **6 KB**, regenerated automatically on `assess`, `decide`, and `matrix` so the Tech Lead always routes from fresh local evidence with minimal token overhead.
+- **Warm (`~/.agents/local/ledger.db`)**: transactional SQLite database storing structured attempt records, scored outcomes, automatic lifecycle transitions, cooldowns, and temporary approval grants (`gongyu ledger open` recovers active state after session resume or compaction without rebuilding `matrix.md`).
+- **Hot (`~/.agents/local/matrix.md`)**: compact Markdown snapshot capped at **6,000 UTF-8 bytes**, regenerated automatically on `assess`, `decide`, and `matrix` (`assign` and `open` do not rebuild it, and `matrix --role <role>` writes the full on-disk snapshot before filtering output) so the Tech Lead routes from fresh local evidence with minimal token overhead.

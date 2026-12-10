@@ -102,7 +102,12 @@ def is_directory_link(info: os.stat_result) -> bool:
 
 def create_junction(link: Path, target: Path) -> None:
     # Expand each path once, inside quotes. User path characters never become cmd syntax.
-    shell = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+    if '"' in str(link) or '"' in str(target):
+        raise ValueError("Junction paths cannot contain double quotes")
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    shell = Path(root) / "System32/cmd.exe"
+    if not shell.is_file():
+        raise FileNotFoundError(f"Windows command processor not found: {shell}")
     env = dict(os.environ, GONGYU_LINK=str(link), GONGYU_TARGET=str(target))
     subprocess.run(f'"{shell}" /d /v:off /c mklink /J "%GONGYU_LINK%" "%GONGYU_TARGET%"',
                    executable=str(shell), env=env, check=True, capture_output=True)

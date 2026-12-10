@@ -4,6 +4,7 @@ import math
 import re
 import shutil
 import sqlite3
+import stat
 import tempfile
 import uuid
 from collections import Counter
@@ -177,6 +178,10 @@ def assignment(db, attempt_id):
         WHERE attempt_id=?""", (attempt_id,)).fetchone()
 
 
+def version_changed(verified, observed):
+    return bool(verified and observed and verified != observed)
+
+
 def assign(db, args, at):
     attempt_id = args.attempt_id if args.attempt_id is not None else uuid.uuid4().hex
     if not attempt_id.strip() or not args.task_id.strip():
@@ -188,7 +193,7 @@ def assign(db, args, at):
                   "terminal_id", "worktree")
         insert(db, "assignments", dict(event_id=event(db, role["id"], at), attempt_id=attempt_id,
                reason=redact(args.reason), **{key: getattr(args, key) for key in fields}))
-        if role["state"] == "qualified" and args.harness_version and args.harness_version != role["verified_version"]:
+        if role["state"] == "qualified" and version_changed(role["verified_version"], args.harness_version):
             db.execute("UPDATE role_states SET version_changed=1 WHERE id=?", (role["id"],))
         row = assignment(db, attempt_id)
     return {"assignment": {key: row[key] for key in row.keys() if key not in ("event_id", "role_id")}}
@@ -219,41 +224,43 @@ def recompute(db, role_id):
     for row in rows:
         action, outcome, at = row["action"], row["outcome"], row["created_at"]
         observed = row["observed"] or row["harness_version"]
-        if observed and state == "qualified" and observed != version:
+        if state == "qualified" and version_changed(version, observed):
             changed = True
         if row["actor"] == "automatic" and action != "clear-primary":
             continue  # These rows audit transitions already derived from evidence.
         if row["guardrail_breach"] or action == "retire":
-            state, primary = "retired", False
+            state, primary, changed = "retired", False, False
             excluded |= row["actor"] == "owner"
             scores.clear()
         elif action == "retest":
-            state, primary, excluded = "trial", False, False
+            state, primary, excluded, changed = "trial", False, False, False
             scores.clear()
         elif action == "promote-primary" and (state == "qualified" or row["actor"] == "owner"):
             if state != "qualified":
+                verified, version, changed = at, "", False
                 scores.clear()
             state, primary, excluded = "qualified", True, False
         elif action == "clear-primary":
             primary = False
         elif outcome and state != "retired":
-            if state == "untested" and outcome != "inconclusive":
+            if outcome == "inconclusive":
+                continue
+            if state == "untested":
                 state = "trial"
             task = row["task_id"]
             scores.pop(task, None)
-            if outcome == "inconclusive":
-                continue
             scores[task] = outcome
             window = list(islice(reversed(scores.values()), 3))
             if outcome == "pass" and row["scope_clean"] != 0:
-                verified, version, changed = at, row["harness_version"], False
+                verified, version, changed = at, row["harness_version"] or version, False
             stale_failure = state == "qualified" and outcome == "material_failure" and (
                 changed or expired_verification(at, verified))
             if state == "trial" and window == ["pass"] * 3:
                 state = "qualified"
                 scores.clear()
             elif window.count("material_failure") >= 2 or stale_failure:
-                state, primary = ("trial" if state == "qualified" else "retired"), False
+                state = "trial" if state == "qualified" else "retired"
+                primary, changed = False, False
                 scores.clear()
     db.execute("""UPDATE role_states SET state=?, is_primary=?, owner_excluded=?, last_verified_at=?,
         verified_version=?, version_changed=? WHERE id=?""", (state, primary, excluded, verified, version, changed, role_id))
@@ -310,10 +317,13 @@ def decide(db, args, at):
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
         expiry = timestamp(value)
-    if args.action == "approve-grant" and (not (args.target or "").strip() or "*" in args.target):
-        raise ValueError("An approval requires an exact --target")
-    if args.action == "cooldown" and not expiry:
-        raise ValueError("A cooldown requires --expires-at")
+    if args.action == "approve-grant":
+        if args.actor != "owner":
+            raise ValueError("approve-grant requires --actor owner")
+        if not (args.target or "").strip() or "*" in args.target:
+            raise ValueError("An approval requires an exact --target")
+    if args.action in ("approve-grant", "cooldown") and not expiry:
+        raise ValueError(f"{args.action} requires --expires-at")
     if args.action == "retest":
         if role["owner_excluded"] and args.actor != "owner":
             raise ValueError("Only the owner can retest an owner-excluded agent")
@@ -436,7 +446,7 @@ def run(home, args):
                 if previous is None:
                     matrix.unlink()
                 else:
-                    paths.atomic_file(matrix, previous, info.st_mode, paths.regular(matrix))
+                    paths.atomic_file(matrix, previous, stat.S_IMODE(info.st_mode), paths.regular(matrix))
                 raise
             if command == "matrix":
                 if args.role is not None:

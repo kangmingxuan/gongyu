@@ -1,6 +1,5 @@
 """Build a complete installation plan in memory before changing the host."""
 
-import hashlib
 import json
 import os
 import re
@@ -20,10 +19,6 @@ CORE = {
 }
 RENDER = {"claude": roles.render_claude, "agy": roles.render_agy, "copilot": roles.render_copilot}
 ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError, sqlite3.Error)
-LEGACY_POLICY = {"0.6.0": "5c0f0cff05ae3c3b0087bfcddddc59ef0fe44a4e747a3e108e64fada6fca1b22",
-                 "0.6.1": "5c0f0cff05ae3c3b0087bfcddddc59ef0fe44a4e747a3e108e64fada6fca1b22",
-                 "0.6.2": "193f6d284dddbcf916eb6a2a31f77edbcafe867d9678027723df6f1aabd9a3f0"}
-LEGACY_SKILL = "043595d0bd621c5a108285316dfe325f75fe05127dc7335437c7530543dc5bde"
 
 
 @dataclass
@@ -128,11 +123,11 @@ class Plan:
 def starter_overlay(harnesses):
     lines = assets.read("roles/local-tech-lead.md.template").decode().splitlines(keepends=True)
     result = []
-    in_capabilities = False
+    filter_harness_rows = False
     for line in lines:
         if re.match(r"^#{1,2}\s", line):
-            in_capabilities = line.strip() == "## Harnesses & Capabilities"
-        if in_capabilities and (row := re.match(r"^\s*\|\s*`?([a-z]+)`?\s*\|", line)):
+            filter_harness_rows = line.strip() in ("## Harnesses & Capabilities", "## Active Matrix")
+        if filter_harness_rows and (row := re.match(r"^\s*\|\s*`?([a-z]+)`?\s*[|·]", line)):
             if row[1] in HARNESSES and row[1] not in harnesses:
                 continue
         result.append(line)
@@ -207,18 +202,10 @@ def build(homes, scope, *, update=False, inspect=False):
             plan.herdr_issues = herdr.inspect(homes)
             plan.issues.extend(plan.herdr_issues)
 
-        legacy = scope.saved and inspect and scope.saved["gongyu_version"] in LEGACY_POLICY
         policy = assets.read(CORE["sources/tech-lead.md"])
         for rel, asset in CORE.items():
             data = policy if asset == "roles/tech-lead.md" else assets.read(asset)
             with plan.checking("core", homes.agents / rel):
-                if legacy and paths.regular(homes.agents / rel):
-                    installed = (homes.agents / rel).read_bytes()
-                    digest = LEGACY_POLICY[scope.saved["gongyu_version"]] if asset.startswith("roles/") else LEGACY_SKILL
-                    if hashlib.sha256(installed).hexdigest() == digest:
-                        data = installed
-                        if asset.startswith("roles/"):
-                            policy = data
                 plan.file("core", homes.agents / rel, data, overwrite=update or inspect)
         runs = homes.agents / "local/runs"
         with plan.checking("directory", runs):
@@ -265,8 +252,6 @@ def build(homes, scope, *, update=False, inspect=False):
                     with plan.checking("link", link):
                         plan.link(link, homes.agents / "skills" / skill)
         record = scope.record()
-        if legacy:
-            record["gongyu_version"] = scope.saved["gongyu_version"]
         if scope.saved == record:
             plan.actions.append(Action("scope", homes.record, "ok"))
         else:

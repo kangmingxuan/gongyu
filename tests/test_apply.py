@@ -13,15 +13,18 @@ class ApplyTests(HostCase):
         overlay = local / "tech-lead.md"
         starter = assets.read("roles/local-tech-lead.md.template").decode()
         head, rest = overlay.read_bytes().decode().split("## Harnesses & Capabilities\n")
-        capabilities, tail = rest.split("## Active Matrix\n")
+        capabilities, rest = rest.split("## Active Matrix\n")
+        matrix_rows, tail = rest.split("## Local Herdr Templates & Delegation\n")
         for harness in ("claude", "agy", "codex", "copilot"):
-            self.assertEqual(f"| `{harness}` |" in capabilities, harness in ("codex", "copilot"))
+            selected = harness in ("codex", "copilot")
+            self.assertEqual(f"| `{harness}` |" in capabilities, selected)
+            self.assertEqual(f"| `{harness}` ·" in matrix_rows, selected)
         self.assertTrue(starter.startswith(head) and starter.endswith(tail))
         self.assertIn(overlay.read_bytes().decode().strip(), tomllib.loads(
             (self.home / ".codex/tech-lead.config.toml").read_text(encoding="utf-8"))["developer_instructions"])
         self.put(overlay, OVERLAY)
         self.call("ledger", "decide", "--role", "review", "--harness", "agy", "--model", "example",
-                  "--action", "promote-primary", "--reason", "owner choice")
+                  "--action", "promote-primary", "--actor", "owner", "--reason", "owner choice")
         matrix = local / "matrix.md"
         expected = matrix.read_bytes()
         self.assertIn(b"primary", expected)

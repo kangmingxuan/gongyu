@@ -25,27 +25,33 @@
 
 ## Why Gongyu
 
-A single coding agent can write code, verify only its own assumptions, and declare success while real bugs slip through. Gongyu turns your existing coding CLIs into a disciplined, observable multi-agent team without touching your everyday chats:
+A single coding agent writes code, checks only its own assumptions, and declares victory while correlated blind spots slip into production. Gongyu turns your existing coding CLIs into an observable, evidence-routed engineering team without polluting your everyday chats:
 
-- **Cross-family verification by default** — Separate **Tech Lead** orchestration from isolated **Writer** worktrees and an independent **Reviewer** from a different model family.
-- **Observable, steerable workers** — Every worker runs in a persistent **Herdr GUI** (`herdr-app` + `hc`) terminal you can inspect or take over at any moment, with explicit human gates before commits, pushes, or live changes.
-- **Zero intrusion, zero dependencies** — Installs only role-scoped definitions (`--agent tech-lead` / `codex -p tech-lead`), never edits your personal `AGENTS.md` or `CLAUDE.md`, and ships as one pure-Python 3.11+ wheel.
+| Dimension | Single Coding Agent | Gongyu Orchestration |
+| --- | --- | --- |
+| **Context & role** | Mixes planning, bulk file scans, edits, and self-review in one bloated context | Self-aware **Tech Lead** stays clean for specs and synthesis; workers execute bounded briefs |
+| **Verification** | Same model grades its own work | Mandatory **cross-family reviewer** + falsification-first `git status` and test readback |
+| **Capabilities & routing** | Fails or punts manual steps when one CLI lacks a browser or MCP | **Capability-first routing** across harnesses + SQLite-backed `Agent x Role` qualification (`ledger.db` -> `matrix.md`) |
+| **Parallelism** | Ad-hoc background tasks or broken hybrid merges | Contract-first isolated `git worktree` checkouts, `Shadow Trials`, and **no Frankenstein code merges** |
+| **Safety & control** | Blanket auto-approve or constant prompt fatigue | **Two-Tier Red Lines**, **One-Way Authority** prompt inspection in Herdr GUI, and untrusted-input taint gates |
+| **Global footprint** | Edits global `AGENTS.md` / `CLAUDE.md` for every chat | Zero global intrusion, zero runtime dependencies, Windows NTFS Junction fallback out of the box |
 
 ```mermaid
 flowchart LR
     U["User"] --> TL["Tech Lead<br/>(--agent tech-lead)"]
+    M["local/matrix.md<br/>(<= 6 KB from ledger.db)"] --> TL
     TL --> W["Writer<br/>(isolated git worktree)"]
-    TL --> R["Cross-Family Reviewer<br/>(read-only, Herdr GUI)"]
-    W -->|"test evidence + callback"| TL
-    R -->|"verified findings + callback"| TL
-    TL -->|"verify or rework"| G["Human Approval Gate<br/>(commit / push / release)"]
+    TL --> R["Cross-Family Reviewer<br/>(Herdr GUI + hc)"]
+    W -->|"test evidence + hc send"| TL
+    R -->|"verified findings + hc send"| TL
+    TL -->|"gongyu ledger assess"| G["Human Approval Gate<br/>(push / PR / release)"]
 ```
 
 ---
 
 ## Quick Start
 
-Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/) (or `pipx`). No git clone required:
+Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/) (or `pipx`). Works on macOS, Linux, and Windows (no Windows Developer Mode required):
 
 ```sh
 # Install directly from GitHub (or install a release .whl from Releases)
@@ -55,18 +61,18 @@ uv tool install git+https://github.com/kangmingxuan/gongyu.git
 gongyu doctor
 ```
 
-Then hand setup to your favorite coding agent (`claude`, `agy`, `codex`, or `copilot`):
+Hand one-shot onboarding to your favorite coding CLI (`claude`, `agy`, `codex`, or `copilot`):
 
-> Ask your coding agent to run `gongyu show docs/setup.md`, follow [the setup guide](docs/setup.md), and confirm the scope with you before applying changes.
+> Ask your coding agent to run `gongyu show docs/setup.md`, follow [the setup guide](docs/setup.md), and confirm your harness scope and Primary Tech Lead before applying changes.
 
-Or run the flow yourself:
+Or run the flow directly:
 
 ```sh
-gongyu apply --dry-run      # Preview all managed files (zero writes)
-gongyu apply                # Install core policy, skill, roles, and Herdr manuals
-# Edit ~/.agents/local/tech-lead.md (see: gongyu show roles/local-tech-lead.md.template)
-gongyu apply                # Re-render read-only role files with your local bindings
-gongyu doctor --strict      # Confirm host convergence
+gongyu apply --dry-run      # Preview planned writes (zero side effects)
+gongyu apply                # Install policy, skills, roles, local starter & ledger.db
+# Fill verified models in ~/.agents/local/tech-lead.md
+gongyu apply                # Compile read-only role files with your static bindings
+gongyu doctor --strict      # Confirm convergence and print your Launch command
 ```
 
 ---
@@ -75,32 +81,31 @@ gongyu doctor --strict      # Confirm host convergence
 
 | Command | Purpose |
 | --- | --- |
-| `gongyu doctor` | Read-only host, security, overlay, and convergence diagnostics (`--strict`, `--probe-versions`, `--json`). |
-| `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation and role sync (`--dry-run`, `--check`, `--update-core`, `--runtime herdr\|none`). |
-| `gongyu uninstall` | Ownership-verified removal of managed files and empty dirs while preserving `~/.agents/local/` and personal configs (`--dry-run`, `--json`). |
+| `gongyu doctor` | Read-only host, shadow, overlay, ledger, and convergence diagnostics; prints copy-pasteable `Launch:` command (`--strict`, `--probe-versions`, `--json`). |
+| `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, NTFS junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr\|none`). |
+| `gongyu ledger` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and `<= 6 KB` routing matrix (`assign`, `assess`, `decide`, `matrix`, `open`, `--json`). |
+| `gongyu uninstall` | Ownership-verified removal of managed roles, skills, and links while preserving `~/.agents/local/` and personal configs (`--dry-run`, `--json`). |
 | `gongyu show [ASSET]` | List or print version-matched guides, role policies, skills, and Herdr templates bundled inside the wheel. |
 
 ---
 
 ## How the Files Fit Together
 
-| Source | Installed purpose |
+| Path / Asset | Purpose |
 | --- | --- |
-| [Tech Lead policy](roles/tech-lead.md) | `~/.agents/sources/tech-lead.md` supplies the shared orchestration rules. |
-| [Local bindings starter](roles/local-tech-lead.md.template) | Owner-maintained `~/.agents/local/tech-lead.md` holding verified models, capabilities, and Primary Tech Lead. |
-| [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Installed skill (`gh skill preview kangmingxuan/gongyu dispatch-brief`) guiding every worker brief. |
-| `gongyu apply` | Composes policy + local bindings into read-only role files (`0400` / `ReadOnly`) and persists logical scope in `~/.agents/gongyu.json`. |
-| [Herdr assets](herdr/) | Optional starter configs for `herdr-core` templates and `herdr-app` launcher entries. |
-
-Global instructions and local bindings always stay yours. Launch the Tech Lead explicitly; use ordinary sessions for workers; pass `--runtime none` for role files only.
+| [Tech Lead policy](roles/tech-lead.md) | Upstream orchestration rules installed to `~/.agents/sources/tech-lead.md`. |
+| [Local bindings starter](roles/local-tech-lead.md.template) | Static owner bindings in `~/.agents/local/tech-lead.md` (capabilities, Primary Tech Lead, delegation override). |
+| `local/ledger.db` & `local/matrix.md` | Warm SQLite ledger and Hot `<= 6 KB` routing view managed via `gongyu ledger` (Cold artifacts live in `local/runs/`). |
+| [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Pre-dispatch and post-run verification skill (`dispatch-brief`) linked into active harnesses. |
+| [Herdr assets](herdr/) | Optional starter configs for `herdr-core` worker templates and `herdr-app` GUI launcher entries. |
 
 ---
 
 ## Guides
 
-- [Setup guide](docs/setup.md) — Four-phase host convergence protocol for agents and humans.
-- [Usage and smoke test](docs/usage.md) — Launch commands, 1-minute smoke test, and daily prompts.
-- [Installation ownership](docs/overlays.md) — Managed vs. owner-owned file boundaries.
-- [Permissions and safety](docs/permissions-and-safety.md) — Pre-launch permission gate and callback scopes.
-- [Review and Shadow Trials](docs/methodology.md) — Cross-family review discipline and model evaluation.
-- [Custom homes, launcher setup, and removal](docs/advanced.md) — Herdr templates, shell shortcuts, custom homes, and uninstall.
+- [Setup guide](docs/setup.md) — Code vs. prompt onboarding boundary, four-phase setup, and Windows junction support.
+- [Usage and smoke test](docs/usage.md) — Launch commands, 1-minute smoke test, capability routing prompts, and `gongyu ledger` loop.
+- [Methodology](docs/methodology.md) — Two-layer architecture, `Agent x Role` state machine, parallel anti-patterns, `Shadow Trials`, and Cold/Warm/Hot memory.
+- [Permissions and safety](docs/permissions-and-safety.md) — Platform-tiered containment, Two-Tier Red Lines, One-Way Authority, taint rules, and reference harness configs.
+- [Installation ownership](docs/overlays.md) — Static vs. dynamic file ownership, read-only role targets, and safe uninstall.
+- [Advanced setup and removal](docs/advanced.md) — Herdr GUI templates, shell shortcuts, custom homes, and cleanup.

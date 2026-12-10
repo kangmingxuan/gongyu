@@ -59,22 +59,25 @@ class DoctorTests(HostCase):
         database.write_bytes(b"corrupt")
         self.assertFalse(self.call("doctor", "--strict")["ledger"]["valid"])
 
-    def test_v06_assigned_installation_without_dynamic_files_or_new_agy_link(self):
+    def test_v06_assigned_installation_without_dynamic_files_reuses_agy_skill_link(self):
         self.which.side_effect = lambda name: name
         self.put(".agents/local/tech-lead.md", OVERLAY.replace("codex", "agy"))
         self.call("apply", "--harnesses", "agy", "--runtime", "none")
         record = self.home / ".agents/gongyu.json"
         self.put(record, json.dumps({**json.loads(record.read_bytes()), "gongyu_version": "0.6.2"}))
-        legacy = self.home / ".gemini/config/skills"
-        (self.home / ".gemini/antigravity/skills").rename(legacy)
+        link = self.home / ".gemini/config/skills/dispatch-brief"
+        self.assertEqual(link.resolve(strict=True), self.home / ".agents/skills/dispatch-brief")
+        before = link.lstat()
         for name in ("matrix.md", "ledger.db"):
             (self.home / ".agents/local" / name).unlink()
         result = self.call("doctor", "--strict")
         self.assertEqual(result["ledger"], dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0))
         self.assertEqual(result["primary_launch_command"], 'agy --agent tech-lead --model "example"')
-        self.assertFalse((legacy.parent.parent / "antigravity/skills").exists())
+        self.call("apply")
+        self.assertTrue(os.path.samestat(before, link.lstat()))
+        self.call("doctor", "--strict")
         self.call("uninstall")
-        self.assertFalse(os.path.lexists(legacy / "dispatch-brief"))
+        self.assertFalse(os.path.lexists(link))
 
     def test_state_transitions_and_zero_write_inspections(self):
         self.assertEqual(self.call("doctor", "--strict", code=1)["summary"]["state"], "fresh")

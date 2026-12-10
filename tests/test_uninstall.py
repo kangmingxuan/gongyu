@@ -55,8 +55,7 @@ class UninstallTests(HostCase):
         self.assertEqual(result["actions"], preview["actions"])
         self.assertEqual(result["issues"], [])
         for row in result["actions"]:
-            expected = "absent" if ".gemini/config/skills" in Path(row["path"]).as_posix() else "remove"
-            self.assertEqual(row["status"], expected, row)
+            self.assertEqual(row["status"], "remove", row)
             self.assertFalse(os.path.lexists(row["path"]), row)
         self.assertEqual({p: entry for p, entry in snapshot(self.home).items() if p.is_file()}, owner_files)
         self.assertEqual(self.call("uninstall")["summary"], {"mode": "uninstall", "planned_removals": 0})
@@ -83,7 +82,7 @@ class UninstallTests(HostCase):
         link = self.home / ".claude/skills/dispatch-brief"
         link.unlink()
         link.symlink_to(foreign.parent, target_is_directory=True)
-        directory = self.home / ".gemini/antigravity/skills/hc"
+        directory = self.home / ".gemini/config/skills/hc"
         directory.unlink()
         directory.mkdir()
         self.put(directory / "mine", "owner skill")
@@ -95,6 +94,23 @@ class UninstallTests(HostCase):
         self.assertEqual((directory / "mine").read_bytes(), b"owner skill")
         skipped = {row["path"] for row in result["actions"] if row["status"] == "skip"}
         self.assertTrue(set(map(str, (sibling.parent, sibling.parent.parent, link, directory))) <= skipped)
+
+    def test_other_agy_skill_directory_is_outside_installation_scope(self):
+        note = self.put(".agents/skills/dispatch-brief/notes.md", "owner note")
+        owner_link = self.home / ".gemini/antigravity/skills/dispatch-brief"
+        owner_link.parent.mkdir(parents=True)
+        if os.name == "nt":
+            paths.create_junction(owner_link, note.parent)
+        else:
+            owner_link.symlink_to(note.parent, target_is_directory=True)
+        managed = self.home / ".gemini/config/skills/dispatch-brief"
+        for report in (self.call("apply", "--harnesses", "agy", "--runtime", "none"), self.call("doctor"),
+                       self.call("uninstall", "--dry-run"), self.call("uninstall")):
+            links = [row["path"] for row in report["actions"] if row["group"] == "link"]
+            self.assertIn(str(managed), links)
+            self.assertNotIn(str(owner_link), links)
+        self.assertFalse(os.path.lexists(managed))
+        self.assertEqual((owner_link / note.name).read_bytes(), b"owner note")
 
     def test_core_ownership_is_in_frontmatter(self):
         source = self.put(".agents/sources/tech-lead.md", "---\nname: other\ndescription: Other\n---\nname: tech-lead\n")

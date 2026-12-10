@@ -258,8 +258,7 @@ def build(homes, scope, *, update=False, inspect=False):
                 with plan.checking("manual", homes.agents / "skills" / tool / "SKILL.md"):
                     if manual(plan, tool, update, inspect or bool(plan.issues)):
                         skills.append(tool)
-        agy_skills = ".gemini/config/skills" if legacy else ".gemini/antigravity/skills"
-        for key, rel in (("claude", ".claude/skills"), ("agy", agy_skills)):
+        for key, rel in (("claude", ".claude/skills"), ("agy", ".gemini/config/skills")):
             if key in scope.harnesses:
                 for skill in skills:
                     link = homes.home / rel / skill

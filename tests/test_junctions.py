@@ -19,7 +19,7 @@ class JunctionTests(HostCase):
         with patch.object(paths, "can_create_symlinks", return_value=False):
             self.call("apply", "--harnesses", "agy,claude", "--runtime", "none")
         self.call("doctor", "--strict")
-        link = self.home / ".gemini/antigravity/skills/dispatch-brief"
+        link = self.home / ".gemini/config/skills/dispatch-brief"
         claude = self.home / ".claude/skills/dispatch-brief"
         target = self.home / ".agents/skills/dispatch-brief"
         files = [self.put(target / "owner.txt", "keep"), self.put(target / "nested/owner.bin", b"\x00\xff"), target / "SKILL.md"]

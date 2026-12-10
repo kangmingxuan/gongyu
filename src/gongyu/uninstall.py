@@ -122,7 +122,7 @@ def build(homes):
 
     skills = ("dispatch-brief", *herdr.TOOLS)
     skill_dir = homes.agents / "skills"
-    for rel in (".claude/skills", ".gemini/antigravity/skills", ".gemini/config/skills"):
+    for rel in (".claude/skills", ".gemini/config/skills"):
         for skill in skills:
             with plan.checking("link", homes.home / rel / skill) as action:
                 inspect_link(action, skill_dir / skill)

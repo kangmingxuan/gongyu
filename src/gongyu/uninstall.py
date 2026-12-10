@@ -58,7 +58,7 @@ def inspect_link(action, target):
     if action.info is None:
         return
     action.status = "skip"
-    if stat.S_ISLNK(action.info.st_mode):
+    if paths.is_directory_link(action.info):
         try:
             matches = paths.points_to(action.path, target)
         except ValueError:
@@ -82,8 +82,7 @@ def protected_paths(homes):
             info = paths.entry(part)
             if info is None:
                 continue
-            junction = os.name == "nt" and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
-            if stat.S_ISLNK(info.st_mode) or junction:
+            if paths.is_directory_link(info):
                 link = paths.identity(part, follow=False)
                 if link in expanded_links:
                     continue
@@ -191,6 +190,8 @@ def remove(action):
     path = action.path
     if action.group == "directory":
         path.rmdir()
+    elif action.group == "link":
+        paths.remove_directory_link(path, action.target)
     elif (stat.S_ISREG(action.info.st_mode) and paths.is_readonly(action.info.st_mode)
           and (action.group == "role" or os.name == "nt")):
         mode = action.info.st_mode | (0o222 if os.name == "nt" else stat.S_IWUSR)

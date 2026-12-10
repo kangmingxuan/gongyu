@@ -36,7 +36,11 @@ class HostCase(unittest.TestCase):
     def call(self, cmd, *args, code=0):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
-            rc = main([cmd, "--home", str(self.home), *map(str, args), "--json"])
+            prefix = [cmd]
+            if cmd == "ledger":
+                prefix.append(args[0])
+                args = args[1:]
+            rc = main([*prefix, "--home", str(self.home), *map(str, args), "--json"])
         self.assertEqual(rc, code, out.getvalue())
         report = json.loads(out.getvalue())
         self.assertEqual(report["exit_code"], rc)

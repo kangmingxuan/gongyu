@@ -3,10 +3,11 @@
 import os
 import platform
 import re
+import shlex
 import sys
 import subprocess
 
-from . import apply, assets, paths
+from . import apply, assets, ledger, paths
 from .scope import HARNESSES
 from .herdr import PLACEHOLDER
 
@@ -146,10 +147,10 @@ def parse_agent_model_spec(raw: str) -> tuple[str, str, str | None] | None:
         return None
     model = m_rest.group(1).strip()
     effort_raw = m_rest.group(2).strip() if m_rest.group(2) is not None else None
-    if not model:
+    if not re.fullmatch(r"[\w./:@+-]+(?: [\w./:@+-]+)*", model):
         return None
     if effort_raw is not None:
-        if not effort_raw:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", effort_raw):
             return None
         effort = effort_raw.lower()
     else:
@@ -157,8 +158,8 @@ def parse_agent_model_spec(raw: str) -> tuple[str, str, str | None] | None:
     return harness, model, effort
 
 
-def has_valid_tech_lead_bindings(visible_text: str, selected_harnesses: list[str]) -> bool:
-    """Require exactly one Primary Tech Lead declaration inside Active Matrix resolving unambiguously to one assigned row."""
+def primary_binding(visible_text: str, selected_harnesses: list[str]) -> tuple[str, str, str | None] | None:
+    """Resolve the sole visible primary declaration to one eligible row, including its effort."""
     lines = visible_text.split("\n")
     allowed = set(selected_harnesses) if selected_harnesses else set(HARNESSES)
 
@@ -168,7 +169,7 @@ def has_valid_tech_lead_bindings(visible_text: str, selected_harnesses: list[str
             start_idx = idx + 1
             break
     if start_idx is None:
-        return False
+        return None
 
     section_lines: list[str] = []
     for line in lines[start_idx:]:
@@ -182,12 +183,12 @@ def has_valid_tech_lead_bindings(visible_text: str, selected_harnesses: list[str
         if m:
             declared_specs.append(parse_agent_model_spec(m.group(1)))
     if len(declared_specs) != 1 or declared_specs[0] is None:
-        return False
+        return None
     d_harness, d_model, d_effort = declared_specs[0]
     if d_harness not in allowed:
-        return False
+        return None
 
-    matched_statuses: list[str] = []
+    matches = []
     for line in section_lines:
         stripped = line.strip()
         if not stripped.startswith("|") or not stripped.endswith("|"):
@@ -201,14 +202,34 @@ def has_valid_tech_lead_bindings(visible_text: str, selected_harnesses: list[str
         row_spec = parse_agent_model_spec(agent_col)
         if row_spec is None:
             if BINDING_PLACEHOLDER.search(agent_col):
-                return False
+                return None
             continue
         if BINDING_PLACEHOLDER.search(status_col):
-            return False
+            return None
         r_harness, r_model, r_effort = row_spec
         if r_harness == d_harness and r_model == d_model and (d_effort is None or r_effort == d_effort):
-            matched_statuses.append(status_col.strip("` ").lower())
-    return len(matched_statuses) == 1 and matched_statuses[0] == "assigned"
+            matches.append((status_col.strip("` ").lower(), row_spec))
+    if len(matches) == 1 and matches[0][0] in ("assigned", "qualified", "primary"):
+        return matches[0][1]
+    return None
+
+
+def launch_command(binding):
+    harness, model, effort = binding
+
+    def quote(value):
+        if re.fullmatch(r"[\w./:@ +\-]+", value):
+            return f'"{value}"'
+        if os.name == "nt":
+            return "'" + value.replace("'", "''") + "'"  # PowerShell literal
+        return shlex.quote(value)
+
+    if harness == "codex":
+        command = f"codex --no-daemon -p tech-lead -m {quote(model)}"
+        return command + (f" -c model_reasoning_effort={quote(effort)}" if effort else "")
+    command = f"{harness} --agent tech-lead --model {quote(model)}"
+    flag = "--reasoning-effort" if harness == "copilot" else "--effort"
+    return command + (f" {flag} {quote(effort)}" if effort else "")
 
 
 def cli_details(executable, probe):
@@ -235,13 +256,14 @@ def diagnose(homes, scope, probe=False):
     visible = strip_markdown_comments_and_fences(plan.overlay or "")
     starter = assets.read("roles/local-tech-lead.md.template").decode("utf-8")
     tokens = set(PLACEHOLDER.findall(strip_markdown_comments_and_fences(starter)))
+    binding = primary_binding(visible, scope.harnesses)
     if not plan.overlay_checked:
         overlay = "unverified"
     elif plan.overlay is None:
         overlay = "missing"
     elif any(token in visible for token in tokens):
         overlay = "unresolved-placeholders"
-    elif not has_valid_tech_lead_bindings(visible, scope.harnesses):
+    elif binding is None:
         overlay = "incomplete-bindings"
     else:
         overlay = "ok"
@@ -257,6 +279,7 @@ def diagnose(homes, scope, probe=False):
         state = "needs-apply"
     else:
         state = "converged"
+    terminal = os.environ.get("HC_TERMINAL_ID") or None
     return {
         "host": {"os": platform.system(), "arch": platform.machine(), "python": platform.python_version(),
                  "python_ok": sys.version_info >= (3, 11), "windows_developer_mode": paths.read_windows_developer_mode()},
@@ -264,6 +287,9 @@ def diagnose(homes, scope, probe=False):
         "clis": {name: cli_details(path, probe) for name, path in scope.clis.items()},
         "actions": [a.report() for a in plan.actions],
         "overlay": {"path": str(homes.overlay), "status": overlay},
+        "primary_launch_command": launch_command(binding) if overlay == "ok" else None,
+        "runtime_session": {"in_herdr_session": bool(terminal), "terminal_id": terminal},
+        "ledger": ledger.diagnostics(homes.overlay.parent),
         "shadows": plan.shadows,
         "herdr": {"issues": plan.herdr_issues} if scope.runtime == "herdr" else None,
         "issues": plan.issues,

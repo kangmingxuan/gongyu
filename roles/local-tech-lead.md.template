@@ -1,18 +1,19 @@
 # Machine-Local Tech Lead Bindings
 
 <!--
-Use this starter for ~/.agents/local/tech-lead.md. Run gongyu doctor first.
-Keep rows only for approved harnesses. Replace each placeholder with a verified value.
-Start new rows at n = 0. Keep earned counts when editing existing bindings.
-Run gongyu apply. Verify the generated roles with gongyu doctor --strict.
+Use this starter for ~/.agents/local/tech-lead.md.
+gongyu apply creates a trimmed copy for your selected --harnesses when missing and never overwrites an existing file.
+Keep static capability notes, Primary Tech Lead declaration, and delegation policy here.
+Dynamic (harness, route, model, effort) x role routing evidence lives in ~/.agents/local/ledger.db and renders to ~/.agents/local/matrix.md via gongyu ledger.
+Replace each placeholder with a verified local value, run gongyu apply, and verify with gongyu doctor --strict.
 -->
 
 ## Harnesses & Capabilities
 
 | Harness | Tech Lead Route | Capabilities & Constraints (Verified Locally) |
 | --- | --- | --- |
-| `claude` | `claude --agent tech-lead` | Record verified web tools, MCPs, and outside-cwd read rules |
-| `agy` | `agy --agent tech-lead` | Record verified batch tools, MCPs, web tools, and permission settings |
+| `claude` | `claude --agent tech-lead` | Record verified web tools, MCPs, sandbox/ask rules, and outside-cwd read behavior |
+| `agy` | `agy --agent tech-lead` | Record verified batch tools, browser/web tools, MCPs, and permission settings |
 | `codex` | `codex -p tech-lead` | Record verified `--no-daemon`, `web_search`, and sandbox/exec-policy settings |
 | `copilot` | `copilot --agent tech-lead` | Record verified web/browser tools, MCPs, and `--add-dir` / `--allow-tool` rules (never rely on bare `copilot` without explicit `--model`) |
 
@@ -20,7 +21,7 @@ Run gongyu apply. Verify the generated roles with gongyu doctor --strict.
 
 - **Primary Tech Lead**: `<primary-harness>` · `<primary-model>`
 
-Choose one approved Tech Lead row as primary (`assigned`) after owner confirmation. Keep worker rows `untested` (`n = 0`) until local evidence is earned:
+Declare one approved Primary Tech Lead row (`assigned`, `qualified`, or `primary` status) after owner confirmation. Keep static candidate inventory rows here (`untested` at `n = 0` initially); runtime trial streaks, promotions, reverification flags, and cooldowns are tracked dynamically in `~/.agents/local/ledger.db` and `~/.agents/local/matrix.md`:
 
 | Agent · model | Use | Status | n | Basis |
 | --- | --- | --- | --- | --- |
@@ -32,4 +33,4 @@ Choose one approved Tech Lead row as primary (`assigned`) after owner confirmati
 ## Local Herdr Templates & Delegation
 
 - **Installed Herdr GUI templates**: list installed worker templates under your Herdr templates directory (or `None — direct hc run launches`).
-- **Delegation override**: `DEFAULT` (inherits upstream safe in-scope worker prompt delegation after `hc read TERMINAL_ID`; prohibited under delegation are `hc send --force`, credential entry, and other sessions' terminals; explicit per-action/per-target human approval is still required for persistent folder trust, live hosts, pushes, and irreversible or out-of-scope actions). Set to `DISABLED` for manual owner confirmation on every worker prompt, or record an explicit owner-approved per-target scope.
+- **Delegation override**: `DEFAULT` (permits one-time, in-scope worker prompt approval after `hc read TERMINAL_ID` under the One-Way Authority Invariant; must be suspended by the Tech Lead on all `untrusted-external` runs; never covers `hc send --force`, credentials, other sessions' terminals, Hard Deny actions, or Human-Gated Red Lines such as persistent folder trust, pushes, PR/release mutations, cloud/live-host changes, or destructive git/rm). Set to `DISABLED` for manual owner confirmation on every worker prompt, or record narrower owner-approved bounds.

@@ -3,9 +3,11 @@
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -87,6 +89,39 @@ def is_readonly(mode: int) -> bool:
 
 def is_reparse_point(info: os.stat_result) -> bool:
     return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def is_junction(info: os.stat_result) -> bool:
+    # lstat exposes the mount-point tag on Windows, including Python 3.11.
+    return is_reparse_point(info) and getattr(info, "st_reparse_tag", None) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
+def is_directory_link(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or is_junction(info)
+
+
+def create_junction(link: Path, target: Path) -> None:
+    # Expand each path once, inside quotes. User path characters never become cmd syntax.
+    if '"' in str(link) or '"' in str(target):
+        raise ValueError("Junction paths cannot contain double quotes")
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    shell = Path(root) / "System32/cmd.exe"
+    if not shell.is_file():
+        raise FileNotFoundError(f"Windows command processor not found: {shell}")
+    env = dict(os.environ, GONGYU_LINK=str(link), GONGYU_TARGET=str(target))
+    subprocess.run(f'"{shell}" /d /v:off /c mklink /J "%GONGYU_LINK%" "%GONGYU_TARGET%"',
+                   executable=str(shell), env=env, check=True, capture_output=True)
+
+
+def remove_directory_link(link: Path, target: Path) -> None:
+    ancestors(link)
+    info = link.lstat()
+    if not is_directory_link(info) or not points_to(link, target):
+        raise ValueError(f"Skill link changed: {link}")
+    if is_junction(info):
+        os.rmdir(link)
+    else:
+        link.unlink()
 
 
 def is_darwin_system_root_symlink(path: Path) -> bool:
@@ -279,7 +314,8 @@ def link_target(link: Path) -> Path:
 def points_to(link: Path, target: Path) -> bool:
     actual = link_target(link)
     ancestors(actual)
-    return identity(actual, follow=False) == identity(target)
+    directory_info(target)
+    return identity(actual, follow=False) == identity(target, follow=False)
 
 
 def check_posix_home_access(home: Path, info: os.stat_result) -> None:
@@ -289,11 +325,26 @@ def check_posix_home_access(home: Path, info: os.stat_result) -> None:
 
 
 @contextmanager
-def installation_lock(home: Path):
-    """Serialize apply and uninstall for this home. Leave no lock file."""
+def installation_lock(home: Path, *, timeout=0):
+    """Serialize local writes for this home. Leave no lock file."""
+    deadline = time.monotonic() + timeout
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(_lock_home(home))
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+        yield
+
+
+@contextmanager
+def _lock_home(home):
     if not directory(home):
         raise ValueError(f"Home directory is missing: {home}")
-    busy = "Another gongyu apply or uninstall is using this home. Retry after it finishes."
+    busy = "Another gongyu apply, uninstall, or ledger command is using this home. Retry after it finishes."
     if os.name == "nt":
         import ctypes
         import hashlib

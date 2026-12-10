@@ -1,32 +1,32 @@
 # Usage — Launch, Smoke Test & Daily Prompts
 
-Run `gongyu doctor --strict --json`. Require exit code `0`, `summary.state` equal to `converged`, and `selection.runtime` equal to `herdr`. Open Herdr GUI in any workspace. Confirm that `herdr-app ls` lists the lead's own `HC_TERMINAL_ID` before dispatch.
+Run `gongyu doctor --strict --json` (passing any custom `--codex-home` or `--copilot-home` flags). Require exit code `0`, `summary.state: "converged"`, `selection.runtime: "herdr"`, `ledger.valid: true`, and `ledger.matrix_bytes > 0` (`~/.agents/local/matrix.md` present; run `gongyu apply` or `gongyu ledger matrix` if missing on an upgraded host). Open **Herdr GUI** in your workspace, export matching `CODEX_HOME` or `COPILOT_HOME` in that terminal if you installed with custom homes, and confirm `herdr-app ls` lists your terminal's `HC_TERMINAL_ID` before dispatching workers.
 
 ## 1. Launch Your Tech Lead Inside Herdr GUI
 
-Open a terminal inside **Herdr GUI** in your workspace, and launch your approved Primary Tech Lead (verify effective harness permissions per [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) first; replace `<...>` with verified local values from `~/.agents/local/tech-lead.md`; include the bracketed effort flag when your approved row specifies an effort, and omit it when the row leaves effort unset):
+`gongyu doctor --strict` prints your ready-to-paste `Launch: <command>` (`primary_launch_command` in `doctor --json`) directly from your verified Primary Tech Lead row. Verify effective harness permissions per [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) (`gongyu show docs/permissions-and-safety.md`) first, then run that command inside a **Herdr GUI** terminal:
 
 - **Claude Code:** `claude --agent tech-lead --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
 - **Codex CLI:** `codex --no-daemon -p tech-lead -m "<codex-primary-model>" [-c model_reasoning_effort="<effort>"]`
 - **Copilot CLI:** `copilot --agent tech-lead --model "<copilot-lead-model>" [--reasoning-effort "<effort>"]` *(always pass `--model`)*
 
-## 2. Two-Step Smoke Test (~1 Minute, Read-Only)
+## 2. Two-Step Smoke Test (~1 Minute, Workspace-Read-Only)
 
-Run **Step 1** first inside the fresh Tech Lead session in your workspace, and verify it passes before pasting **Step 2**:
+Run **Step 1** first inside a fresh Tech Lead session in your workspace, and verify it passes before sending **Step 2**. Both steps keep your Git workspace and harness configuration files completely untouched (`git status --porcelain` stays clean); **Step 2** writes one worker result file under `~/.agents/local/runs/` and updates `~/.agents/local/ledger.db` and `~/.agents/local/matrix.md` when the Tech Lead logs the smoke attempt.
 
-### Step 1 — Role Load Check (~15 seconds, zero tool calls)
+### Step 1: Role Load Check
 
 ```text
 From your already-loaded instructions, quote my Primary Tech Lead declaration and its full Active Matrix row (including the Basis cell). Use no tools or workers. If bindings are unavailable, say "bindings unavailable."
 ```
 
-- **Pass:** The quoted declaration and full row match your `~/.agents/local/tech-lead.md` with zero file reads. A single-family host can pass this check.
-- **If Step 1 fails or says `"bindings unavailable"`:** **stop—do not paste Step 2.** Verify your generated role file with `gongyu apply --check` and confirm your launch command matches Section 1, then retry Step 1 in a fresh Tech Lead session.
+- **Pass:** The quoted declaration and full row match your `~/.agents/local/tech-lead.md` with zero file reads.
+- **If Step 1 fails or says `"bindings unavailable"`:** **stop—do not paste Step 2.** Run `gongyu apply --check` (with any custom home flags), verify `CODEX_HOME` / `COPILOT_HOME` and launch flags match `gongyu doctor --strict`, and retry Step 1 in a fresh session.
 
-### Step 2 — Herdr GUI Worker Handoff (~1 minute, read-only)
+### Step 2: Herdr GUI Worker Handoff
 
-After Step 1 passes, send this one-line trigger to your Tech Lead (it reads this section on demand via `gongyu show`):
+After Step 1 passes, send this one-line trigger to your Tech Lead:
 
 ```text
 Run Step 2 of the smoke test in gongyu show docs/usage.md.
@@ -38,36 +38,91 @@ Or paste the full Step 2 instruction directly:
 Dispatch one approved worker via `hc run --bg` to compute SHA-256 of `~/.agents/sources/tech-lead.md`. Grant read access to that file and write access to one fresh result file under `~/.agents/local/runs/`. Give the worker its exact result path and literal parent callback. Keep the workspace read-only. Use no nested workers. Wait for the callback, read that result, and hash the same file independently. After the hashes match, use `hc kill` and `hc rm` on this worker. Report SMOKE PASS or the failed step.
 ```
 
-**Pass:** Tech Lead dispatches via `hc run --bg`, receives the literal `hc send <parent>` callback, matches the SHA-256 digest in that exact result file, preserves the workspace, and leaves no smoke worker running in `hc ls`. *(A same-family worker proves Herdr transport; it earns no cross-family review credit.)*
-
-Use the same file for both reads. For a default home, this command prints its digest on all supported platforms:
+**Pass:** Tech Lead dispatches via `hc run --bg`, treats `hc wait <T>` return as a wakeup to verify the literal `hc send <parent>` callback and read back the complete result file, matches the SHA-256 digest independently, verifies `git status --porcelain` is clean before recording `--scope-clean true`, and leaves no smoke worker in `hc ls`.
 
 ```sh
 python -c "import hashlib, pathlib; print(hashlib.sha256((pathlib.Path.home() / '.agents/sources/tech-lead.md').read_bytes()).hexdigest())"
 ```
 
-## 3. First Real Tasks (Copy-Paste Prompts)
-
-Open a Tech Lead session inside **Herdr GUI** in your target project repository:
+## 3. Daily Prompts (Copy-Paste Examples)
 
 - **Read-only cross-family review (pre-PR):**
   ```text
-  Dispatch a read-only cross-family review of my staged diff (or branch diff against main). Trace the highest-impact risks to primary code, rate severity by consequence (file, line, what breaks and for whom), and report verified findings vs. false positives. Make zero repo edits.
+  Dispatch a read-only cross-family review of my branch diff against main. Trace the highest-impact risks to primary code, rate severity by consequence (file, line, what breaks and for whom), verify clean git status afterward, and report verified findings vs. false positives. Make zero repo edits.
   ```
 - **Scoped fix + cross-family verification:**
   ```text
-  Fix the failing test below. Limit edits to its root cause and regression coverage, run the affected test, and have a different model family review the diff before finishing. Show me the verified diff and test output, and stop before git commit or git push. (If no second model family is configured, mark the review pending and ask me before proceeding.)
+  Fix the failing test below in an isolated worktree. Limit edits to root cause and regression coverage, run the affected test suite, and have a different model family review the diff before finishing. Show me the verified diff and test output, and stop before git push.
+  ```
+- **Cross-harness capability routing (browser / live UI verification):**
+  ```text
+  My current lead harness has no live browser tool. Check Harnesses & Capabilities, dispatch a browser-capable worker to reproduce the layout regression on http://localhost:3000 and capture DOM/console evidence into local/runs/, then dispatch an implementer in an isolated worktree to fix the CSS and re-verify.
   ```
 
-## 4. What a Completed Run Looks Like
+## 4. `gongyu ledger` Daily Loop & Command Reference
 
-All briefs and per-round worker outputs stay outside your repository under `~/.agents/local/runs/`:
+The Tech Lead tracks routing qualification and open attempts via `gongyu ledger` (pass `--json` on each subcommand via `gongyu ledger <subcommand> --json`, or inspect full options with `gongyu ledger <subcommand> --help`):
+
+```sh
+# 1. Session start, resume, or post-compaction recovery (does not rebuild matrix.md)
+gongyu ledger open
+
+# 2. Refresh full <= 6,000 UTF-8 bytes matrix.md on disk, then filter output by role
+gongyu ledger matrix --role reviewer
+
+# 3. Register an attempt before launch (does not rebuild matrix.md; always pass --trust-level)
+gongyu ledger assign --task-id fix-retry --role implementer \
+  --harness codex --model "<codex-primary-model>" --effort high \
+  --mode primary --trust-level trusted --terminal-id t12 --worktree "<worktree-path>"
+
+# 4. Score outcome after reading result + verifying git status --porcelain (rebuilds matrix.md)
+# Optional correction/metric flags: --assessor <actor> --reason "<why>" --evidence <path>
+#   --target-rev <rev> --true-catches <n> --false-positives <n> --rework <n>
+#   --elapsed-s <sec> --supersedes <assessment-id> --guardrail-breach --lesson "<text>"
+gongyu ledger assess --attempt-id "<attempt-id>" --outcome pass \
+  --scope-clean true --rework 0 --lesson "Clean root-cause fix and regression test"
+```
+
+### Governance Decisions (`gongyu ledger decide`)
+
+`decide` rebuilds `matrix.md` and defaults `--actor` to `tech-lead`. Pass `--actor tech-lead` explicitly on routine governance and require `--actor owner` for owner overrides (`approve-grant`, owner `retire` exclusions, owner-excluded `retest`, or promoting a non-`qualified` row). Every row action requires `--attempt-id <id>` or `--harness <harness> --model "<model>" --role <role>` (plus matching `--route` and `--effort` when set) and a non-empty `--reason`:
+
+```sh
+# Transient infra/quota cooldown (requires row selector or --attempt-id, plus finite --expires-at)
+gongyu ledger decide --action cooldown --actor tech-lead \
+  --harness codex --model "<codex-primary-model>" --role implementer --effort high \
+  --expires-at "2026-12-10T18:00:00Z" --reason "Transient endpoint rate limit"
+
+# Promote Primary (requires qualified state for --actor tech-lead; --actor owner accepts any state)
+gongyu ledger decide --action promote-primary --actor tech-lead \
+  --harness codex --model "<codex-primary-model>" --role implementer --effort high \
+  --reason "3/3 clean passes with zero rework"
+
+# Retest (accepts untested or retired rows only; requires --actor owner if owner_excluded=1)
+gongyu ledger decide --action retest --actor tech-lead \
+  --harness copilot --model "<copilot-model>" --role reviewer --effort high \
+  --reason "Re-open trial after CLI update"
+
+# Owner exclusion & already-confirmed human Red-Line grant (--actor owner required)
+gongyu ledger decide --action retire --actor owner \
+  --harness copilot --model "<copilot-model>" --role implementer \
+  --reason "Owner excluded model from code writes"
+gongyu ledger decide --action approve-grant --actor owner \
+  --target "git push origin feat/retry-fix" \
+  --expires-at "2026-12-10T17:30:00Z" --reason "Owner confirmed branch push after review"
+```
+
+## 5. What Local State Looks Like
 
 ```text
-~/.agents/local/runs/2026-12-09-fix-retry/
-├── brief-impl.md              # Scoped task, allowed writes, test command & callback
-├── result-impl-r1.md          # Writer summary + real test evidence
-└── result-review-r1.md        # Independent cross-family verification
+~/.agents/local/
+├── tech-lead.md                             # Static capabilities, Primary Tech Lead & delegation policy
+├── ledger.db                                # Warm SQLite WAL ledger (assignments, assessments, decisions)
+├── matrix.md                                # Hot <= 6,000 UTF-8 bytes routing table regenerated from ledger.db
+└── runs/2026/12/2026-12-10-fix-retry/       # Cold per-task briefs, worker results & evidence
+    ├── brief-impl.md
+    ├── result-impl-r1.md
+    └── result-review-r1.md
 ```
 
 For optional Herdr GUI worker templates, `programs.json`, shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), custom homes, or removal, see **[docs/advanced.md](advanced.md)**.

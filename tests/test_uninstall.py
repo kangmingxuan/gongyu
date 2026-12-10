@@ -22,7 +22,18 @@ def snapshot(root):
     return entries
 
 
+def link_directory(link, target):
+    if os.name == "nt":
+        paths.create_junction(link, target)
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 class UninstallTests(HostCase):
+    def require_file_symlinks(self):
+        if os.name == "nt" and not paths.can_create_symlinks():
+            self.skipTest("Host cannot create file symlinks")
+
     def install_all(self, *args):
         self.which.side_effect = lambda name: name
         with patch("gongyu.herdr.generate", side_effect=lambda tool: f"{tool} manual\n".encode()):
@@ -43,6 +54,9 @@ class UninstallTests(HostCase):
         self.call("doctor", "--strict")
 
         before = snapshot(self.home)
+        for name in ("ledger.db", "matrix.md"):
+            path = self.home / ".agents/local" / name
+            owner_files[path] = before[path]
         with patch("gongyu.cli.installation_lock", side_effect=AssertionError("dry-run took the lock")):
             preview = self.call("uninstall", "--dry-run")
         self.assertEqual(snapshot(self.home), before)
@@ -77,20 +91,34 @@ class UninstallTests(HostCase):
         sibling = self.put(".agents/skills/dispatch-brief/my-notes.md", "my notes")
         foreign = self.put(self.root / "foreign/notes", "outside")
         link = self.home / ".claude/skills/dispatch-brief"
-        link.unlink()
-        link.symlink_to(foreign.parent, target_is_directory=True)
+        paths.remove_directory_link(link, sibling.parent)
+        link_directory(link, foreign.parent)
         directory = self.home / ".gemini/config/skills/hc"
-        directory.unlink()
+        paths.remove_directory_link(directory, self.home / ".agents/skills/hc")
         directory.mkdir()
         self.put(directory / "mine", "owner skill")
         result = self.call("uninstall")
         self.assertFalse((sibling.parent / "SKILL.md").exists())
         self.assertEqual(sibling.read_bytes(), b"my notes")
-        self.assertTrue(link.is_symlink())
+        self.assertTrue(paths.points_to(link, foreign.parent))
         self.assertEqual((link / "notes").read_bytes(), b"outside")
         self.assertEqual((directory / "mine").read_bytes(), b"owner skill")
         skipped = {row["path"] for row in result["actions"] if row["status"] == "skip"}
         self.assertTrue(set(map(str, (sibling.parent, sibling.parent.parent, link, directory))) <= skipped)
+
+    def test_other_agy_skill_directory_is_outside_installation_scope(self):
+        note = self.put(".agents/skills/dispatch-brief/notes.md", "owner note")
+        owner_link = self.home / ".gemini/antigravity/skills/dispatch-brief"
+        owner_link.parent.mkdir(parents=True)
+        link_directory(owner_link, note.parent)
+        managed = self.home / ".gemini/config/skills/dispatch-brief"
+        for report in (self.call("apply", "--harnesses", "agy", "--runtime", "none"), self.call("doctor"),
+                       self.call("uninstall", "--dry-run"), self.call("uninstall")):
+            links = [row["path"] for row in report["actions"] if row["group"] == "link"]
+            self.assertIn(str(managed), links)
+            self.assertNotIn(str(owner_link), links)
+        self.assertFalse(os.path.lexists(managed))
+        self.assertEqual((owner_link / note.name).read_bytes(), b"owner note")
 
     def test_core_ownership_is_in_frontmatter(self):
         source = self.put(".agents/sources/tech-lead.md", "---\nname: other\ndescription: Other\n---\nname: tech-lead\n")
@@ -124,19 +152,23 @@ class UninstallTests(HostCase):
         role = self.home / ".copilot/agents/tech-lead.agent.md"
         role.parent.mkdir(parents=True)
         outside = self.put(self.root / "outside/file", "private")
-        role.symlink_to(outside)
         for target in (role, role.parent):
-            if target == role.parent:
-                role.unlink()
-                role.parent.rmdir()
-                role.parent.symlink_to(outside.parent, target_is_directory=True)
-            before = snapshot(self.home)
-            result = self.call("uninstall", code=1)
-            self.assertIn({"group": "role", "path": str(role), "status": "conflict"}, result["actions"])
-            self.assertEqual(snapshot(self.home), before)
-            self.assertEqual(outside.read_bytes(), b"private")
+            with self.subTest(target=target):
+                if target == role:
+                    self.require_file_symlinks()
+                    role.symlink_to(outside)
+                else:
+                    role.parent.rmdir()
+                    link_directory(role.parent, outside.parent)
+                before = snapshot(self.home)
+                result = self.call("uninstall", code=1)
+                self.assertIn({"group": "role", "path": str(role), "status": "conflict"}, result["actions"])
+                self.assertEqual(snapshot(self.home), before)
+                self.assertEqual(outside.read_bytes(), b"private")
+                if target == role:
+                    role.unlink()
 
-    def test_invalid_or_redirected_record_aborts_before_removing_any_file(self):
+    def test_invalid_record_aborts_before_removing_any_file(self):
         self.install_all()
         record = self.home / ".agents/gongyu.json"
         original = record.read_bytes()
@@ -145,6 +177,12 @@ class UninstallTests(HostCase):
             before = snapshot(self.home)
             self.assertIn("gongyu.json", str(self.call("uninstall", code=1)["issues"]))
             self.assertEqual(snapshot(self.home), before)
+
+    def test_redirected_record_aborts_before_removing_any_file(self):
+        self.require_file_symlinks()
+        self.install_all()
+        record = self.home / ".agents/gongyu.json"
+        original = record.read_bytes()
         record.unlink()
         record.symlink_to(self.put(self.root / "other.json", original))
         before = snapshot(self.home)
@@ -174,14 +212,19 @@ class UninstallTests(HostCase):
         reserved = self.put(copilot / "copilot-instructions.md", "owner")
         role = codex / "tech-lead.config.toml"
         alias = codex / "AGENTS.md"
-        for link in (os.link, lambda src, dst: dst.symlink_to(src)):
-            link(role, alias)
-            before = snapshot(self.root)
-            self.call("uninstall", *flags, code=1)
-            self.assertEqual(snapshot(self.root), before)
-            if not alias.is_symlink() and os.name == "nt":
-                alias.chmod(0o600)
-            alias.unlink()
+        for kind in ("hardlink", "symlink"):
+            with self.subTest(kind=kind):
+                if kind == "symlink":
+                    self.require_file_symlinks()
+                    alias.symlink_to(role)
+                else:
+                    os.link(role, alias)
+                before = snapshot(self.root)
+                self.call("uninstall", *flags, code=1)
+                self.assertEqual(snapshot(self.root), before)
+                if kind == "hardlink" and os.name == "nt":
+                    alias.chmod(0o600)
+                alias.unlink()
         for root in (self.home, self.home / ".agents/local", self.home / ".claude/CLAUDE.md/sub",
                      reserved, self.home / ".config/herdr-app/private"):
             before = snapshot(self.root)
@@ -193,6 +236,7 @@ class UninstallTests(HostCase):
         self.assertFalse((copilot / "agents/tech-lead.agent.md").exists())
 
     def test_global_instruction_reached_through_a_skill_link_keeps_its_route(self):
+        self.require_file_symlinks()
         self.install_all()
         owner = self.put(".agents/skills/hc/owner-rules.md", "global rules")
         global_file = self.home / ".agents/AGENTS.md"
@@ -210,6 +254,7 @@ class UninstallTests(HostCase):
         self.assertEqual(global_file.read_bytes(), b"global rules")
 
     def test_relative_global_link_inside_redirected_directory_blocks_uninstall(self):
+        self.require_file_symlinks()
         self.install_all()
         owner = self.put(".agents/skills/hc/owner-rules.md", "global rules")
         skill_link = self.home / ".claude/skills/hc"

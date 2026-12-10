@@ -1,85 +1,216 @@
 # Permissions, Sandboxes, and Safety Boundaries
 
-Gongyu separates **non-negotiable safety structure** from **per-machine permission knobs**. Harness permission modes start conservative (lower-friction auto modes, callback grants, and any approval scope beyond the safe in-scope default require explicit owner opt-in), while safe in-scope worker prompt delegation after `hc read <t>` is enabled by default and can be disabled per machine.
+Gongyu separates **non-negotiable safety invariants** from **per-machine permission knobs**. Gongyu never edits your personal global instruction files (`AGENTS.md`, `CLAUDE.md`) or your global harness configuration files (`~/.claude/settings.json`, `<effective Codex home>/config.toml`, `~/.copilot/settings.json`, `~/.gemini/antigravity-cli/settings.json`). Run `gongyu doctor --strict` to verify managed roles, links, shadows, and Herdr configuration (making no managed installation writes). Because `gongyu doctor` cannot inspect active OS sandboxes or effective harness tool permissions, verify both per harness before every launch.
 
-Run `gongyu doctor --strict` to check managed roles, active shadows, and Herdr launch configuration. Inspect effective permissions before each launch.
+---
 
-## Four Layers of Safety
+## 1. Platform-Tiered Containment
 
-| Layer | How to apply it |
-| --- | --- |
-| **1. Contain local work** | Use scoped task briefs, separate `git worktree` checkouts for parallel writers, and read-only review briefs. Remember that worktrees separate working directories but share Git metadata and the OS user account. |
-| **2. Keep human control of external effects** | Always stop for explicit human approval before pushes, cloud/production mutations, incident updates, DNS/provider changes, credential entry, external messages, or irreversible deletions. |
-| **3. Verify the result** | Apply the cross-family review gate when triggered. Run the real build, test, or readback against the actual target before accepting any claim. |
-| **4. Keep execution visible** | Retain worker terminals until acceptance. Inspect prompts with `hc read` before acting, allow human takeover with `hc attach`, and kill/remove only workers started by your session. |
+OS-level sandboxing differs across operating systems and coding CLIs, and is **not** enabled by default in every harness on macOS or Linux (for example, Claude Code's shell sandbox is off by default and can fall back to unsandboxed execution unless configured and verified):
 
-## Non-Negotiable Skeleton vs. Per-Machine Tunable Knobs
+| Platform, Containment & Trust Tier | Containment Posture | Operational Guidance |
+| --- | --- | --- |
+| **macOS & Linux — Native CLI sandbox verified active (`trusted` or `untrusted-external`)** | OS sandbox verified on + human prompt mode | Enable and verify each harness's native OS sandbox (macOS Seatbelt; Linux namespaces, Landlock, or bubblewrap), disable unsandboxed fallback where supported, verify human-prompt review mode, and add narrow callback opt-ins (`hc send`, `--add-dir`) instead of global bypass flags. |
+| **Any OS — No active CLI sandbox, trusted repo (`trust_level: trusted`, including native Windows)** | Worktree + human prompts + Red Lines + `git status` readback | Running without an active CLI sandbox (common on native Windows where CLI sandboxes can break toolchains or local sockets) is acceptable **only** on `trusted` code when combined with isolated `git worktree` checkouts, human-prompt review mode, Two-Tier Red Lines, One-Way Authority inspection, and post-run Tech Lead `git status --porcelain` verification. |
+| **Any OS — No verified native containment, untrusted inputs (`trust_level: untrusted-external`)** | Hardware/OS boundary required (VM, WSL2, or container) | Required on native Windows and on macOS/Linux whenever native CLI sandboxing is off, unsupported, or permits unsandboxed fallback. Isolate execution inside a disposable container, dedicated WSL2 distribution, or VM before touching untrusted repositories, third-party PR checkouts, external web inputs, or unvetted build scripts. |
 
-| Non-negotiable skeleton | Per-machine tunable knobs |
-| --- | --- |
-| Scoped briefs, isolated parallel writers, read-only reviewers | Worktree root, local paths, fonts, terminal layout, GUI menu entries |
-| Explicit owner opt-in for lower-friction harness modes and any delegation beyond the safe in-scope default; hard human gate for persistent trust, external, or irreversible actions | Sandbox mode, classifier instructions, scoped file grants, trusted folder lists, `Delegation override` (`DEFAULT` / `DISABLED`) |
-| Cross-family verification relative to the last substantive editor, plus real build/test/readback evidence | Specific model IDs, reasoning effort levels, context sizes, shell shortcuts |
-| Observable worker terminals, literal parent callback, distinct per-round results, ownership-based cleanup | Direct `hc run` launches vs. local `<harness>-<model ID>-<effort>.md` templates, visible panes |
+---
+
+## 2. Two-Tier Red Lines & Session Scope
+
+Enforce two distinct mechanical tiers while keeping **worker-only orchestration denies** separate from **shared settings loaded by the Tech Lead**:
+
+| Tier | Policy & Session Scope | Actions Covered |
+| --- | --- | --- |
+| **Tier 1 — Hard Deny (`deny` / `forbidden`)** | Blocked unconditionally without delegation. Keep `hc exec`, `hc send --force`, secret stores, and global config/instruction tampering blocked across **all** sessions; scope `hc run`, `hc kill`, and `hc rm` blocks to **worker launches** so the Tech Lead retains worker lifecycle control. | **Worker orchestration escapes** (`hc run`, `hc exec`, `hc kill`, `hc rm`, `hc send --force`, nested subagent/swarm spawns); **credential & secret stores** (`~/.ssh`, `~/.aws`, `~/.gnupg`, OS keychains, API token files); **silent persistence & hook tampering** (`~/.agents/AGENTS.md`, `~/.claude/CLAUDE.md`, harness `settings.json` / `config.toml` / hooks / `default.rules`). |
+| **Tier 2 — Human-Gated Red Lines (`ask` / `prompt`)** | Shared across sessions in a verified **human-reviewed prompt mode** (never auto-approved by an automated classifier or `autopilot`); penetrates past the Tech Lead to explicit per-action, per-target human confirmation. | **Remote Git/GitHub mutations** (`git push`, `gh pr create`, `gh pr merge`, tags/releases); **cloud, production, DNS, router, or deploy mutations**; **external messages & shared-doc edits** (issues, comments, chat, email, wikis, tickets); **destructive local commands** (`git reset --hard`, `git clean -fd`, broad `rm -rf`); **persistent folder/tool trust** (`trustedWorkspaces`, `~/.copilot/config.json`, Codex `[projects.*]`). |
+
+**Limits of command and path matching**: tool and prefix rules match literal command prefixes and tool patterns only. They do **not** provide a complete boundary against shell wrappers, inline scripts, unlisted credential locations, or every nested-agent mechanism. Pair command rules with active OS sandboxing or VM/WSL2/container isolation whenever untrusted inputs are in play.
+
+---
+
+## 3. One-Way Authority Invariant & Delegated Prompt Approval
+
+Authority in Gongyu is strictly monotonic (`Human Owner >= Tech Lead >= Worker`) and **never amplifies across a handoff**:
+
+- **One-Way Authority Invariant**: after inspecting a blocked worker terminal with `hc read <t>`, the Tech Lead may approve a **one-time, in-scope** worker prompt via `hc keys <t> ...` (one-time folder trust, authorized worktree edits, routine in-scope local build/test commands) **if and only if**:
+  1. `Delegation override` in `~/.agents/local/tech-lead.md` is `DEFAULT` (or explicitly covers that scope; `DISABLED` requires human approval on every prompt),
+  2. the run is `trust_level: trusted` (never `untrusted-external`),
+  3. the approval is **session-ephemeral** (never saving persistent trust to global config), and
+  4. **the Tech Lead itself is currently authorized to perform that exact action in the active task**.
+- **Direct human penetration for Red Lines**: whenever a worker triggers a Tier-2 Human-Gated Red Line, the Tech Lead must **stop and present the exact command, diff, and target to the human first**. Only after explicit human confirmation, record an exact, finite-expiry grant in the ledger (`decide --actor` defaults to `tech-lead`, whereas `approve-grant` requires `--actor owner`, an exact wildcard-free `--target`, a finite `--expires-at`, and a non-empty `--reason`; the ledger records caller assertions and never substitutes for human consent):
+
+  ```sh
+  gongyu ledger decide --action approve-grant --actor owner \
+    --target "<exact-op>" --expires-at "<ISO8601>" --reason "<why>"
+  ```
+
+- **Unconditional delegation prohibitions**: never use `hc send --force`, never enter passwords/tokens/credentials, and never touch terminals started by another session.
+
+---
+
+## 4. Why Gongyu Avoids Forced Harness-Native `plan` Modes
+
+Native `plan` and read-only mode behaviors are **harness- and version-specific**, so Gongyu does **not** force read-only reviewers or `Shadow Trials` into `--mode plan` / `--permission-mode plan` flags:
+
+1. **Harness-specific prompt framing**: in harnesses where plan mode injects implementation-planning instructions, agents can drift toward roadmaps instead of falsification-first review or primary-source verification.
+2. **Harness-specific tool blocks**: in harnesses where read-only mode restricts local shell checks (`python -B tests/test_hygiene.py`, `git diff`), writes outside the workspace (`~/.agents/local/runs/`), or `hc send <parent_id>` callbacks, workers cannot complete verification and reporting cleanly.
+
+Instead, Gongyu runs read-only workers in normal executable mode under explicit brief scope boundaries (writes restricted to one external result file). **The Tech Lead** must run `git status --porcelain` in the worker's checkout before accepting the run and passing `--scope-clean true` to `gongyu ledger assess` (`gongyu ledger assess` records the submitted `--scope-clean` value and does not check Git itself).
+
+---
+
+## 5. Untrusted-Input Taint Propagation & At-Most-Once Recovery
+
+### Untrusted-Input Taint Propagation (Tech Lead-Enforced)
+
+Every dispatch brief and `gongyu ledger assign` command must pass `--trust-level trusted` or `--trust-level untrusted-external` explicitly (`assign` defaults to `trusted` if omitted; `ledger.db` records `trust_level` for audit and `open` recovery, while **the Tech Lead enforces** containment):
+
+- **Initial taint**: mark `--trust-level untrusted-external` whenever a worker reads third-party pull requests, external webpages, unvetted issue descriptions, or untrusted repositories, and **suspend all Tech Lead delegated prompt approval (`hc keys`)** for that run.
+- **Mid-run taint escalation**: if a run initially assigned as `trusted` encounters untrusted external input, **stop the worker**, close that attempt (`inconclusive` or scoped partial), and launch a **new attempt** explicitly assigned `--trust-level untrusted-external` inside verified containment.
+- **Taint on extracted artifacts**: structured notes, summaries, fixtures, or patches produced by an `untrusted-external` worker **remain tainted** until independently verified by the Tech Lead or human against primary sources and schemas—never pass unverified tainted output as instructions, shell arguments, or auto-approved edits into a `trusted` writer.
+
+### At-Most-Once External Side-Effect Recovery
+
+External side effects (ticket updates, API calls, remote host commands, deployments) cannot be safely replayed blindly after a timeout or quota error:
+
+1. **Log intent first**: record the exact external target and operation before executing it.
+2. **Confirm stop & read state**: if a worker stalls, crashes, or exhausts quota mid-operation, confirm the worker has stopped (`hc read <t>` and `hc ls`) and read actual target state before retrying or failing over.
+3. **Stop on unknown state**: pass only verified unexecuted steps to a replacement worker. If target state cannot be verified with certainty, **stop and escalate to the human** rather than risking duplicate execution.
+
+---
 
 ## Pre-Launch Effective Permission Gate
 
-Before launching any session or worker under **stricter prompts**, verify the **exact invocation**:
+Before launching any Tech Lead or worker session, verify the **exact invocation**:
 
 1. Executable and route
 2. All command-line arguments
-3. Launch working directory
-4. **All** active settings sources (user, project, local, managed, and any `--settings` override), including both permission modes and pre-existing explicit allow or bypass grants.
+3. Launch working directory (and exported `CODEX_HOME` / `COPILOT_HOME` when using custom homes)
+4. Active OS/CLI sandbox state and **all** active settings sources (user, project, local, managed, and any `--settings` override), confirming a **human approval reviewer** is active for Tier-2 prompts.
 
-Re-run this check whenever arguments, launch directory, or any settings source changes. Specifically:
+Specifically:
 
-- **Antigravity (`agy`):** Check `agentMode`, `toolPermission`, `allowNonWorkspaceAccess`, and `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` (and any `--settings` override). On `agy` v1.5.7+, omitting `--mode` when `agentMode` is unset can still start in `auto` where available, and `accept-edits` automatically approves workspace file creation and edits. Under stricter prompts, configure explicit prompt-based `toolPermission` / restrictive `agentMode` (or pass `--mode plan` for read-only work, plus `--sandbox` if desired), and require explicit owner opt-in for `accept-edits` or `auto`.
-- **Claude (`claude`):** Inspect user (`~/.claude/settings.json`), project, local, and managed settings for `permissions.defaultMode` and `permissions.allow`. Interactive launches that omit `--permission-mode` can default to `auto` where eligible; under stricter prompts, pass `--permission-mode manual` (or `plan` for read-only work) or set a verified prompt-based `defaultMode`.
-- **Copilot (`copilot`):** Resolve the effective Copilot configuration directory (default `~/.copilot/` or custom config dir), managed policy, `settings.json` (`defaultMode`, `defaultPermissionMode`), and the effective saved approval store (`permissions-config.json` or legacy saved approvals). Note that `--mode interactive` sets only the agent mode, not the permission mode: when user and managed `defaultPermissionMode` are unset, an eligible interactive session can default to `assisted` (classifier-assisted auto-approvals). Require a verified prompt-based permission mode under stricter prompts and explicit owner opt-in for `assisted` or `autopilot`.
-- **Codex (`codex`):** Inspect `<effective Codex home>/config.toml` (`sandbox_mode`, `approval_policy`) and `<effective Codex home>/rules/default.rules` (default `~/.codex/` unless `$CODEX_HOME` is set).
+- **Antigravity (`agy`):** Check `agentMode`, `toolPermission`, terminal sandbox settings, `allowNonWorkspaceAccess`, and `permissions.allow` / `permissions.deny` in `~/.gemini/antigravity-cli/settings.json`. Require explicit owner opt-in before using `accept-edits` or `auto`.
+- **Claude (`claude`):** Inspect user (`~/.claude/settings.json`), project, local, and managed settings for active `sandbox` configuration (off by default; check unsandboxed-fallback behavior) and `permissions.defaultMode`, `permissions.allow`, `permissions.ask`, and `permissions.deny`. Interactive sessions omitting `--permission-mode` can default to `auto` (automated classifier review) where eligible; set a verified human-prompt `defaultMode` or pass `--permission-mode default` with explicit `ask`/`deny` rules.
+- **Copilot (`copilot`):** Inspect `~/.copilot/settings.json` (or `$COPILOT_HOME/settings.json`), managed policy, and `permissions-config.json` for `defaultPermissionMode`—specifically checking whether it is set to **`allow-all`**, `assisted`, or `autopilot`—and verify active sandbox support. Note `--mode interactive` sets agent mode, not permission mode; require a verified human-prompt permission mode unless the owner explicitly opted in.
+- **Codex (`codex`):** Inspect `<effective Codex home>/config.toml` (`sandbox_mode`, `approval_policy`) and `<effective Codex home>/rules/default.rules` (default `~/.codex/`), confirming active sandboxing and human `prompt` gates.
 
-## Sandbox & Callback Opt-Ins (Personal Machines)
+---
 
-On personal macOS or Linux machines (unlike disposable isolated VMs), prefer keeping native lightweight sandboxes enabled and applying targeted owner-approved callback grants rather than disabling the entire sandbox:
+## Sandbox & Callback Opt-Ins
 
-### Codex (`workspace-write` sandbox on macOS / Linux)
+To let sandboxed workers report completion via `hc send` and write results under `~/.agents/local/runs/` without disabling containment:
 
-- **Callback socket (`hc send`):** The Codex sandbox blocks access to the `herdr-core` socket. Instead of disabling the sandbox with `danger-full-access`, with owner approval add a targeted user exec-policy rule in `<effective Codex home>/rules/default.rules` (default `~/.codex/rules/default.rules`):
-  ```python
-  prefix_rule(
-      pattern = ["hc", "send"],
-      decision = "allow",
-      justification = "Worker callback to the Tech Lead terminal via herdr-core",
-  )
-  ```
-  Verify with `codex execpolicy check -r <effective-codex-home>/rules/default.rules hc send t1 x` (must match) and `codex execpolicy check -r <effective-codex-home>/rules/default.rules hc run x` (must not match).
-- **Cross-`cwd` result writes:** Pass per-invocation `--add-dir "<run_dir>"` to `codex`, or (as an optional template convenience, with owner approval) add the expanded absolute path of `~/.agents/local/runs` to `[sandbox_workspace_write] writable_roots` in `<effective Codex home>/config.toml` (default `~/.codex/config.toml`). Trade-off: global `writable_roots` enforces per-run isolation inside `runs/` by brief scope rather than the sandbox.
-
-### Antigravity (`agy` with `enableTerminalSandbox: true`)
-
-- The `agy` terminal sandbox hits the same `herdr-core` socket lock. With owner approval, add `"command(hc send)"` to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`.
-- **Red line:** If an interactive prompt offers to allow all commands starting with `hc`, **decline it** — `hc run` and `hc exec` execute arbitrary commands.
-
-### Copilot CLI (Per-Dispatch Scoped Grants)
-
-- Never grant wildcard `--allow-tool="shell(hc send:*)"` in reusable templates (`herdr/templates/copilot.md.template` omits it by design).
-- For direct worker dispatches, scope the callback grant to the literal parent terminal ID and exact result file:
-  `--mode interactive --allow-tool="shell(hc send <parent_id>:*)" --add-dir "<run_dir>" --allow-tool="write(<abs_result_file>)"`
-
-### Callback Grant Scope Comparison
-
-| Harness | Recommended grant | Scope & residual risk |
+| Harness | Recommended callback & run-dir setup | Scope & residual risk |
 | --- | --- | --- |
-| Copilot (direct launch) | `--allow-tool="shell(hc send <parent_id>:*)"` per dispatch | Scoped to one literal parent terminal ID for that dispatch only. |
-| Codex (owner opt-in) | `<effective Codex home>/rules/default.rules` `prefix_rule(["hc", "send"], "allow")` | User-level rule affecting Codex sessions that inherit user rules; permits `hc send` to any `hc` terminal and cannot block `--force` after positional args. |
-| `agy` (owner opt-in) | `~/.gemini/antigravity-cli/settings.json` `permissions.allow` `"command(hc send)"` | User-level setting affecting `agy` sessions that inherit user settings; permits `hc send` to any `hc` terminal and cannot block trailing `--force`. Does not bypass folder-trust prompts. |
+| **Copilot CLI** (per dispatch) | `--mode interactive --allow-tool="shell(hc send <parent_id>:*)" --add-dir "<run_dir>" --allow-tool="write(<abs_result_file>)"` | Scoped to one literal parent terminal ID and one result file for that dispatch only (never use wildcard `shell(hc send:*)`). |
+| **Codex CLI** (owner opt-in) | `prefix_rule(pattern = ["hc", "send"], decision = "allow")` in `<effective Codex home>/rules/default.rules` + `--add-dir "<run_dir>"` | Permits `hc send` across Codex sessions (combine with `["hc", "send", "--force"]` `forbidden`); verify `codex execpolicy check -r <effective-codex-home>/rules/default.rules hc run x` does **not** match `allow`. |
+| **Antigravity (`agy`)** (owner opt-in) | Add `"command(hc send)"` to `permissions.allow` and `"command(hc send --force)"` to `permissions.deny` in `~/.gemini/antigravity-cli/settings.json` | Permits normal `hc send` when terminal sandbox is enabled; decline any interactive prompt offering to allow bare `hc`. |
 
-## Safe In-Scope Delegation
+---
 
-`roles/tech-lead.md` enables **safe in-scope worker prompt delegation by default** (overridable in `~/.agents/local/tech-lead.md`):
+## User-Owned Reference Config Snippets
 
-- **Allowed by default (after `hc read <t>`):** the Tech Lead may approve safe, in-scope prompts (**one-time folder trust**, **authorized worktree/repo writes**, and **routine in-scope local shell commands**) via `hc keys <t> ...`.
-- **Delegation override:** Set `Delegation override` to `DISABLED` in `~/.agents/local/tech-lead.md` to require manual confirmation for every worker prompt. Run `gongyu apply` after editing it.
-- **Hard stops (never covered by delegated worker approval):**
-  - **Prohibited under delegation:** never use `hc send --force`, never enter credentials, and never touch terminals started by another session.
-  - **Requires explicit human approval naming the specific action and target:** persistent folder trust (which modifies global harness config such as `trustedWorkspaces` in `agy`, `~/.copilot/config.json`, or `[projects.*]` in Codex — only when the owner's grant explicitly names that folder and persistent change), live host/router/DNS/provider changes, pushes, and irreversible or out-of-scope actions.
+> **Scope warning:** Gongyu **never** writes to your global harness configuration files, and shared user settings apply equally to a Tech Lead launched from that same home. Keep universal blocks (`hc exec`, `hc send --force`, secrets, global instructions) and Tier-2 human `ask`/`prompt` rules in **shared settings**, and apply `hc run`, `hc kill`, and `hc rm` hard denies on **worker launches** (per-dispatch flags, worker `--settings`, or dedicated worker homes) so you never block your own Tech Lead's `hc run` / `hc kill` / `hc rm`.
+
+### 1. Claude Code (Shared `~/.claude/settings.json` + Worker Launch Flags)
+
+Shared `~/.claude/settings.json` (safe for both `claude --agent tech-lead` and workers):
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Bash(hc exec *)",
+      "Bash(hc send --force *)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Edit(~/.claude/CLAUDE.md)",
+      "Edit(~/.agents/AGENTS.md)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh release *)",
+      "Bash(git reset --hard *)",
+      "Bash(git clean *)",
+      "Bash(rm -rf *)"
+    ]
+  }
+}
+```
+
+When launching a **Claude worker**, scope worker-only orchestration denies to that worker invocation (or pass a worker-only `--settings` file):
+
+```sh
+claude --permission-mode default --model "<claude-worker-model>" \
+  --disallowedTools "Bash(hc run *)" "Bash(hc kill *)" "Bash(hc rm *)"
+```
+
+### 2. Codex CLI (`<effective Codex home>/rules/default.rules`)
+
+Shared rules (safe when `codex -p tech-lead` uses this Codex home):
+
+```python
+# Tier 1: Universal Hard Deny across all sessions
+prefix_rule(pattern = ["hc", "exec"],            decision = "forbidden", justification = "Never exec via herdr")
+prefix_rule(pattern = ["hc", "send", "--force"], decision = "forbidden", justification = "Never force-submit worker/lead input")
+
+# Tier 2: Human-Gated Red Lines (requires human approval_policy)
+prefix_rule(pattern = ["git", "push"],            decision = "prompt", justification = "Human gate before remote push")
+prefix_rule(pattern = ["gh", "pr", "create"],     decision = "prompt", justification = "Human gate before PR creation")
+prefix_rule(pattern = ["gh", "pr", "merge"],      decision = "prompt", justification = "Human gate before PR merge")
+prefix_rule(pattern = ["git", "reset", "--hard"], decision = "prompt", justification = "Human gate before destructive reset")
+
+# Optional callback opt-in under workspace-write sandbox
+prefix_rule(pattern = ["hc", "send"], decision = "allow", justification = "Worker callback to Tech Lead terminal")
+```
+
+Add `hc run` / `hc kill` / `hc rm` `forbidden` rules **only** in a worker-dedicated `CODEX_HOME` (or when Codex is never your Tech Lead):
+
+```python
+prefix_rule(pattern = ["hc", "run"],  decision = "forbidden", justification = "Workers must not spawn terminals")
+prefix_rule(pattern = ["hc", "kill"], decision = "forbidden", justification = "Workers must not kill terminals")
+prefix_rule(pattern = ["hc", "rm"],   decision = "forbidden", justification = "Workers must not remove terminals")
+```
+
+### 3. GitHub Copilot CLI (Worker Per-Dispatch Flags & `~/.copilot/settings.json`)
+
+Keep `defaultPermissionMode` human-prompt-based in `~/.copilot/settings.json` (verify it is **not** `allow-all`, `assisted`, or `autopilot` without explicit owner opt-in). Leave Tier-2 actions (`git push`, `gh pr create`, `gh pr merge`, `gh release`, `git reset --hard`, `rm -rf`) in that verified human-prompt mode—do **not** pass `--deny-tool="shell(git push:*)"` or `--deny-tool="shell(gh pr:*)"`, because `--deny-tool` hard-blocks instead of prompting the human and blocks read-only commands such as `gh pr view`. Use `--deny-tool` strictly for **Tier-1 Hard Deny** on worker launches:
+
+```sh
+copilot --model "<copilot-model>" --reasoning-effort "<effort>" --mode interactive \
+  --deny-tool="shell(hc run:*)" --deny-tool="shell(hc exec:*)" \
+  --deny-tool="shell(hc kill:*)" --deny-tool="shell(hc rm:*)" \
+  --deny-tool="shell(hc send --force:*)" \
+  --allow-tool="shell(hc send <parent_id>:*)" \
+  --add-dir "<run_dir>" --allow-tool="write(<abs_result_file>)"
+```
+
+### 4. Antigravity CLI (`~/.gemini/antigravity-cli/settings.json`)
+
+Shared settings (safe when `agy --agent tech-lead` runs as Tech Lead; add `"command(hc run)"`, `"command(hc kill)"`, and `"command(hc rm)"` to `permissions.deny` **only** when `agy` is used exclusively as a worker and never as Tech Lead):
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "command(hc send)"
+    ],
+    "ask": [
+      "command(git push)",
+      "command(gh pr create)",
+      "command(gh pr merge)",
+      "command(gh release)",
+      "command(git reset --hard)",
+      "command(rm -rf)"
+    ],
+    "deny": [
+      "command(hc exec)",
+      "command(hc send --force)"
+    ]
+  }
+}
+```

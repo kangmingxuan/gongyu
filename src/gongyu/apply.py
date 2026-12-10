@@ -2,13 +2,15 @@
 
 import json
 import os
+import re
+import sqlite3
 import stat
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import assets, herdr, paths, roles
+from . import assets, herdr, ledger, paths, roles
 from .scope import HARNESSES, Scope
 
 CORE = {
@@ -16,7 +18,7 @@ CORE = {
     "skills/dispatch-brief/SKILL.md": "skills/dispatch-brief/SKILL.md",
 }
 RENDER = {"claude": roles.render_claude, "agy": roles.render_agy, "copilot": roles.render_copilot}
-ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
+ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError, sqlite3.Error)
 
 
 @dataclass
@@ -47,6 +49,7 @@ class Plan:
     overlay_checked: bool = False
     shadows: list[str] = field(default_factory=list)
     herdr_issues: list[str] = field(default_factory=list)
+    use_junctions: bool = False
 
     @contextmanager
     def checking(self, group, path):
@@ -82,15 +85,17 @@ class Plan:
         paths.ancestors(path)
         info = paths.entry(path)
         if info:
-            if not stat.S_ISLNK(info.st_mode):
-                raise ValueError(f"Expected a skill symlink: {path}")
+            if not paths.is_directory_link(info):
+                raise ValueError(f"Expected a skill directory link: {path}")
             if not paths.points_to(path, target):
                 raise ValueError(f"Wrong skill link target: {path}")
         self.actions.append(Action("link", path, "ok" if info else "create", target=target, info=info))
 
     def boundaries(self):
         homes = self.homes
-        protected = homes.globals() + [homes.overlay] + homes.shadows(self.scope.harnesses)
+        protected = homes.globals() + homes.shadows(self.scope.harnesses)
+        if not any(a.group == "overlay" and a.pending for a in self.actions):
+            protected.append(homes.overlay)
         protected.extend(p for key, p in homes.roles().items() if key not in self.scope.harnesses)
         reserved = {paths.identity(p) for p in protected} | {paths.identity(p, follow=False) for p in protected}
         seen = {}
@@ -109,7 +114,24 @@ class Plan:
             if action.pending:
                 paths.writable_parent(path)
         if any(a.group == "link" and a.pending for a in self.actions) and not paths.can_create_symlinks():
-            raise ValueError("Creating skill symlinks requires Windows Developer Mode or an enabled symlink privilege")
+            if os.name == "nt":
+                self.use_junctions = True
+            else:
+                raise ValueError("Cannot create a skill directory symlink")
+
+
+def starter_overlay(harnesses):
+    lines = assets.read("roles/local-tech-lead.md.template").decode().splitlines(keepends=True)
+    result = []
+    filter_harness_rows = False
+    for line in lines:
+        if re.match(r"^#{1,2}\s", line):
+            filter_harness_rows = line.strip() in ("## Harnesses & Capabilities", "## Active Matrix")
+        if filter_harness_rows and (row := re.match(r"^\s*\|\s*`?([a-z]+)`?\s*[|·]", line)):
+            if row[1] in HARNESSES and row[1] not in harnesses:
+                continue
+        result.append(line)
+    return "".join(result)
 
 
 def load_overlay(homes):
@@ -194,6 +216,21 @@ def build(homes, scope, *, update=False, inspect=False):
         with plan.checking("overlay", homes.overlay):
             plan.overlay = load_overlay(homes)
             plan.overlay_checked = True
+            if plan.overlay is None and not inspect:
+                plan.overlay = starter_overlay(scope.harnesses)
+                plan.file("overlay", homes.overlay, plan.overlay.encode(), preserve=True)
+        if not inspect:
+            database = log.with_name("ledger.db")
+            matrix = log.with_name("matrix.md")
+            with plan.checking("ledger", database):
+                ledger.database_info(database)
+                plan.file("ledger", database, None, preserve=True)
+            with plan.checking("matrix", matrix):
+                snapshot = ledger.HEADER
+                if paths.regular(matrix) is None and paths.regular(database):
+                    with ledger.read_database(database) as db:
+                        snapshot = ledger.render(ledger.matrix_rows(db, ledger.timestamp(ledger.now())))
+                plan.file("matrix", matrix, snapshot.encode(), preserve=True)
         name, description, body = roles.parse_tech_lead_source(policy.decode("utf-8"))
         body = roles.compose_markdown(body, plan.overlay)
         for key in scope.harnesses:
@@ -262,9 +299,16 @@ def execute(plan):
                 path.mkdir()
                 created.append(path)
             elif action.group == "link":
-                path.symlink_to(action.target, target_is_directory=True)
+                if plan.use_junctions:
+                    paths.create_junction(path, action.target)
+                else:
+                    path.symlink_to(action.target, target_is_directory=True)
                 written.append(action)
+                if not paths.points_to(path, action.target):
+                    raise ValueError(f"Created skill link has the wrong target: {path}")
             else:
+                if action.group == "ledger":
+                    action.data = ledger.initial_database()
                 mode = stat.S_IMODE(current.st_mode) if current else 0o600
                 if action.group == "role":
                     mode = 0o400
@@ -277,9 +321,7 @@ def execute(plan):
                 path = action.path
                 paths.ancestors(path)
                 if action.group == "link":
-                    if not paths.points_to(path, action.target):
-                        raise ValueError("link target changed")
-                    path.unlink()
+                    paths.remove_directory_link(path, action.target)
                 else:
                     current = paths.regular(path)
                     if not current or current.st_nlink != 1 or path.read_bytes() != action.data:

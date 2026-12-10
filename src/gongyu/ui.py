@@ -5,6 +5,7 @@ import os
 import re
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
@@ -289,6 +290,31 @@ def binding(row):
     return " / ".join(row[key] or "-" for key in ("harness", "route", "model", "effort"))
 
 
+def elapsed(timestamp, now=None):
+    if not timestamp:
+        return None
+    try:
+        started = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    seconds = max(0, int((current - started).total_seconds()))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, rem_s = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m {rem_s:02d}s"
+    hours, rem_m = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours}h {rem_m:02d}m"
+    days, rem_h = divmod(hours, 24)
+    return f"{days}d {rem_h}h"
+
+
 def open_work(view, args, report):
     assignments, decisions = report["assignments"], report["decisions"]
     if not assignments and not decisions:
@@ -297,7 +323,9 @@ def open_work(view, args, report):
         view.line(f"Unassessed Assignments ({len(assignments)})", "bold cyan")
         for row in assignments:
             view.line(f"  {row['attempt_id']} | task {row['task_id']} | {row['role']}", "bold")
-            view.line(f"    {binding(row['agent'])} | {row['mode']} | {row['trust_level']}")
+            age = elapsed(row.get("created_at"))
+            suffix = f" | elapsed {age}" if age is not None else ""
+            view.line(f"    {binding(row['agent'])} | {row['mode']} | {row['trust_level']}{suffix}")
             if args.verbose:
                 view.line(f"    Worktree: {row['worktree'] or '-'} | Terminal: {row['terminal_id'] or '-'} | Created: {row['created_at']}")
     if decisions:

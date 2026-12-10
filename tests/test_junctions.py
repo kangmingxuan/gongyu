@@ -1,6 +1,7 @@
 import os
 import stat
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -59,6 +60,24 @@ class JunctionTests(HostCase):
         self.assertEqual(len(report["issues"]), 1)
         self.assertEqual(list(self.home.iterdir()), [])
 
+    @unittest.skipUnless(os.name == "nt", "requires the Windows junction fallback")
+    def test_missing_command_processor_rolls_back_apply(self):
+        with patch.dict(os.environ, {"SystemRoot": str(self.root)}), patch.object(paths, "can_create_symlinks", return_value=False):
+            result = self.call("apply", "--harnesses", "agy", "--runtime", "none", code=1)
+        self.assertIn("cmd.exe", str(result["issues"]))
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_missing_system_root_uses_default_and_quoted_paths_are_rejected(self):
+        target, link = self.root / "target", self.home / "link"
+        with patch.dict(os.environ), patch.object(Path, "is_file", return_value=True), patch("subprocess.run") as run:
+            os.environ.pop("SystemRoot", None)
+            paths.create_junction(link, target)
+            self.assertEqual(run.call_args.kwargs["executable"], str(Path(r"C:\Windows") / "System32/cmd.exe"))
+            for args in ((link.with_name('bad"link'), target), (link, target.with_name('bad"target'))):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    paths.create_junction(*args)
+            run.assert_called_once()
+
     def test_recognize_only_mount_points_and_request_nonrecursive_removal(self):
         target = self.home / "target"
         target.mkdir()
@@ -79,6 +98,7 @@ class JunctionTests(HostCase):
             info.st_reparse_tag = 0
             self.assertFalse(paths.is_directory_link(info))
             remove.assert_called_once_with(link)
+        self.put(self.root / "System32/cmd.exe", b"")
         with patch.dict(os.environ, {"SystemRoot": str(self.root)}), patch("subprocess.run") as run:
             paths.create_junction(link, target)
             self.assertIn('mklink /J "%GONGYU_LINK%" "%GONGYU_TARGET%"', run.call_args.args[0])

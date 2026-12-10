@@ -147,10 +147,10 @@ def parse_agent_model_spec(raw: str) -> tuple[str, str, str | None] | None:
         return None
     model = m_rest.group(1).strip()
     effort_raw = m_rest.group(2).strip() if m_rest.group(2) is not None else None
-    if not model:
+    if not re.fullmatch(r"[\w./:@+-]+(?: [\w./:@+-]+)*", model):
         return None
     if effort_raw is not None:
-        if not effort_raw:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", effort_raw):
             return None
         effort = effort_raw.lower()
     else:

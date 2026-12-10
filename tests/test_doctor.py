@@ -7,7 +7,7 @@ from contextlib import closing, redirect_stdout
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
-from gongyu import assets, doctor, herdr
+from gongyu import __version__, assets, doctor, herdr
 from gongyu.cli import main
 
 
@@ -28,6 +28,20 @@ class DoctorTests(HostCase):
                     self.assertEqual(report["primary_launch_command"], command + (suffix if effort else ""))
         self.put(".agents/local/tech-lead.md", OVERLAY.replace("assigned", "retired"))
         self.assertIsNone(self.call("doctor")["primary_launch_command"])
+
+    def test_primary_bindings_accept_safe_identifiers_and_reject_shell_metacharacters(self):
+        for token in ('"', "'", "&", ";", "$", "|", "%", "!", "^"):
+            for binding in (f"`model{token}name`", f"`example` (`effort{token}name`)"):
+                with self.subTest(binding=binding):
+                    self.put(".agents/local/tech-lead.md", OVERLAY.replace("`example`", binding))
+                    result = self.call("doctor", "--strict", code=1)
+                    self.assertEqual(result["overlay"]["status"], "incomplete-bindings")
+                    self.assertIsNone(result["primary_launch_command"])
+        binding = "`vendor/model-1.0:tag@a+b preview` (`EXTRA_HIGH`)"
+        self.put(".agents/local/tech-lead.md", OVERLAY.replace("`example`", binding))
+        self.assertEqual(self.call("doctor")["primary_launch_command"],
+                         'codex --no-daemon -p tech-lead -m "vendor/model-1.0:tag@a+b preview"'
+                         ' -c model_reasoning_effort="extra_high"')
 
     def test_herdr_session_hint_is_nonblocking_and_ledger_diagnostics_are_readonly(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
@@ -61,8 +75,12 @@ class DoctorTests(HostCase):
 
     def test_v06_assigned_installation_without_dynamic_files_reuses_agy_skill_link(self):
         self.which.side_effect = lambda name: name
-        self.put(".agents/local/tech-lead.md", OVERLAY.replace("codex", "agy"))
-        self.call("apply", "--harnesses", "agy", "--runtime", "none")
+        overlay = self.put(".agents/local/tech-lead.md", OVERLAY.replace("codex", "agy"))
+        read = assets.read
+        older = {asset: read(asset) + b"\nPrevious release fixture.\n" for asset in
+                 ("roles/tech-lead.md", "skills/dispatch-brief/SKILL.md")}
+        with patch.object(assets, "read", side_effect=lambda asset: older[asset] if asset in older else read(asset)):
+            self.call("apply", "--harnesses", "agy", "--runtime", "none")
         record = self.home / ".agents/gongyu.json"
         self.put(record, json.dumps({**json.loads(record.read_bytes()), "gongyu_version": "0.6.2"}))
         link = self.home / ".gemini/config/skills/dispatch-brief"
@@ -70,12 +88,21 @@ class DoctorTests(HostCase):
         before = link.lstat()
         for name in ("matrix.md", "ledger.db"):
             (self.home / ".agents/local" / name).unlink()
-        result = self.call("doctor", "--strict")
+        result = self.call("doctor", "--strict", code=1)
+        self.assertEqual(result["summary"]["state"], "needs-apply")
+        self.assertEqual({a["group"] for a in result["actions"] if a["status"] == "update"}, {"core", "role", "scope"})
         self.assertEqual(result["ledger"], dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0))
         self.assertEqual(result["primary_launch_command"], 'agy --agent tech-lead --model "example"')
-        self.call("apply")
+        self.assertIn("--update-core", str(self.call("apply", "--check", code=1)["issues"]))
+        self.call("apply", "--update-core")
         self.assertTrue(os.path.samestat(before, link.lstat()))
-        self.call("doctor", "--strict")
+        self.assertEqual(overlay.read_bytes(), OVERLAY.replace("codex", "agy").encode())
+        self.assertEqual(json.loads(record.read_bytes())["gongyu_version"], __version__)
+        result = self.call("doctor", "--strict")
+        self.assertEqual(result["summary"]["state"], "converged")
+        self.assertTrue(result["ledger"]["valid"])
+        self.assertGreater(result["ledger"]["matrix_bytes"], 0)
+        self.call("apply", "--check")
         self.call("uninstall")
         self.assertFalse(os.path.lexists(link))
 

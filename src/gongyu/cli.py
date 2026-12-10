@@ -57,7 +57,7 @@ def ledger_parser(commands):
     assess.add_argument("--guardrail-breach", action="store_true")
     decide.add_argument("--action", choices=ledger.ACTIONS, required=True)
     decide.add_argument("--reason", required=True)
-    decide.add_argument("--actor", choices=("owner", "tech-lead"), default="owner")
+    decide.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead")
     for name in ("target", "expires-at", "evidence-ids"):
         decide.add_argument("--" + name)
     matrix.add_argument("--role")
@@ -212,6 +212,13 @@ def main(argv=None):
         if args is None:
             value_flags = {"--home", "--codex-home", "--copilot-home", "--herdr-app-home", "--herdr-core-home",
                            "--manuals", "--harnesses", "--runtime"}
+            if cmd == "ledger":
+                value_flags.update({"--attempt-id", "--role", "--harness", "--model", "--route", "--effort", "--task-id",
+                                    "--complexity", "--mode", "--trust-level", "--harness-version", "--capabilities",
+                                    "--brief", "--reason", "--terminal-id", "--worktree", "--outcome", "--assessor",
+                                    "--evidence", "--target-rev", "--lesson", "--true-catches", "--false-positives",
+                                    "--rework", "--scope-clean", "--elapsed-s", "--supersedes", "--action", "--actor",
+                                    "--target", "--expires-at", "--evidence-ids"})
             for index, token in enumerate(argv):
                 if token == "--":
                     break

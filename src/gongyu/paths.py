@@ -228,10 +228,15 @@ class Homes:
                 raise ValueError(f"--{key.replace('_', '-')} requires a directory path")
         env = {} if args.home is not None else os.environ
         raw_home = args.home if args.home is not None else str(Path.home())
-        home = absolute(raw_home, tilde=Path.home() if Path(raw_home).parts[:1] == ("~",) else None)
+        try:
+            home = absolute(raw_home, tilde=Path.home() if Path(raw_home).parts[:1] == ("~",) else None)
+        except ValueError as exc:
+            label = "--home" if args.home is not None else "HOME"
+            raise ValueError(f"{label}: {exc}") from exc
         errors = []
 
-        def custom(owner, flag, variable, default, env_child=None):
+        def custom(owner, option, variable, default, env_child=None):
+            flag = getattr(args, option, None)
             raw = flag
             if raw is None and variable is not None:
                 raw = env.get(variable)
@@ -244,15 +249,15 @@ class Homes:
                 return selected / env_child if flag is None and env_child else selected
             except ValueError as exc:
                 if flag is not None:
-                    raise
+                    raise ValueError(f"--{option.replace('_', '-')}: {exc}") from exc
                 errors.append((owner, f"Invalid {variable}: {exc}"))
                 return default
 
-        codex = custom("codex", args.codex_home, "CODEX_HOME", home / ".codex")
-        copilot = custom("copilot", args.copilot_home, "COPILOT_HOME", home / ".copilot")
-        app = custom("herdr", getattr(args, "herdr_app_home", None), "HERDR_APP_HOME", home / ".config/herdr-app")
+        codex = custom("codex", "codex_home", "CODEX_HOME", home / ".codex")
+        copilot = custom("copilot", "copilot_home", "COPILOT_HOME", home / ".copilot")
+        app = custom("herdr", "herdr_app_home", "HERDR_APP_HOME", home / ".config/herdr-app")
         config = home / ("AppData/Roaming" if os.name == "nt" else ".config")
-        core = custom("herdr", getattr(args, "herdr_core_home", None), "APPDATA" if os.name == "nt" else None,
+        core = custom("herdr", "herdr_core_home", "APPDATA" if os.name == "nt" else None,
                       config / "herdr-core", env_child="herdr-core")
         return cls(home, codex, copilot, core, app, errors)
 

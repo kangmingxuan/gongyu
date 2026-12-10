@@ -5,7 +5,7 @@ Gongyu separates portable engineering method from local control-plane mechanics 
 | Layer | Scope | What it provides |
 | --- | --- | --- |
 | **Layer 1 — Multi-Agent Orchestration Methodology** | Harness-agnostic engineering discipline | Self-aware Tech Lead coordination, capability-first and cross-family routing, isolated parallel execution, deterministic `Agent x Role` qualification, `Shadow Trials`, and tiered memory. |
-| **Layer 2 — Gongyu Control Plane** | Zero-dependency local CLI & runtime plumbing | Role compilation (`--agent tech-lead` / `codex -p tech-lead`) with zero global instruction edits, observable Herdr GUI (`herdr-app` + `hc`) worker terminals, and SQLite-backed routing state (`gongyu ledger`). |
+| **Layer 2 — Gongyu Control Plane** | Pure-Python local CLI & runtime plumbing | Role compilation (`--agent tech-lead` / `codex -p tech-lead`) with zero global instruction edits, observable Herdr GUI (`herdr-app` + `hc`) worker terminals, and SQLite-backed routing state (`gongyu ledger`). |
 
 ---
 

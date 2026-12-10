@@ -62,7 +62,7 @@ jobs:
 
       - name: Install build frontend and run full checks
         run: |
-          python3 -m pip install build
+          python3 -m pip install build rich
           python3 -B tests/test_hygiene.py
           python3 -B -m unittest discover -s tests -v
 
@@ -84,9 +84,9 @@ jobs:
               meta_name = next(n for n in zf.namelist() if n.endswith(".dist-info/METADATA"))
               meta = email.message_from_bytes(zf.read(meta_name))
               reqs = meta.get_all("Requires-Dist") or []
-              if reqs:
+              if reqs != ["rich>=13.7"]:
                   raise SystemExit(f"Unexpected runtime dependencies in wheel: {reqs}")
-          print(f"Verified zero runtime dependencies in {wheels[0].name}")
+          print(f"Verified runtime dependency allowlist in {wheels[0].name}")
           PY
           (cd "$RUNNER_TEMP/release-dist" && sha256sum gongyu-*.whl gongyu-*.tar.gz > SHA256SUMS.txt)
           cat "$RUNNER_TEMP/release-dist/SHA256SUMS.txt"

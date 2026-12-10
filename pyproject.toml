@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gongyu"
-version = "0.7.0"
+version = "0.7.1"
 description = "Cross-family multi-agent orchestration for Claude Code, Codex CLI, Copilot CLI, and Antigravity"
 readme = "README.md"
 license = "MIT"
@@ -34,7 +34,7 @@ classifiers = [
     "Topic :: Software Development :: Quality Assurance",
     "Typing :: Typed",
 ]
-dependencies = []
+dependencies = ["rich>=13.7"]
 
 [project.urls]
 Homepage = "https://github.com/kangmingxuan/gongyu"

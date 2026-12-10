@@ -66,7 +66,7 @@ class WheelTests(unittest.TestCase):
                     self.assertEqual(archive.read(prefix + key), (ROOT / key).read_bytes())
                 meta = email.message_from_bytes(archive.read(f"{distribution}.dist-info/METADATA"))
                 self.assertEqual(meta["Requires-Python"], ">=3.11")
-                self.assertIsNone(meta["Requires-Dist"])
+                self.assertEqual(meta.get_all("Requires-Dist"), ["rich>=13.7"])
                 self.assertIn("gongyu/py.typed", archive.namelist())
 
             environment = work / "venv"

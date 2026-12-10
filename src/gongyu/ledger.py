@@ -14,9 +14,12 @@ from itertools import islice
 from pathlib import Path
 
 from . import paths
+from .text import printable
 
 
 KEY = ("harness", "route", "model", "effort", "role")
+FLAGS = (("is_primary", "primary"), ("active", "open"), ("reverify", "reverify"),
+         ("cooldown", "cooldown"), ("owner_excluded", "excluded"))
 OUTCOMES = ("pass", "material_failure", "inconclusive")
 ACTIONS = ("promote-primary", "clear-primary", "retire", "retest", "approve-grant", "cooldown")
 MAX_BYTES = 6000
@@ -373,10 +376,9 @@ def render(rows):
     for row in rows:
         cells = []
         for key in ("role", "harness", "route", "model", "effort", "state"):
-            cell = " ".join(row[key].split())
+            cell = printable(" ".join(row[key].split()))
             cells.append((cell if len(cell) <= 48 else cell[:45] + "...").replace("|", "\\|"))
-        flags = [label for key, label in (("is_primary", "primary"), ("active", "open"), ("reverify", "reverify"),
-                 ("cooldown", "cooldown"), ("owner_excluded", "excluded")) if row[key]]
+        flags = [label for key, label in FLAGS if row[key]]
         line = "| " + " | ".join([*cells, ", ".join(flags)]) + " |\n"
         length = len(line.encode())
         if size + length <= MAX_BYTES - 160:

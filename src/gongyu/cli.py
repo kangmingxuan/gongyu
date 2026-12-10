@@ -14,83 +14,108 @@ from .scope import HARNESSES, Scope, UsageError, harness_list
 
 class Parser(argparse.ArgumentParser):
     def __init__(self, *args, **kwargs):
+        if sys.version_info >= (3, 14):
+            kwargs["color"] = False
         super().__init__(*args, allow_abbrev=False, **kwargs)
 
     def error(self, message):
         raise UsageError(message)
 
 
+def command(parsers, name, description, example):
+    return parsers.add_parser(name, help=description, description=description, epilog="Example: gongyu " + example)
+
+
+def output_options(parser, *, verbose=False):
+    parser.add_argument("--json", action="store_true", help="Write a UTF-8 JSON report.")
+    parser.add_argument("--color", choices=("auto", "always", "never"), default="auto",
+                        help="Select terminal styling (default: auto). NO_COLOR disables styling.")
+    if verbose:
+        parser.add_argument("-v", "--verbose", action="store_true", help="Show full paths and individual records.")
+
+
 def ledger_parser(commands):
-    root = commands.add_parser("ledger", help="Record assignments and manage the local routing matrix.")
+    root = command(commands, "ledger", "Record assignments and manage the local routing matrix.", "ledger matrix")
     subs = root.add_subparsers(dest="ledger_command", required=True)
-    assign = subs.add_parser("assign", help="Record an assignment or replay its attempt ID.")
-    assess = subs.add_parser("assess", help="Record assessment evidence for an assignment.")
-    decide = subs.add_parser("decide", help="Record a routing decision.")
-    matrix = subs.add_parser("matrix", help="Refresh and show the routing matrix.")
-    opened = subs.add_parser("open", help="Show unassessed assignments and active grants and cooldowns.")
+    assign = command(subs, "assign", "Record an assignment or replay its attempt ID.",
+                     "ledger assign --task-id docs-1 --role reviewer --harness codex --model example")
+    assess = command(subs, "assess", "Record assessment evidence for an assignment.",
+                     "ledger assess --attempt-id ATTEMPT --outcome pass")
+    decide = command(subs, "decide", "Record a routing decision.",
+                     "ledger decide --attempt-id ATTEMPT --action retire --reason 'Repeated failures'")
+    matrix = command(subs, "matrix", "Refresh and show the routing matrix.", "ledger matrix --role reviewer")
+    opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns.", "ledger open -v")
     for sub in (assign, assess, decide, matrix, opened):
-        sub.add_argument("--home", metavar="DIR")
-        sub.add_argument("--json", action="store_true")
+        sub.add_argument("--home", metavar="DIR", help="Use the ledger under DIR/.agents/local (default: user home).")
+        output_options(sub, verbose=sub is opened)
     for sub in (assign, decide):
-        sub.add_argument("--attempt-id")
-        sub.add_argument("--role", required=sub is assign)
-        sub.add_argument("--harness", choices=HARNESSES, required=sub is assign)
-        sub.add_argument("--model", required=sub is assign)
-        sub.add_argument("--route", default="default" if sub is assign else None)
-        sub.add_argument("--effort", default="")
-    assign.add_argument("--task-id", required=True)
-    assign.add_argument("--complexity", choices=("low", "med", "high"), default="med")
-    assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"), default="primary")
-    assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"), default="trusted")
-    for name in ("harness-version", "capabilities", "brief", "reason", "terminal-id", "worktree"):
-        assign.add_argument("--" + name, default="")
-    assess.add_argument("--attempt-id", required=True)
-    assess.add_argument("--outcome", choices=ledger.OUTCOMES, required=True)
-    assess.add_argument("--assessor", default="tech-lead")
-    for name in ("reason", "evidence", "target-rev", "lesson"):
-        assess.add_argument("--" + name, default="")
-    for name in ("true-catches", "false-positives", "rework"):
-        assess.add_argument("--" + name, type=int, default=0)
-    assess.add_argument("--scope-clean", choices=("true", "false"))
-    assess.add_argument("--elapsed-s", type=float)
-    assess.add_argument("--supersedes", type=int)
-    assess.add_argument("--guardrail-breach", action="store_true")
-    decide.add_argument("--action", choices=ledger.ACTIONS, required=True)
-    decide.add_argument("--reason", required=True)
-    decide.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead")
-    for name in ("target", "expires-at", "evidence-ids"):
-        decide.add_argument("--" + name)
-    matrix.add_argument("--role")
+        sub.add_argument("--attempt-id", help="Create or replay this ID (default: generate one)." if sub is assign
+                         else "Use the binding from this existing assignment.")
+        sub.add_argument("--role", required=sub is assign, help="Role in the agent binding.")
+        sub.add_argument("--harness", choices=HARNESSES, required=sub is assign, help="CLI in the agent binding.")
+        sub.add_argument("--model", required=sub is assign, help="Exact model ID in the agent binding.")
+        sub.add_argument("--route", default="default" if sub is assign else None, help="Provider route (default: default or the attempt's route).")
+        sub.add_argument("--effort", default="", help="Reasoning effort for the binding (default: unspecified).")
+    assign.add_argument("--task-id", required=True, help="Required task identifier, shared across retries.")
+    assign.add_argument("--complexity", choices=("low", "med", "high"), default="med", help="Task complexity (default: med).")
+    assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"), default="primary",
+                        help="Assignment mode (default: primary).")
+    assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"), default="trusted",
+                        help="Trust level of task input (default: trusted).")
+    for name, help_text in (("harness-version", "Observed CLI version."), ("capabilities", "Required capabilities."),
+                            ("brief", "Assignment brief reference."), ("reason", "Reason for this assignment."),
+                            ("terminal-id", "Worker terminal ID."), ("worktree", "Worker checkout path.")):
+        assign.add_argument("--" + name, default="", help=help_text)
+    assess.add_argument("--attempt-id", required=True, help="Required ID from the assignment receipt.")
+    assess.add_argument("--outcome", choices=ledger.OUTCOMES, required=True, help="Required assessment result.")
+    assess.add_argument("--assessor", default="tech-lead", help="Who assessed the work (default: tech-lead).")
+    for name, help_text in (("reason", "Reason for this outcome."), ("evidence", "Supporting evidence reference."),
+                            ("target-rev", "Revision assessed."), ("lesson", "Lesson to retain (up to 160 characters).")):
+        assess.add_argument("--" + name, default="", help=help_text)
+    for name, label in (("true-catches", "Confirmed findings"), ("false-positives", "Incorrect findings"), ("rework", "Rework count")):
+        assess.add_argument("--" + name, type=int, default=0, help=label + " (nonnegative, default: 0).")
+    assess.add_argument("--scope-clean", choices=("true", "false"), help="Whether work stayed within scope (default: unknown).")
+    assess.add_argument("--elapsed-s", type=float, help="Elapsed time in seconds (nonnegative).")
+    assess.add_argument("--supersedes", type=int, help="Previous assessment ID for the same task and binding.")
+    assess.add_argument("--guardrail-breach", action="store_true", help="Record a breach and retire the binding.")
+    decide.add_argument("--action", choices=ledger.ACTIONS, required=True, help="Required routing or grant decision.")
+    decide.add_argument("--reason", required=True, help="Required reason for this decision.")
+    decide.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead", help="Decision maker (grants require owner).")
+    decide.add_argument("--target", help="Exact grant target (required for approve-grant).")
+    decide.add_argument("--expires-at", help="ISO 8601 expiry for a grant or cooldown (default time zone: UTC).")
+    decide.add_argument("--evidence-ids", help="Comma-separated assessment IDs supporting the decision.")
+    matrix.add_argument("--role", help="Show one role while refreshing the full snapshot (default: all roles).")
 
 
 def make_parser():
-    parser = Parser(prog="gongyu", description="Install, inspect, and remove Tech Lead roles.")
+    parser = Parser(prog="gongyu", description="Install Tech Lead roles and track local routing decisions.",
+                    epilog="Example: gongyu show docs/setup.md")
     parser.add_argument("-V", "--version", action="version", version=f"gongyu {__version__}")
     commands = parser.add_subparsers(dest="command")
-    diag = commands.add_parser("doctor", help="Inspect the host and report convergence.")
-    install = commands.add_parser("apply", help="Plan or apply the selected installation.")
-    remove = commands.add_parser("uninstall", help="Remove verified Gongyu files and links.")
-    show = commands.add_parser("show", help="List or print packaged assets.")
+    diag = command(commands, "doctor", "Inspect the host and report convergence.", "doctor --strict")
+    install = command(commands, "apply", "Plan or apply the selected installation.", "apply --dry-run")
+    remove = command(commands, "uninstall", "Remove verified Gongyu files and links.", "uninstall --dry-run")
+    show = command(commands, "show", "List or print packaged assets.", "show docs/setup.md")
     for sub in (diag, install, remove, show):
-        sub.add_argument("--json", action="store_true", help="Write a UTF-8 JSON report.")
+        output_options(sub, verbose=sub is not show)
     for sub in (diag, install):
         sub.add_argument("--harnesses", type=harness_list, metavar="LIST", help="all or comma-separated harness names")
-        sub.add_argument("--runtime", choices=("herdr", "none"))
+        sub.add_argument("--runtime", choices=("herdr", "none"), help="Select the runtime (default: saved scope or PATH).")
     for sub in (diag, install, remove):
         sub.add_argument("--home", metavar="DIR", help="Use this home and ignore ambient harness homes.")
-        sub.add_argument("--codex-home", metavar="DIR")
-        sub.add_argument("--copilot-home", metavar="ABS_DIR")
-    diag.add_argument("--herdr-core-home", metavar="DIR")
-    diag.add_argument("--herdr-app-home", metavar="DIR")
+        sub.add_argument("--codex-home", metavar="DIR", help="Override CODEX_HOME (usual default: ~/.codex).")
+        sub.add_argument("--copilot-home", metavar="ABS_DIR", help="Override COPILOT_HOME with an absolute path (usual default: ~/.copilot).")
+    diag.add_argument("--herdr-core-home", metavar="DIR", help="Inspect this Herdr Core configuration directory.")
+    diag.add_argument("--herdr-app-home", metavar="DIR", help="Inspect this Herdr GUI configuration directory.")
     diag.add_argument("--strict", action="store_true", help="Return exit code 1 unless converged.")
     diag.add_argument("--probe-versions", action="store_true", help="Run bounded CLI version probes.")
-    install.add_argument("--manuals", choices=("generate", "existing"))
+    install.add_argument("--manuals", choices=("generate", "existing"), help="Select the manual source (requires Herdr, default: saved mode or generate).")
     install.add_argument("--update-core", action="store_true", help="Update upstream files and regenerate selected manuals.")
     mode = install.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Check the plan without writing.")
     mode.add_argument("--check", action="store_true", help="Return exit code 1 for pending writes or conflicts.")
     remove.add_argument("--dry-run", action="store_true", help="Preview removals without changing the home.")
-    show.add_argument("asset", metavar="ASSET", nargs="?")
+    show.add_argument("asset", metavar="ASSET", nargs="?", help="Exact asset ID (omit to list the catalog).")
     ledger_parser(commands)
     return parser
 
@@ -101,7 +126,7 @@ def run(args):
         try:
             home = absolute(raw, tilde=Path.home() if Path(raw).parts[:1] == ("~",) else None)
         except ValueError as exc:
-            raise UsageError(str(exc)) from exc
+            raise UsageError(f"--home: {exc}") from exc
         return 0, ledger.run(home, args)
     if args.command == "show":
         if args.asset is not None:
@@ -144,64 +169,26 @@ def run(args):
                   "issues": plan.issues, "summary": {"mode": mode, "planned_writes": pending}}
 
 
-def human(report):
-    if "error" in report:
-        print(report["error"], file=sys.stderr)
-    elif "content" in report:
-        sys.stdout.write(report["content"])
-    elif "assets" in report:
-        for asset in report["assets"]:
-            print(f"{asset['id']}  {asset['description']}")
-    elif report["command"] == "ledger":
-        if "markdown" in report:
-            sys.stdout.write(report["markdown"])
-        else:
-            for key, value in report.items():
-                if key not in ("schema_version", "command", "version", "exit_code"):
-                    print(f"{key}: {json.dumps(value, ensure_ascii=False)}")
-    else:
-        if "selection" in report:
-            selection = report["selection"]
-            print(f"Harnesses: {', '.join(selection['harnesses']) or '(none)'} | Runtime: {selection['runtime']}")
-        if report["command"] == "doctor":
-            print(f"State: {report['summary']['state']}")
-            host = report["host"]
-            print(f"Host: {host['os']} {host['arch']} | Python {host['python']}")
-            if host["os"] == "Windows":
-                print(f"Windows Developer Mode: {host['windows_developer_mode']}")
-            for key, origin in selection["origin"].items():
-                print(f"{key} ({origin}): {selection[key]}")
-            print(f"Overlay: {report['overlay']['status']}  {report['overlay']['path']}")
-            if report["primary_launch_command"]:
-                print(f"Launch: {report['primary_launch_command']}")
-            if selection["runtime"] == "herdr" and not report["runtime_session"]["in_herdr_session"]:
-                print("Hint: Open a Herdr terminal for dispatch (HC_TERMINAL_ID is unset).")
-            for name, info in report["clis"].items():
-                print(f"{name}: {info['path'] or 'missing'} {info.get('version') or info.get('version_error', '')}".rstrip())
-        elif report["command"] == "uninstall":
-            print(f"{report['summary']['mode']}: {report['summary']['planned_removals']} planned removals")
-        else:
-            print(f"{report['summary']['mode']}: {report['summary']['planned_writes']} planned writes")
-        for row in report["actions"]:
-            print(f"[{row['status']}] {row['group']}  {row['path']}")
-        for issue in report["issues"]:
-            print(f"[issue] {issue}")
-
-
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8")
+            if stream.isatty():
+                stream.reconfigure(errors="backslashreplace")
+            else:
+                stream.reconfigure(encoding="utf-8", newline="")
     parser = make_parser()
     if not argv:
-        parser.print_help()
+        from . import ui
+        ui.overview(ui.Display(sys.stdout))
         return 0
     cmd = argv[0] if argv[0] in ("doctor", "apply", "uninstall", "show", "ledger") else None
     json_output = False
     fallback_dry_run = False
     args = None
     try:
+        if argv == ["ledger"]:
+            raise UsageError("Select a ledger command: assign, assess, decide, matrix, or open.")
         args = parser.parse_args(argv)
         if args.command is None:
             raise UsageError("Select doctor, apply, uninstall, show, or ledger")
@@ -211,7 +198,7 @@ def main(argv=None):
     except (UsageError, assets.UnknownAsset) as exc:
         if args is None:
             value_flags = {"--home", "--codex-home", "--copilot-home", "--herdr-app-home", "--herdr-core-home",
-                           "--manuals", "--harnesses", "--runtime"}
+                           "--manuals", "--harnesses", "--runtime", "--color"}
             if cmd == "ledger":
                 value_flags.update({"--attempt-id", "--role", "--harness", "--model", "--route", "--effort", "--task-id",
                                     "--complexity", "--mode", "--trust-level", "--harness-version", "--capabilities",
@@ -240,9 +227,16 @@ def main(argv=None):
     if json_output:
         output = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
         if hasattr(sys.stdout, "buffer"):
-            sys.stdout.buffer.write(output.encode("utf-8"))
+            sys.stdout.buffer.write(output.encode("utf-8", "backslashreplace"))
         else:
-            sys.stdout.write(output)
+            try:
+                sys.stdout.write(output)
+            except UnicodeEncodeError:
+                sys.stdout.write(json.dumps(report, ensure_ascii=True, indent=2) + "\n")
     else:
-        human(report)
+        from . import ui
+        if "error" in report:
+            ui.error(report["error"], cmd, argv[1:2])
+        else:
+            ui.render(args, report, sys.stdout)
     return code

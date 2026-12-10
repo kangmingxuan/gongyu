@@ -17,7 +17,7 @@
   <a href="https://github.com/kangmingxuan/gongyu/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kangmingxuan/gongyu/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/kangmingxuan/gongyu/releases"><img alt="Release" src="https://img.shields.io/github/v/release/kangmingxuan/gongyu?color=10b981"></a>
   <a href="pyproject.toml"><img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776ab"></a>
-  <a href="pyproject.toml"><img alt="Zero Dependencies" src="https://img.shields.io/badge/dependencies-zero-10b981"></a>
+  <a href="pyproject.toml"><img alt="Pure Python" src="https://img.shields.io/badge/pure--python-rich-10b981"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-64748b"></a>
 </p>
 
@@ -34,7 +34,7 @@ A single coding agent writes code, checks only its own assumptions, and declares
 | **Capabilities & routing** | Fails or punts manual steps when one CLI lacks a browser or MCP | **Capability-first routing** across harnesses + SQLite-backed `Agent x Role` qualification (`ledger.db` -> `matrix.md`) |
 | **Parallelism** | Ad-hoc background tasks or broken hybrid merges | Contract-first isolated `git worktree` checkouts, `Shadow Trials`, and **no Frankenstein code merges** |
 | **Safety & control** | Blanket auto-approve or constant prompt fatigue | **Two-Tier Red Lines**, **One-Way Authority** prompt inspection in Herdr GUI, and untrusted-input taint gates |
-| **Global footprint** | Edits global `AGENTS.md` / `CLAUDE.md` for every chat | Zero global intrusion, zero runtime dependencies, Windows NTFS Junction fallback out of the box |
+| **Global footprint** | Edits global `AGENTS.md` / `CLAUDE.md` for every chat | Preserves global instructions. Pure-Python CLI with lazy-loaded Rich output and Windows NTFS junction support. |
 
 ```mermaid
 flowchart LR
@@ -78,6 +78,8 @@ gongyu doctor --strict      # Confirm convergence and print your Launch command
 ---
 
 ## CLI Reference
+
+Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, or `ledger open` for full records and paths. Each command that accepts `--json` also accepts `--color auto|always|never`. A nonempty `NO_COLOR` selects plain output. Redirect `show ASSET` to read the original file or `ledger matrix` to read the Markdown snapshot. An explicit `ledger matrix --color=always` selects the table in a pipe, with no ANSI escapes.
 
 | Command | Purpose |
 | --- | --- |

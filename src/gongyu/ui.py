@@ -291,10 +291,10 @@ def binding(row):
 
 
 def elapsed(timestamp, now=None):
-    if not timestamp:
+    if not isinstance(timestamp, str) or not any(sep in timestamp for sep in ("T", "t", " ")):
         return None
     try:
-        started = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        started = datetime.fromisoformat(timestamp)
     except ValueError:
         return None
     if started.tzinfo is None:

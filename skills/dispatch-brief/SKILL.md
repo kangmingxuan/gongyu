@@ -39,5 +39,5 @@ Select the worker using static capabilities in `~/.agents/local/tech-lead.md` an
 ## Pre-submit & post-run check
 
 - Review the brief against this checklist and run `gongyu ledger assign` before launching the worker.
-- After launching a long-running worker on a harness with a cancellable timer, optionally arm one 5–8 minute check-in watchdog (auto-cancelled on callback) so silent stalls or prompts are caught with `hc read` and surfaced to the human.
+- After launching a long-running worker on a harness with a cancellable timer, you may optionally arm a 5–8 minute check-in watchdog so silent stalls or prompts are caught with `hc read` and surfaced to the human; keep coverage active across `progress:` heartbeats and unrelated worker messages (re-arming if needed), and cancel only when the matching attempt reports done or blocked.
 - On completion, read back the result file, run `git status --porcelain` in the worker's checkout to verify clean read-only state or exact writer scope compliance (`--scope-clean true|false`), record the outcome with `gongyu ledger assess`, and post a brief stage update to the human before starting the next wave.

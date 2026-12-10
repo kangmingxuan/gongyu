@@ -231,7 +231,8 @@ class Homes:
         try:
             home = absolute(raw_home, tilde=Path.home() if Path(raw_home).parts[:1] == ("~",) else None)
         except ValueError as exc:
-            raise ValueError(f"--home: {exc}") from exc
+            label = "--home" if args.home is not None else "HOME"
+            raise ValueError(f"{label}: {exc}") from exc
         errors = []
 
         def custom(owner, option, variable, default, env_child=None):

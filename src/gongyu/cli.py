@@ -126,7 +126,8 @@ def run(args):
         try:
             home = absolute(raw, tilde=Path.home() if Path(raw).parts[:1] == ("~",) else None)
         except ValueError as exc:
-            raise UsageError(f"--home: {exc}") from exc
+            label = "--home" if args.home is not None else "HOME"
+            raise UsageError(f"{label}: {exc}") from exc
         return 0, ledger.run(home, args)
     if args.command == "show":
         if args.asset is not None:

@@ -41,7 +41,7 @@ class UITests(HostCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, NO_COLOR="", FORCE_COLOR="", TERM="xterm-256color",
-                                     COLUMNS="120", HC_TERMINAL_ID=""))
+                                     COLUMNS="200", HC_TERMINAL_ID=""))
 
     def output(self, *args, stream=None, code=0):
         out = Terminal() if stream is None else stream
@@ -115,6 +115,12 @@ class UITests(HostCase):
     def test_payloads_help_and_version_never_load_rich(self):
         script = """
 import sys
+class BlockRich:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'rich' or fullname.startswith('rich.'):
+            raise AssertionError(f'unexpected rich import: {fullname}')
+        return None
+sys.meta_path.insert(0, BlockRich())
 from gongyu.cli import main
 try:
     rc = main(sys.argv[1:])
@@ -259,14 +265,16 @@ assert 'rich' not in sys.modules
             self.assertNotIn("\x1b", out)
             self.assertIn("State: fresh", out)
             self.assertEqual(self.output("show", "docs/setup.md"), assets.read("docs/setup.md").decode())
-        model = "[bold]example-\u03a9\u4e2d\x1b[2J\nrow"
+        model = "[/][bold]example-\u03a9\u4e2d\x1b[2J\nrow"
         for stream in (Terminal, AsciiTerminal):
             args = ["--role", "review", "--harness", "codex", "--model", model, "--task-id", "t"]
             receipt = self.output("ledger", "assign", "--home", self.home, *args, stream=stream())
-            self.assertIn("[bold]example-", receipt)
+            self.assertIn("[/][bold]example-", receipt)
             self.assertIn("\\x1b[2J\\nrow", receipt)
             self.assertNotIn("\x1b[2J", receipt)
             self.assertIn("\u03a9\u4e2d" if stream is Terminal else "\\u03a9\\u4e2d", receipt)
+            table = SGR.sub("", self.output("ledger", "matrix", "--home", self.home, stream=stream()))
+            self.assertIn("[/][bold]example-", table)
         data = self.output("ledger", "open", "--home", self.home, "--json", stream=AsciiTerminal())
         self.assertEqual(json.loads(data)["assignments"][0]["agent"]["model"], model)
         raw = self.output("ledger", "matrix", "--home", self.home, stream=io.StringIO())

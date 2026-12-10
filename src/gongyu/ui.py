@@ -93,9 +93,9 @@ class Display:
                 table.add_row(*(self.text(v) if isinstance(v, str) else v for v in row))
             return table
 
-        lines = ([headers] if headers else []) + rows
-        widths = [max(len(str(v)) for v in column) for column in zip(*lines)]
-        return "\n".join("  ".join(printable(v).ljust(w) for v, w in zip(row, widths)).rstrip() for row in lines)
+        lines = [[printable(v) for v in row] for row in ([headers] if headers else []) + rows]
+        widths = [max(len(v) for v in column) for column in zip(*lines)]
+        return "\n".join("  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in lines)
 
     def panel(self, title, blocks, style, subtitle=""):
         if self.console:
@@ -240,7 +240,10 @@ def doctor(view, args, report):
     elif state != "converged" or health == "missing":
         hint = follow(args, "apply --dry-run")
         if args.herdr_core_home or args.herdr_app_home:
-            hint = "Confirm the effective Herdr homes for apply, then preview with " + hint
+            if hint.startswith("Run "):
+                hint = "Confirm the effective Herdr homes for apply. " + hint
+            else:
+                hint = "Confirm the effective Herdr homes for apply, then preview with " + hint
     elif health == "invalid":
         hint = "Inspect the invalid ledger before recording new work."
     elif not ledger["matrix_bytes"]:
@@ -376,7 +379,8 @@ def changes(view, args, report):
                 next_command = "apply" if mode == "dry-run" else "apply --dry-run"
             hint = follow(args, next_command)
         else:
-            result = f"Applied {pending} changes" if pending else "No changes needed"
+            unit = "change" if pending == 1 else "changes"
+            result = f"Applied {pending} {unit}" if pending else "No changes needed"
             hint = follow(args, "doctor --strict")
             if any(a["group"] == "overlay" and a["status"] == "create" for a in actions):
                 hint = "Complete the Primary Tech Lead binding in the new overlay, then repeat apply with the same options."
@@ -384,7 +388,9 @@ def changes(view, args, report):
         result = f"Uninstall preview | Plan: {counts['remove']} to remove, {counts['skip']} to keep."
         hint = follow(args, "uninstall") if counts["remove"] else "No removal is needed."
     else:
-        result = f"Removed {counts['remove']} entries"
+        removed = counts["remove"]
+        unit = "entry" if removed == 1 else "entries"
+        result = f"Removed {removed} {unit}"
         hint = follow(args, "uninstall --dry-run")
     view.line(result, "bold red" if failed else "bold")
     if not applying:

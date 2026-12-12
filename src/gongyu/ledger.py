@@ -158,9 +158,12 @@ def validate_database(db):
         db.execute(f"SELECT 1 FROM {table} LIMIT 0")
 
 
+ACTIVE_DECISIONS = "action IN ('approve-grant','cooldown') AND (expires_at IS NULL OR expires_at>?)"
+
+
 def diagnostics(local):
     path = local / "ledger.db"
-    result = dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0)
+    result = dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0, active_decisions=0)
     try:
         result["exists"] = paths.regular(path) is not None
         matrix = paths.regular(local / "matrix.md")
@@ -169,12 +172,14 @@ def diagnostics(local):
             with read_database(path) as db:
                 result["open_attempts"] = db.execute("SELECT COUNT(*) FROM assignments a WHERE NOT EXISTS "
                     "(SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)").fetchone()[0]
+                result["active_decisions"] = db.execute(
+                    f"SELECT COUNT(*) FROM decisions WHERE {ACTIVE_DECISIONS}", (timestamp(now()),)).fetchone()[0]
                 check = db.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":
                     raise ValueError(check)
                 result["valid"] = True
     except (OSError, sqlite3.Error, ValueError) as exc:
-        result.update(valid=False, open_attempts=0, error=str(exc).split("\n", 1)[0][:256])
+        result.update(valid=False, open_attempts=0, active_decisions=0, error=str(exc).split("\n", 1)[0][:256])
     return result
 
 
@@ -448,9 +453,9 @@ def open_items(db, at):
         item = dict(row)
         item["agent"] = {key: item.pop(key) for key in KEY if key != "role"}
         assignments.append(item)
-    active = db.execute("""SELECT d.*, e.created_at, r.harness, r.route, r.model, r.effort, r.role
+    active = db.execute(f"""SELECT d.*, e.created_at, r.harness, r.route, r.model, r.effort, r.role
         FROM decisions d JOIN events e ON e.id=d.id LEFT JOIN role_states r ON r.id=e.role_id
-        WHERE action IN ('approve-grant','cooldown') AND (expires_at IS NULL OR expires_at>?) ORDER BY d.id""", (at,))
+        WHERE {ACTIVE_DECISIONS} ORDER BY d.id""", (at,))
     return {"assignments": assignments, "decisions": list(map(dict, active))}
 
 

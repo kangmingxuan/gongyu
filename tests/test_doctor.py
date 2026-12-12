@@ -5,7 +5,7 @@ import sqlite3
 import shlex
 import subprocess
 from contextlib import closing, redirect_stdout
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -15,6 +15,11 @@ from gongyu.cli import main
 
 
 class DoctorTests(HostCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(Path, "home", return_value=self.home))
+        self.enterContext(patch.dict(os.environ, CODEX_HOME="", COPILOT_HOME=""))
+
     def test_launch_commands_resolve_matching_effort_and_eligible_status(self):
         self.which.side_effect = lambda name: name
         commands = {"claude": ('claude --agent tech-lead --model "example"', ' --effort "high"'),
@@ -76,7 +81,8 @@ class DoctorTests(HostCase):
             with self.subTest(harness=harness):
                 custom = home / "Owner's config"
                 homes = SimpleNamespace(home=home, codex=custom, copilot=custom)
-                with patch.object(doctor, "os", SimpleNamespace(name="nt")):
+                with (patch.object(doctor, "os", SimpleNamespace(name="nt", environ={})),
+                      patch.object(Path, "home", return_value=home)):
                     command = doctor.launch_command((harness, "example", "high"), homes)
                 self.assertTrue(command.startswith(
                     f"$env:{harness.upper()}_HOME='D:\\Home\\Owner''s config'; {harness} "))
@@ -90,11 +96,11 @@ class DoctorTests(HostCase):
             result = self.call("doctor", "--strict")
             self.assertEqual(result["runtime_session"], dict(in_herdr_session=False, terminal_id=None))
             self.assertEqual(result["ledger"], dict(exists=True, valid=True, open_attempts=0,
-                             matrix_bytes=(local / "matrix.md").stat().st_size))
+                             matrix_bytes=(local / "matrix.md").stat().st_size, active_decisions=0))
             out = io.StringIO()
             with redirect_stdout(out):
                 self.assertEqual(main(["doctor", "--strict", "--home", str(self.home)]), 0)
-            self.assertIn("HC_TERMINAL_ID", out.getvalue())
+            self.assertIn("No terminal ID reported", out.getvalue())
             self.assertIn('Launch: codex --no-daemon -p tech-lead -m "example"', out.getvalue())
         with patch.dict(os.environ, {"HC_TERMINAL_ID": "t42"}):
             self.assertEqual(self.call("doctor")["runtime_session"], dict(in_herdr_session=True, terminal_id="t42"))
@@ -136,7 +142,8 @@ class DoctorTests(HostCase):
         result = self.call("doctor", "--strict", code=1)
         self.assertEqual(result["summary"]["state"], "needs-apply")
         self.assertEqual({a["group"] for a in result["actions"] if a["status"] == "update"}, {"core", "role", "scope"})
-        self.assertEqual(result["ledger"], dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0))
+        self.assertEqual(result["ledger"], dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0,
+                                               active_decisions=0))
         self.assertNotIn("primary_launch_command", result)
         self.assertIn("gongyu show roles/tech-lead.md", result["next"])
         self.assertIn("gongyu show skills/dispatch-brief/SKILL.md", result["next"])

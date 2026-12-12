@@ -3,6 +3,7 @@
 import os
 import re
 import shlex
+from pathlib import Path
 
 
 def powershell_literal(value):
@@ -27,6 +28,9 @@ def follow(args, command):
         if value is None:
             continue
         value = ",".join(value) if isinstance(value, list) else value
+        if name.endswith("home") and Path(value).parts[:1] == ("~",):
+            base = Path(args.home).expanduser() if args.home and name != "home" else Path.home()
+            value = str(base.joinpath(*Path(value).parts[1:]))
         if os.name != "nt":
             value = shlex.quote(value)
         elif not re.fullmatch(r"[\w./:\\+-]+", value):
@@ -37,12 +41,20 @@ def follow(args, command):
     return result
 
 
+def overlay_next(args, overlay):
+    if overlay["status"] == "unresolved-placeholders":
+        step = "Replace the remaining <...> placeholders in "
+    else:
+        step = "Set one valid Primary Tech Lead binding in "
+    return step + overlay["path"] + ", then run " + follow(args, "apply")
+
+
 def doctor_next(args, report):
     state, overlay, ledger = report["summary"]["state"], report["overlay"], report["ledger"]
     if state == "needs-attention":
         step = "Resolve the reported issues, then run " + follow(args, "doctor")
     elif state == "needs-onboarding" and overlay["status"] != "missing":
-        step = f"Complete the Primary Tech Lead binding in {overlay['path']}, then run {follow(args, 'apply')}"
+        step = overlay_next(args, overlay)
     elif state != "converged" or not ledger["exists"] and not ledger.get("error"):
         drift = any(a["group"] == "core" and a["status"] == "update" for a in report["actions"])
         preview = follow(args, "apply --dry-run" + (" --update-core" if drift else ""))
@@ -67,17 +79,17 @@ def doctor_next(args, report):
 
 def changes_next(args, report):
     command = args.command
-    mode, actions = report["summary"]["mode"], report["actions"]
+    mode = report["summary"]["mode"]
     if report["issues"]:
         return "Resolve the reported issues, then run " + follow(args, f"{command} --dry-run")
     if command == "uninstall":
         if mode == "dry-run":
             return follow(args, "uninstall") if report["summary"]["planned_removals"] else "No removal is needed."
-        return follow(args, "uninstall --dry-run")
+        return follow(args, "doctor")
+    if report["overlay"]["status"] in ("unresolved-placeholders", "incomplete-bindings"):
+        return overlay_next(args, report["overlay"])
     if mode in ("check", "dry-run") and report["summary"]["planned_writes"]:
         return follow(args, "apply" if mode == "dry-run" else "apply --dry-run")
-    if mode == "apply" and any(a["group"] == "overlay" and a["status"] == "create" for a in actions):
-        return "Complete the Primary Tech Lead binding in the new overlay, then run " + follow(args, "apply")
     return follow(args, "doctor --strict")
 
 

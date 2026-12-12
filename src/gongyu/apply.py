@@ -30,9 +30,13 @@ class Action:
     target: Path | None = None
     previous: bytes | None = None
     info: os.stat_result | None = None
+    adopted: bool = False
 
     def report(self):
-        return {"group": self.group, "path": str(self.path), "status": self.status}
+        result = {"group": self.group, "path": str(self.path), "status": self.status}
+        if self.adopted:
+            result["adopted"] = True
+        return result
 
     @property
     def pending(self):
@@ -161,13 +165,19 @@ def load_overlay(homes):
 
 def manual(plan, tool, path, info, update, inspect):
     present = info is not None and info.st_size > 0
-    if plan.scope.manuals == "existing" or (present and not update):
+    if plan.scope.manuals == "existing":
         plan.actions.append(Action("manual", path, "ok" if present else "optional-missing"))
         return present
-    if inspect:
+    if present and not update:
+        plan.actions.append(Action("manual", path, "ok"))
+    elif inspect or plan.issues:
         plan.actions.append(Action("manual", path, "create" if info is None else "update"))
     else:
         plan.file("manual", path, herdr.generate(plan.scope.clis[tool]))
+    saved = plan.scope.saved
+    owned = saved and saved["runtime"] == "herdr" and saved["manuals"] == "generate"
+    if not inspect and present and not owned:
+        plan.actions[-1].adopted = True
     return True
 
 
@@ -252,7 +262,7 @@ def build(homes, scope, *, update=False, inspect=False):
                     manual_entries.append((tool, path, info))
             for tool, path, info in manual_entries:
                 with plan.checking("manual", path):
-                    if manual(plan, tool, path, info, update, inspect or bool(plan.issues)):
+                    if manual(plan, tool, path, info, update, inspect):
                         skills.append(tool)
         for key, rel in (("claude", ".claude/skills"), ("agy", ".gemini/config/skills")):
             if key in scope.harnesses:

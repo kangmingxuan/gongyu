@@ -11,6 +11,12 @@ def powershell_literal(value):
     return "'" + value.replace("'", "''") + "'"
 
 
+def quote(value):
+    if os.name != "nt":
+        return shlex.quote(value)
+    return value if re.fullmatch(r"[\w./:\\+-]+", value) else powershell_literal(value)
+
+
 def follow(args, command):
     """Keep the explicit options that the follow-up command accepts."""
     subcommand = command.split()[0]
@@ -32,11 +38,7 @@ def follow(args, command):
         if name.endswith("home") and Path(value).parts[:1] == ("~",):
             base = Path(args.home).expanduser() if args.home and name != "home" else Path.home()
             value = str(base.joinpath(*Path(value).parts[1:]))
-        if os.name != "nt":
-            value = shlex.quote(value)
-        elif not re.fullmatch(r"[\w./:\\+-]+", value):
-            value = powershell_literal(value)
-        result += f" --{name.replace('_', '-')} {value}"
+        result += f" --{name.replace('_', '-')} {quote(value)}"
     if subcommand == "apply" and getattr(args, "update_core", False):
         result += " --update-core"
     return result
@@ -111,15 +113,20 @@ def ledger_next(args, report):
             target = "open"
         else:
             target = "matrix" if args.role else "assign --help"
-    elif command == "open":
+    elif command in ("open", "log"):
         if report.get("missing"):
             return "No ledger exists yet. Run " + follow(args, "ledger assign --help")
-        if report["assignments"]:
+        if command == "log":
+            target = "open"
+        elif report["assignments"]:
             target = "assess --help"
         else:
             target = "matrix" if report["decisions"] else "assign --help"
     elif command == "assign":
-        target = "assess --help"
+        attempt = report["assignment"]["attempt_id"]
+        selector = quote("--attempt-id=" + attempt) if attempt.startswith("-") else "--attempt-id " + quote(attempt)
+        target = (f"assess {selector} --outcome <pass|material_failure|inconclusive> "
+                  "--scope-clean <true|false>")
     elif command == "decide" and report["action"] in ("approve-grant", "cooldown", "revoke"):
         target = "open"
     else:

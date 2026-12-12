@@ -44,6 +44,10 @@ class AssetTests(unittest.TestCase):
         self.assertIn("Run Step 2 of the smoke test in gongyu show docs/usage.md.", guide)
 
     def test_ledger_guidance_matches_cli(self):
+        reference = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--raw", reference)
+        self.assertIn("`log`", reference)
+        self.assertIn("gongyu ledger log", assets.read("docs/usage.md").decode())
         for key in ("docs/usage.md", "docs/overlays.md", "docs/methodology.md", "docs/advanced.md", "roles/tech-lead.md"):
             with self.subTest(asset=key):
                 self.assertIn("matrix --refresh", assets.read(key).decode())

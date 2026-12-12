@@ -39,6 +39,135 @@ class LedgerTests(HostCase):
     def rows(self):
         return self.call("ledger", "matrix")["rows"]
 
+    def test_log_order_limit_and_assessment_history(self):
+        for i in range(20):
+            attempt = self.assign(str(i))["attempt_id"]
+        first = self.assess(attempt, "inconclusive")["assessment_id"]
+        second = self.assess(attempt, "pass", "--supersedes", first, "--assessor", "owner",
+                             "--reason", "token=sample", "--lesson", "check again")["assessment_id"]
+        report = self.call("ledger", "log")
+        self.assertEqual(report["subcommand"], "log")
+        self.assertEqual([a["task_id"] for a in report["assignments"]], list(map(str, range(19, 2, -1))))
+        self.assertEqual([s["assessment_id"] for s in report["assessments"]], [second, first])
+        latest = report["assessments"][0]
+        self.assertEqual((latest["attempt_id"], latest["outcome"], latest["supersedes"]), (attempt, "pass", first))
+        self.assertEqual((latest["reason"], latest["lesson"], latest["assessor"]), ("[redacted]", "check again", "owner"))
+        self.assertEqual(report["decisions"][0]["actor"], "automatic")
+        limited = self.call("ledger", "log", "--limit", "2")
+        self.assertEqual(limited["assignments"], [])
+        self.assertEqual(limited["assessments"], [latest])
+        self.assertEqual(limited["decisions"], report["decisions"])
+
+    def test_log_filters_and_attempt_resolution(self):
+        prefix = "review%_"
+        first = self.assign("task", "--attempt-id", prefix + "1", "--route", "batch", "--effort", "high")
+        self.assess(first["attempt_id"], "pass")
+        self.assign("task", "--role", "writer")
+        self.assign("other")
+        self.decide("cooldown", "--expires-in", "1h")
+        self.assertIn("Unknown", self.call("ledger", "log", "--attempt-id", prefix[:7], code=1)["error"])
+        for flags in (("--attempt-id", prefix), ("--task-id", "task", "--role", "review")):
+            report = self.call("ledger", "log", *flags)
+            for key in ("assignments", "assessments", "decisions"):
+                self.assertEqual([item["attempt_id"] for item in report[key]], [first["attempt_id"]])
+            for key in (*ledger.KEY, "created_at", "mode", "trust_level"):
+                self.assertEqual(report["assignments"][0][key], first[key])
+        self.assertEqual(len(self.call("ledger", "log", "--task-id", "task")["assignments"]), 2)
+        self.assertEqual(len(self.call("ledger", "log", "--role", "review")["decisions"]), 2)
+        self.assertFalse(self.call("ledger", "log", "--attempt-id", prefix, "--task-id", "other")["assessments"])
+        self.assign("other", "--attempt-id", prefix + "2")
+        self.assertIn("Ambiguous", self.call("ledger", "log", "--attempt-id", prefix, code=1)["error"])
+        self.assign("exact", "--attempt-id", prefix)
+        self.assertEqual(self.call("ledger", "log", "--attempt-id", prefix)["assignments"][0]["task_id"], "exact")
+
+    def test_log_decision_status_and_revocation(self):
+        attempt = self.assign("work")["attempt_id"]
+        original = self.decide("cooldown", "--attempt-id", attempt, "--expires-in", "1m")["decision_id"]
+        revoked = self.call("ledger", "decide", "--action", "revoke", "--decision-id", original, "--reason", "done")
+        self.decide("cooldown", "--expires-in", "1m")
+        self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "exact",
+                  "--expires-in", "1h", "--reason", "approved")
+        self.clock.return_value += timedelta(minutes=1)
+        grant, expired, revoke, cooldown = self.call("ledger", "log")["decisions"]
+        self.assertEqual((grant["target"], grant["actor"], grant["status"]), ("exact", "owner", "active"))
+        self.assertEqual((expired["role"], expired["status"]), ("review", "expired"))
+        self.assertEqual(revoke["revoked_decision_id"], original)
+        self.assertEqual((cooldown["status"], cooldown["revoked_by"]), ("revoked", revoked["decision_id"]))
+        self.assertEqual(self.call("ledger", "log", "--task-id", "work")["decisions"], [revoke, cooldown])
+
+    def test_log_ignores_orphans_and_duplicate_revocations(self):
+        grant = self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "exact",
+                          "--expires-in", "1h", "--reason", "approved")["decision_id"]
+        first = self.call("ledger", "decide", "--action", "revoke", "--decision-id", grant, "--reason", "done")["decision_id"]
+        # Simulate manual edits that the CLI would never write.
+        with closing(sqlite3.connect(self.path)) as db, db:
+            at = ledger.timestamp(self.clock.return_value)
+            duplicate = ledger.record_decision(db, None, at, "revoke", "owner", "duplicate", target=str(grant))
+            ledger.event(db, None, at)
+        report = self.call("ledger", "log")
+        self.assertEqual(report["assignments"], [])
+        self.assertEqual([row["decision_id"] for row in report["decisions"]], [duplicate, first, grant])
+        self.assertEqual(report["decisions"][-1]["revoked_by"], first)
+        self.assertEqual(self.call("ledger", "log", "--limit", 1)["decisions"], report["decisions"][:1])
+
+    def test_log_reads_uncheckpointed_assignment(self):
+        self.assign("earlier")
+        with closing(sqlite3.connect(self.path)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT attempt_id FROM assignments").fetchall()
+            pending = self.assign("pending")["attempt_id"]
+            wal = self.path.with_suffix(".db-wal")
+            before = wal.read_bytes()
+            self.assertTrue(before)
+            rows = self.call("ledger", "log", "--limit", 1)["assignments"]
+            self.assertEqual([row["attempt_id"] for row in rows], [pending])
+            self.assertEqual(wal.read_bytes(), before)
+
+    def test_log_rejects_invalid_limits(self):
+        for value in ("0", "-1", "1.5", "many", str(2**63)):
+            with self.subTest(value=value):
+                report = self.call("ledger", "log", "--limit", value, code=2)
+                self.assertEqual(report["subcommand"], "log")
+                self.assertIn("--limit", report["error"])
+        self.assertFalse(self.local.exists())
+
+    def test_log_read_only_home(self):
+        for exists in (False, True):
+            if exists:
+                self.score("task")
+            paths = [self.home, *self.home.rglob("*")]
+            before = {p: p.read_bytes() for p in paths if p.is_file()}
+            modes = {p: stat.S_IMODE(p.stat().st_mode) for p in paths}
+            try:
+                if os.name != "nt":
+                    for p, mode in modes.items():
+                        p.chmod(mode & ~0o222)
+                with patch.object(ledger.paths, "installation_lock") as lock, \
+                        patch.object(ledger, "read_database", wraps=ledger.read_database) as read:
+                    report = self.call("ledger", "log")
+                    lock.assert_not_called()
+                    if exists:
+                        read.assert_called_once_with(self.path)
+                        self.assertEqual(report["assignments"][0]["task_id"], "task")
+                    else:
+                        self.assertIn("No ledger", report["next"])
+                        for key in ("assignments", "assessments", "decisions"):
+                            self.assertEqual(report[key], [])
+                self.assertCountEqual(self.home.rglob("*"), paths[1:])
+                self.assertEqual({p: p.read_bytes() for p in before}, before)
+            finally:
+                if os.name != "nt":
+                    for p, mode in modes.items():
+                        p.chmod(mode)
+
+    def test_material_failure_alias_is_canonical(self):
+        attempt = self.assign("work")["attempt_id"]
+        result = self.assess(attempt, "material-failure")
+        self.assertEqual(result, self.assess(attempt, "material_failure"))
+        with ledger.read_database(self.path) as db:
+            self.assertEqual(db.execute("SELECT outcome FROM assessments").fetchone()[0], "material_failure")
+        self.assertEqual(self.call("ledger", "log")["assessments"][0]["outcome"], "material_failure")
+
     def test_decide_requires_existing_tuple_and_lists_bindings(self):
         self.assign("task", "--effort", "high")
         for flags in ((), ("--model", "exmaple", "--effort", "high"), ("--route", "other")):

@@ -58,8 +58,8 @@ class UITests(HostCase):
         overview = SGR.sub("", self.output())
         self.assertIn(__version__, overview)
         self.assertIn("Quick Start", overview)
-        for argv, hint, detail in [(["ledger"], "gongyu ledger --help", "matrix"),
-                                   (["apply", "--color", "--json"], "gongyu apply --help", "--color"),
+        self.assertIn("gongyu <command> --help", overview.splitlines()[-1])
+        for argv, hint, detail in [(["apply", "--color", "--json"], "gongyu apply --help", "--color"),
                                    (["doctor", "--copilot-home", "relative"], "gongyu doctor --help", "--copilot-home"),
                                    (["show", "example-\u03a9"], "gongyu show", "example-\u03a9")]:
             out, err = io.StringIO(), io.StringIO()
@@ -69,6 +69,65 @@ class UITests(HostCase):
             self.assertTrue(err.getvalue().startswith("error:"))
             self.assertIn(detail, err.getvalue())
             self.assertIn("hint: Run '" + hint + "'", err.getvalue())
+
+    def test_bare_ledger_help(self):
+        help_text = self.output("ledger")
+        for command in ("assign", "assess", "decide", "matrix", "open", "log"):
+            self.assertRegex(help_text, rf"(?m)^ +{command} +\w")
+
+    def test_typo_suggestions(self):
+        for args, expected in (
+            (("docter",), "doctor"), (("ledger", "asses"), "assess"),
+            (("ledger", "status", "--home", "/tmp"), None), (("check", "--verbose"), None),
+            (("foo", "--home", "/tmp"), None),
+            (("ledger", "assess", "--outcome", "pas"), "pass"),
+            (("apply", "--dryrun"), "--dry-run"), (("ledger", "log", "--limt=1"), "--limit"),
+            (("apply", "--xyz", "--dryrun"), "--dry-run"), (("ledger", "open", "--xyz", "--jsn"), "--json"),
+            (("ledger", "assign", "--taskid", "example"), "--task-id"),
+            (("show", "docs/setpu.md"), "docs/setup.md"), (("show", "ZZZZZZZZZZZZ"), None),
+            (("show", "setpu"), "setup"), (("xyzxyzxyz",), None), (("apply", "--zzzzzzzzz"), None),
+        ):
+            with self.subTest(args=args):
+                report = json.loads(self.output(*args, "--json", code=2))
+                self.assertEqual(report["exit_code"], 2)
+                self.assertEqual(report["hint"].count("Did you mean"), int(expected is not None))
+                if expected:
+                    self.assertIn(f"Did you mean '{expected}'?", report["hint"])
+                with redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()):
+                    self.assertEqual(main(list(args)), 2)
+                self.assertIn(report["hint"], err.getvalue())
+
+    def test_short_asset_names_and_ambiguity(self):
+        for name, asset in (("setup", "docs/setup.md"), ("methodology", "docs/methodology.md"),
+                            ("agy", "herdr/templates/agy.md.template"), ("programs", "herdr/programs.json.template"),
+                            ("dispatch-brief", "skills/dispatch-brief/SKILL.md")):
+            with self.subTest(name=name):
+                report = json.loads(self.output("show", name, "--json"))
+                self.assertEqual((report["id"], report["content"]), (asset, assets.read(asset).decode()))
+        with patch.dict(assets.CATALOG, {"roles/setup.md": "Fixture"}):
+            report = json.loads(self.output("show", "setup", "--json", code=2))
+            for asset in ("roles/setup.md", "docs/setup.md"):
+                self.assertIn(asset, report["error"])
+            self.assertEqual(json.loads(self.output("show", "docs/setup.md", "--json"))["id"], "docs/setup.md")
+
+    def test_show_raw_preserves_buffered_text_order(self):
+        with io.TextIOWrapper(io.BytesIO(), encoding="utf-8") as stream:
+            stream.write("before")
+            ui.render(SimpleNamespace(raw=True), {"content": "after"}, stream)
+            stream.flush()
+            self.assertEqual(stream.buffer.getvalue(), b"beforeafter")
+
+    def test_show_raw_tty_preserves_bytes(self):
+        source = assets.read("docs/setup.md")
+        with io.TextIOWrapper(io.BytesIO(), encoding="ascii", newline="\r\n") as tty:
+            tty.isatty = lambda: True
+            with redirect_stdout(tty), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["show", "docs/setup.md", "--raw", "--color=always"]), 0)
+            tty.flush()
+            self.assertEqual(tty.buffer.getvalue(), source)
+        self.assertEqual(self.output("show", "setup", stream=io.StringIO()).encode(), source)
+        if importlib.util.find_spec("rich"):
+            self.assertIn("\x1b[", self.output("show", "setup"))
 
     @has_rich
     def test_all_doctor_states_and_folding(self):
@@ -509,6 +568,79 @@ assert 'rich' not in sys.modules
                 self.assertIn(str(self.home / ".agents/local/tech-lead.md"), verbose)
                 self.assertNotIn("<home>/", verbose)
 
+    def test_log_at_80_columns(self):
+        attempt, task, model = "attempt-" + "a" * 80, "task-" + "\u4e2d" * 35, "model-" + "c" * 48
+        self.call("ledger", "assign", "--task-id", task, "--attempt-id", attempt, "--role", "review",
+                  "--harness", "codex", "--model", model, "--trust-level", "untrusted-external")
+        self.call("ledger", "assess", "--attempt-id", attempt, "--outcome", "pass", "--reason", "x" * 200 + "end",
+                  "--lesson", "check again " + "\u4e2d" * 60)
+        decide = ("ledger", "decide", "--reason", "fixture", "--action")
+        cooldown = (*decide, "cooldown", "--attempt-id", attempt, "--expires-in", "1m")
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with patch.object(ledger, "now", return_value=now):
+            original = self.call(*cooldown)["decision_id"]
+            revoke = self.call(*decide, "revoke", "--decision-id", original)["decision_id"]
+            expired = self.call(*cooldown)["decision_id"]
+            grant = self.call(*decide, "approve-grant", "--actor", "owner", "--target", "exact",
+                              "--expires-in", "1h")["decision_id"]
+        with patch.dict(os.environ, COLUMNS="80"), patch.object(ledger, "now", return_value=now + timedelta(minutes=1)):
+            for stream in (Terminal, io.StringIO):
+                for flags in ((), ("-v",)):
+                    text = SGR.sub("", self.output("ledger", "log", "--home", self.home, *flags, stream=stream()))
+                    for value in (attempt, task, model, "untrusted-external", "check again", "tech-lead"):
+                        self.assertIn(value, text)
+                    self.assertLess(text.index("Decision"), text.index("Assessment"))
+                    self.assertLess(text.index("Assessment"), text.index("Assignment"))
+                    for decision, expected in ((grant, "Status: active"), (expired, "Status: expired"),
+                                               (original, f"Status: revoked by decision #{revoke}"),
+                                               (revoke, f"Revoked decision #{original}")):
+                        entry = text.split(f"Decision #{decision} | ", 1)[1].split("\nDecision #", 1)[0]
+                        self.assertIn(expected, entry)
+                    if flags:
+                        self.assertIn("end", text)
+                    for line in text.splitlines():
+                        if line != attempt:
+                            self.assertLessEqual(len(line) + line.count("\u4e2d"), 80, line)
+
+    def test_log_preserves_long_target_tokens(self):
+        token = "project-" + "t" * 90
+        self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "read " + token,
+                  "--expires-in", "1h", "--reason", "fixture")
+        with patch.dict(os.environ, COLUMNS="80"):
+            for stream in (Terminal, io.StringIO):
+                self.assertIn(token, self.output("ledger", "log", "--home", self.home, stream=stream()))
+
+    def test_assign_next_with_leading_dash(self):
+        for attempt in ("-retry-1", "-worker's retry", "-$foo"):
+            token = "--attempt-id=" + attempt
+            for platform in ("posix", "nt"):
+                with (self.subTest(platform=platform, attempt=attempt),
+                      patch.object(guidance, "os", SimpleNamespace(name=platform))):
+                    step = self.call("ledger", "assign", "--task-id", "work", token, "--role", "review",
+                                     "--harness", "codex", "--model", "example", "--trust-level", "trusted")["next"]
+                    expected = shlex.quote(token) if platform == "posix" else "'" + token.replace("'", "''") + "'"
+                    self.assertIn(f"assess {expected} --outcome", step)
+                    if platform == "posix":
+                        command = step.replace("<pass|material_failure|inconclusive>", "pass")
+                        command = command.replace("<true|false>", "true")
+                        receipt = json.loads(self.output(*shlex.split(command)[1:], "--json"))
+                        self.assertEqual(receipt["attempt_id"], attempt)
+
+    def test_assign_next_with_shell_quoting(self):
+        attempt = "worker's attempt"
+        home = self.root / "owner's home"
+        home.mkdir()
+        flags = ("ledger", "assign", "--home", home, "--task-id", "work", "--attempt-id", attempt,
+                 "--role", "review", "--harness", "codex", "--model", "example", "--trust-level", "trusted")
+        for platform in ("posix", "nt"):
+            with patch.object(guidance, "os", SimpleNamespace(name=platform)):
+                report = json.loads(self.output(*flags, "--json"))
+                quote = shlex.quote if platform == "posix" else lambda value: "'" + value.replace("'", "''") + "'"
+                step = (f"gongyu ledger assess --attempt-id {quote(attempt)} "
+                        f"--outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home {quote(str(home))}")
+                self.assertEqual(report["next"], step)
+                self.assertIn("Next: " + step, SGR.sub("", self.output(*flags)))
+
     def test_help_and_release_version(self):
         def help_for(*args):
             out = io.StringIO()
@@ -524,8 +656,13 @@ assert 'rich' not in sys.modules
         for flag in ("--expires-in", "--decision-id", "revoke"):
             self.assertIn(flag, help_for("ledger", "decide"))
         self.assertIn("--model example --trust-level trusted", assign)
-        self.assertEqual(__version__, "0.10.0")
-        self.assertIn('version = "0.10.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, "0.11.0")
+        self.assertIn('version = "0.11.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertIn("--raw", help_for("show"))
+        for spelling in ("material_failure", "material-failure"):
+            self.assertIn(spelling, help_for("ledger", "assess"))
+        for flag in ("--limit", "--role", "--attempt-id", "--task-id", "--home", "--color", "--json", "-v"):
+            self.assertIn(flag, help_for("ledger", "log"))
 
     @has_rich
     def test_narrow_catalog_preserves_asset_ids_and_descriptions(self):

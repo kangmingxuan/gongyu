@@ -539,6 +539,48 @@ def open_items(db, at, *, abbreviate=False):
     return {"assignments": assignments, "decisions": list(map(dict, active))}
 
 
+def history(db, args, at):
+    attempt = resolve_attempt(db, args)["attempt_id"] if args.attempt_id is not None else None
+    # Limit the combined event stream. A binding alone does not link a decision to a task.
+    rows = db.execute("""SELECT e.id AS event_id, e.created_at, r.harness, r.route, r.model, r.effort, r.role,
+            task.attempt_id, task.task_id, a.mode, a.trust_level,
+            s.id AS assessment_id, s.outcome, s.assessor, s.supersedes, s.lesson,
+            d.id AS decision_id, d.action, d.actor, d.target, d.expires_at, rev.id AS revoked_by,
+            COALESCE(s.reason, d.reason) AS reason
+        FROM events e LEFT JOIN role_states r ON r.id=e.role_id
+        LEFT JOIN assignments a ON a.event_id=e.id
+        LEFT JOIN assessments s ON s.id=e.id
+        LEFT JOIN decisions d ON d.id=e.id
+        LEFT JOIN assignments task ON task.attempt_id=COALESCE(a.attempt_id, s.attempt_id, d.attempt_id)
+        LEFT JOIN (SELECT target, MIN(id) AS id FROM decisions WHERE action='revoke' GROUP BY target) rev
+            ON rev.target=CAST(d.id AS TEXT)
+        WHERE (a.event_id IS NOT NULL OR s.id IS NOT NULL OR d.id IS NOT NULL)
+            AND (:attempt IS NULL OR task.attempt_id=:attempt) AND (:task IS NULL OR task.task_id=:task)
+            AND (:role IS NULL OR r.role=:role)
+        ORDER BY e.id DESC LIMIT :count""",
+        dict(attempt=attempt, task=args.task_id, role=args.role, count=args.limit))
+    report = {"assignments": [], "assessments": [], "decisions": []}
+    common = ("event_id", "created_at", "attempt_id", "task_id")
+    for row in rows:
+        if row["assessment_id"] is not None:
+            fields = (*common, "assessment_id", "outcome", "assessor", "supersedes", "reason", "lesson")
+            report["assessments"].append({key: row[key] for key in fields})
+        elif row["decision_id"] is not None:
+            fields = (*common, *KEY, "decision_id", "action", "actor", "reason", "target", "expires_at")
+            item = {key: row[key] for key in fields}
+            if row["action"] == "revoke":
+                item["revoked_decision_id"] = int(row["target"])
+            elif row["action"] in ("approve-grant", "cooldown"):
+                if row["revoked_by"] is not None:
+                    item.update(status="revoked", revoked_by=row["revoked_by"])
+                else:
+                    item["status"] = "expired" if row["expires_at"] and row["expires_at"] <= at else "active"
+            report["decisions"].append(item)
+        else:
+            report["assignments"].append({key: row[key] for key in (*common, *KEY, "mode", "trust_level")})
+    return report
+
+
 def validate_args(args):
     for key, value in vars(args).items():
         if key not in ("reason", "lesson", "home") and isinstance(value, str) and redact(value) != value:
@@ -550,12 +592,16 @@ def validate_args(args):
         if key in ("decision_id", "supersedes") and value is not None and not 0 < value < 2**63:
             raise UsageError(f"--{key.replace('_', '-')} requires a positive SQLite ID")
     if args.ledger_command == "assess":
+        if args.outcome == "material-failure":
+            args.outcome = "material_failure"
         counts = (args.true_catches, args.false_positives, args.rework)
         if any(not 0 <= count < 2**63 for count in counts) or (
                 args.elapsed_s is not None and (not math.isfinite(args.elapsed_s) or args.elapsed_s < 0)):
             raise UsageError("Use nonnegative 64-bit counts and finite nonnegative elapsed time")
     elif args.ledger_command == "decide":
         validate_decision(args)
+    elif args.ledger_command == "log" and not 0 < args.limit < 2**63:
+        raise UsageError("--limit requires a positive 64-bit integer")
 
 
 def matrix_report(rows, role):
@@ -569,13 +615,17 @@ def run(home, args):
     command = args.ledger_command
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
-    if command == "open" or (command == "matrix" and not args.refresh):
+    if command in ("open", "log") or (command == "matrix" and not args.refresh):
         if database_info(path) is None:
+            if command == "log":
+                return {"assignments": [], "assessments": [], "decisions": [], "missing": True}
             if command == "open":
                 return {"assignments": [], "decisions": [], "missing": True}
             return matrix_report([], args.role)
         with read_database(path) as db:
             at = timestamp(now())
+            if command == "log":
+                return history(db, args, at)
             if command == "open":
                 return open_items(db, at, abbreviate=not (args.json or args.verbose))
             return matrix_report(matrix_rows(db, at), args.role)

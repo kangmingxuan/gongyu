@@ -23,28 +23,80 @@
 
 ---
 
+Gongyu installs a Tech Lead role, a dispatch checklist skill, and local routing records. It supports Claude Code, Codex CLI, GitHub Copilot CLI, and Antigravity, and installs roles only for the harnesses you select. It does not change your global instruction files.
+
+You launch the Tech Lead in one of those tools. The Tech Lead plans the work and hands scoped tasks to workers. For changes that meet the review criteria, a reviewer from a different model family than the last substantive editor checks the result. You approve risky actions such as pushes, pull requests, and releases.
+
+Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch.
+
+Example: preview a Codex-only install without worker dispatch, then confirm it is ready. `example` stands in for a real model ID.
+
+```text
+$ gongyu apply --dry-run --harnesses codex --runtime none
+╭─ gongyu apply --dry-run (no files written) ──────────────────────────────────╮
+│ Harnesses  codex (explicit)                                                  │
+│ Runtime    none (no worker dispatch)                                         │
+│                                                                              │
+│  Action     Kind        Path                                                 │
+│  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━             │
+│  [create]   core        ~/.agents/sources/tech-lead.md                       │
+│  [create]   core        ~/.agents/skills/dispatch-brief/SKILL.md             │
+│  [create]   directory   ~/.agents/local/runs                                 │
+│  [create]   scaffold    ~/.agents/local/dispatch-log.md                      │
+│  [create]   overlay     ~/.agents/local/tech-lead.md                         │
+│  [create]   ledger      ~/.agents/local/ledger.db                            │
+│  [create]   matrix      ~/.agents/local/matrix.md                            │
+│  [create]   role        ~/.codex/tech-lead.config.toml                       │
+│  [create]   scope       ~/.agents/gongyu.json                                │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Plan: 9 to create, 0 to update, 0 conflicts.
+Next: gongyu apply --harnesses codex --runtime none
+```
+
+After the owner approves the plan, run the exact `Next:` command. Set a verified Primary Tech Lead binding in `~/.agents/local/tech-lead.md`, then run the same command again. See the [setup guide](docs/setup.md#3-apply-and-complete-static-bindings). Then confirm the result:
+
+```text
+$ gongyu doctor --strict
+╭─ gongyu doctor v0.9.0 ───────────────────────────────────────────────────────╮
+│ Status: Ready (converged)                                                    │
+│ Harnesses          codex (saved)                                             │
+│ Runtime            none (no worker dispatch)                                 │
+│ Local config       ok  ~/.agents/local/tech-lead.md                          │
+│ Primary Tech Lead  codex / example / high                                    │
+│ Routing history    valid  ~/.agents/local/ledger.db | 0 unassessed, 0 active │
+│                    grants/cooldowns                                          │
+│ CLIs               1/1 selected ready (codex)                                │
+│ Files              6 up to date, 0 pending                                   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Launch: codex --no-daemon -p tech-lead -m "example" -c model_reasoning_effort="high"
+Next: Verify permissions and follow the role-load check in gongyu show docs/usage.md.
+```
+
 ## Why Gongyu
 
-A single coding agent writes code, checks only its own assumptions, and declares victory while correlated blind spots slip into production. Gongyu turns your existing coding CLIs into an observable, evidence-routed engineering team without polluting your everyday chats:
+A single coding agent checks only its own assumptions, so its blind spots can reach production. Gongyu turns the coding tools you already use into a team that checks each other.
 
-| Dimension | Single Coding Agent | Gongyu Orchestration |
-| --- | --- | --- |
-| **Context & role** | Mixes planning, bulk file scans, edits, and self-review in one bloated context | Self-aware **Tech Lead** stays clean for specs and synthesis; workers execute bounded briefs |
-| **Verification** | Same model grades its own work | Mandatory **cross-family reviewer** + falsification-first `git status` and test readback |
-| **Capabilities & routing** | Fails or punts manual steps when one CLI lacks a browser or MCP | **Capability-first routing** across harnesses + SQLite-backed `Agent x Role` qualification (`ledger.db` -> `matrix.md`) |
-| **Parallelism** | Ad-hoc background tasks or broken hybrid merges | Contract-first isolated `git worktree` checkouts, `Shadow Trials`, and **no Frankenstein code merges** |
-| **Safety & control** | Blanket auto-approve or constant prompt fatigue | **Two-Tier Red Lines**, **One-Way Authority** prompt inspection in Herdr GUI, and untrusted-input taint gates |
-| **Global footprint** | Edits global `AGENTS.md` / `CLAUDE.md` for every chat | Preserves global instructions. Pure-Python CLI with lazy-loaded Rich output and Windows NTFS junction support. |
+| Need | Outcome |
+| --- | --- |
+| Keep work focused | The Tech Lead plans and reviews results while workers execute scoped briefs. |
+| Review changes | For changes that meet the [review criteria](docs/methodology.md#2-capability-first--evidence-based-routing), a reviewer from a different model family than the last substantive editor checks the work. On a single-family host, the Tech Lead records the review as pending and stops for explicit owner authorization. The Tech Lead verifies Git status and test output. |
+| Route work | The Tech Lead selects tools by capability and uses local qualification records for routing. |
+| Run work in parallel | Parallel writers use separate Git worktrees and agree on shared interfaces before they start. [Controlled trials and merge rules](docs/methodology.md#4-parallel--redundant-execution-rules) describe how to compare their work. |
+| Control risky actions | [Safety rules](docs/permissions-and-safety.md) define approval, prompt inspection, and handling of untrusted input. |
+| Keep personal instructions | Gongyu preserves global instructions. The CLI is pure Python and loads Rich lazily for styled human output. On Windows, it can use [NTFS directory junctions](docs/overlays.md) when symbolic links are unavailable. |
 
 ```mermaid
 flowchart LR
-    U["User"] --> TL["Tech Lead<br/>(--agent tech-lead)"]
-    M["local/matrix.md<br/>(<= 6,000 UTF-8 bytes from ledger.db)"] --> TL
-    TL --> W["Writer<br/>(isolated git worktree)"]
-    TL --> R["Cross-Family Reviewer<br/>(Herdr GUI + hc)"]
-    W -->|"test evidence + hc send"| TL
-    R -->|"verified findings + hc send"| TL
-    TL -->|"gongyu ledger assess"| G["Human Approval Gate<br/>(push / PR / release)"]
+    U["You"] --> TL["Tech Lead"]
+    M["Routing records"] --> TL
+    TL --> W["Writer"]
+    TL --> R["Cross-family reviewer"]
+    W -->|"Result file + hc send callback"| TL
+    R -->|"Result file + hc send callback"| TL
+    TL --> V["Read back results<br/>and verify scope"]
+    V --> A["gongyu ledger assess"]
+    TL -->|"Before a gated action"| G["Human approval of the exact<br/>push, PR creation or merge, or release"]
 ```
 
 ---
@@ -65,7 +117,7 @@ Hand one-shot onboarding to your favorite coding CLI (`claude`, `agy`, `codex`, 
 
 > Ask your coding agent to run `gongyu show docs/setup.md`, follow [the setup guide](docs/setup.md), and confirm your harness scope and Primary Tech Lead before applying changes.
 
-Or run the flow directly:
+Or run the flow directly. Review the dry-run plan before you apply it.
 
 ```sh
 gongyu apply --dry-run      # Preview planned writes (no managed installation writes)
@@ -79,14 +131,14 @@ gongyu doctor --strict      # Confirm convergence and print your Launch command
 
 ## CLI Reference
 
-Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, or `ledger open` for full records and paths. Each command that accepts `--json` also accepts `--color auto|always|never`. A nonempty `NO_COLOR` selects plain output. Redirect `show ASSET` to read the original file or `ledger matrix` to read the Markdown snapshot. An explicit `ledger matrix --color=always` selects the table in a pipe, with no ANSI escapes.
+See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirection) for verbose output, color, and piping rules.
 
 | Command | Purpose |
 | --- | --- |
-| `gongyu doctor` | Inspects host, shadow, overlay, ledger, and static convergence without managed installation writes. Prints `Launch:` on convergence (`--strict`, `--probe-versions`, `--json`). |
-| `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, NTFS junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr\|none`). |
-| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and `<= 6,000 UTF-8 bytes` routing matrix (`assign`, `assess`, `decide`, `matrix`, `open`; `gongyu ledger <subcommand> --json`). |
-| `gongyu uninstall` | Ownership-verified removal of managed roles, core assets, skill links/junctions, and scope-generated `hc`/`herdr-app` manuals while preserving `~/.agents/local/` and personal configs (`--dry-run`, `--json`). |
+| `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints `Launch:` (`primary_launch_command` in JSON) (`--strict`, `--probe-versions`, `--json`). |
+| `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, Windows NTFS directory junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr`, `--runtime none`). |
+| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and routing matrix capped at 6,000 UTF-8 bytes (`assign`, `assess`, `decide`, `matrix`, `open`; `gongyu ledger <subcommand> --json`). |
+| `gongyu uninstall` | Ownership-verified removal of managed roles, core assets, skill links and Windows NTFS directory junctions, and the `hc`/`herdr-app` manuals when the saved scope uses Herdr with generated manuals (including adopted manuals; see [ownership](docs/overlays.md)), while preserving `~/.agents/local/` and personal configs (`--dry-run`, `--json`). |
 | `gongyu show [ASSET]` | List or print version-matched guides, role policies, skills, and Herdr templates bundled inside the wheel. |
 
 ---
@@ -97,17 +149,17 @@ Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, or `ledger open` fo
 | --- | --- |
 | [Tech Lead policy](roles/tech-lead.md) | Upstream orchestration rules installed to `~/.agents/sources/tech-lead.md`. |
 | [Local bindings starter](roles/local-tech-lead.md.template) | Static owner bindings in `~/.agents/local/tech-lead.md` (capabilities, Primary Tech Lead, delegation override). |
-| `local/ledger.db` & `local/matrix.md` | Warm SQLite ledger and Hot `<= 6,000 UTF-8 bytes` routing view managed via `gongyu ledger` (Cold artifacts live in `local/runs/`). |
-| [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Pre-dispatch and post-run verification skill (`dispatch-brief`) linked into active harnesses. |
+| `local/ledger.db` & `local/matrix.md` | SQLite ledger and routing view capped at 6,000 UTF-8 bytes, managed via `gongyu ledger`. Task artifacts live in `local/runs/`. |
+| [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Pre-dispatch and post-run verification skill (`dispatch-brief`), installed under `~/.agents/skills/` and linked for selected Claude Code and Antigravity harnesses. |
 | [Herdr assets](herdr/) | Optional starter configs for `herdr-core` worker templates and `herdr-app` GUI launcher entries. |
 
 ---
 
 ## Guides
 
-- [Setup guide](docs/setup.md) — Code vs. prompt onboarding boundary, four-phase setup, and Windows junction support.
+- [Setup guide](docs/setup.md) — Code vs. prompt onboarding boundary, four-phase setup, and Windows directory junction support.
 - [Usage and smoke test](docs/usage.md) — Launch commands, 1-minute workspace-read-only smoke test, capability routing prompts, and `gongyu ledger` loop.
-- [Methodology](docs/methodology.md) — Two-layer architecture, `Agent x Role` state machine, parallel anti-patterns, `Shadow Trials`, and Cold/Warm/Hot memory.
-- [Permissions and safety](docs/permissions-and-safety.md) — Platform-tiered containment, Two-Tier Red Lines, One-Way Authority, taint rules, and reference harness configs.
+- [Methodology](docs/methodology.md) — Architecture, agent qualification, parallel work rules, controlled trials, and local history.
+- [Permissions and safety](docs/permissions-and-safety.md) — Platform containment, approval and prompt inspection rules, untrusted input, and reference harness configs.
 - [Installation ownership](docs/overlays.md) — Static vs. dynamic file ownership, read-only role targets, and safe uninstall.
 - [Advanced setup and removal](docs/advanced.md) — Herdr GUI templates, shell shortcuts, custom homes, and cleanup.

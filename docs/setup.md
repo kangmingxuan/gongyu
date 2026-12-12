@@ -84,7 +84,7 @@ Run `gongyu apply` again (with the same custom home flags) to compile the read-o
 - Verify effective harness permissions before launch. [Permission checks](permissions-and-safety.md#pre-launch-effective-permission-gate)
 - For `--runtime herdr`, open a **Herdr GUI** terminal.
 - For `--runtime herdr`, verify that `herdr-app ls` lists the terminal's `HC_TERMINAL_ID`.
-- Use `primary_launch_command` (shown as `Launch:` in human output). It includes the environment assignment for a custom Codex or Copilot home.
+- Use `primary_launch_command` (shown as `Launch:` in human output). It includes the environment assignment when the selected Codex or Copilot home differs from the one that doctor's own environment resolves. Verify that the launch terminal uses the intended home.
 - Run Step 1 of the smoke test after launching the Tech Lead. [Role Load Check](usage.md#step-1-role-load-check)
 - For `--runtime herdr`, run Step 2 after Step 1 passes. [Worker handoff](usage.md#step-2-herdr-gui-worker-handoff)
 

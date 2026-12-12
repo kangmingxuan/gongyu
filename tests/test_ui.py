@@ -162,10 +162,10 @@ class UITests(HostCase):
 
     @has_rich
     def test_incomplete_apply_uses_warning_panel(self):
-        with patch.dict(os.environ, COLORTERM="truecolor"):
-            raw = self.output("apply", "--home", self.home, "--color=always", stream=io.StringIO())
+        raw = self.output("apply", "--home", self.home, "--color=always", stream=io.StringIO())
         self.assertIn("still has unresolved bindings.", SGR.sub("", raw))
-        self.assertIn("\x1b[38;2;251;191;36m╭─", raw)
+        # Rich picks truecolor, 256-color, or 16-color codes from the host; accept each form of the warning color.
+        self.assertRegex(raw, r"\x1b\[(38;2;251;191;36|38;5;214|33)m╭─")
 
     def test_unwritten_starter_remains_missing_in_apply_report(self):
         path = self.home / ".agents/local/tech-lead.md"
@@ -453,10 +453,9 @@ assert 'rich' not in sys.modules
     @has_rich
     def test_invalid_routing_history_uses_error_style(self):
         self.put(".agents/local/ledger.db", "invalid")
-        with patch.dict(os.environ, COLORTERM="truecolor"):
-            raw = self.output("doctor", "--home", self.home, "--color=always", stream=io.StringIO())
+        raw = self.output("doctor", "--home", self.home, "--color=always", stream=io.StringIO())
         row = next(line for line in raw.splitlines() if "Routing history" in line)
-        self.assertIn("\x1b[38;2;248;113;113minvalid", row)
+        self.assertRegex(row, r"\x1b\[(38;2;248;113;113|38;5;203|91)minvalid")
 
     def test_issue_paths_use_custom_home_in_human_output(self):
         role = self.put(".codex/tech-lead.config.toml", "Owner configuration")

@@ -2,12 +2,16 @@
 
 import codecs
 import os
+import re
+import shutil
 import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from textwrap import wrap
 
 from . import __version__
+from .doctor import STARTER_PLACEHOLDER_REASON
 from .herdr import TOOLS
 from .ledger import FLAGS
 from .text import printable
@@ -19,6 +23,14 @@ STYLES = {
     "needs-attention": RED, "create": GREEN, "update": YELLOW, "remove": YELLOW,
     "skip": CYAN, "conflict": RED, "qualified": GREEN, "trial": YELLOW, "retired": "dim",
     "primary": GREEN, "open": CYAN, "reverify": YELLOW, "cooldown": YELLOW, "excluded": RED,
+}
+STATUS_LABELS = {
+    "fresh": "Not installed", "converged": "Ready", "needs-apply": "Updates pending",
+    "needs-onboarding": "Setup incomplete", "needs-attention": "Action needed",
+}
+OVERLAY_LABELS = {
+    "ok": "ok", "missing": "not created yet", "unverified": "unverified",
+    "unresolved-placeholders": "needs edits", "incomplete-bindings": "invalid Primary Tech Lead",
 }
 
 
@@ -79,16 +91,18 @@ class Display:
     def next(self, value):
         self.line("Next: " + value, "bold cyan")
 
-    def table(self, headers, rows, *, rounded=False):
+    def table(self, headers, rows, *, rounded=False, fixed=None, padding=1):
         if self.console:
             from rich import box
             from rich.table import Table
             border = box.ROUNDED if rounded else box.SIMPLE_HEAVY
             table = Table(box=(border if self.utf8 else box.ASCII) if headers else None,
-                          show_header=bool(headers), header_style="bold cyan", pad_edge=rounded)
+                          show_header=bool(headers), header_style="bold cyan", pad_edge=rounded,
+                          padding=(0, padding))
             for index, name in enumerate(headers or [""] * len(rows[0])):
                 style = "bold" if index == 0 else ""
-                table.add_column(name, overflow="fold", style=style)
+                width = fixed.get(name) if fixed else None
+                table.add_column(name, overflow="fold", style=style, width=width, no_wrap=width is not None)
             for row in rows:
                 table.add_row(*(self.text(v) if isinstance(v, str) else v for v in row))
             return table
@@ -96,6 +110,23 @@ class Display:
         lines = [[printable(v) for v in row] for row in ([headers] if headers else []) + rows]
         widths = [max(len(v) for v in column) for column in zip(*lines)]
         return "\n".join("  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in lines)
+
+    def records(self, headers, rows, *, wrap_column):
+        if not self.console:
+            self.show(self.table(headers, rows, rounded=True))
+            return
+        # Keep identifier cells whole. Give the remaining width to the prose or flags.
+        fixed = {name: max(self.text(name).cell_len, max(self.text(row[i]).cell_len for row in rows))
+                 for i, name in enumerate(headers) if name != wrap_column}
+        minimum = sum(fixed.values()) + len(wrap_column) + len(headers) + 1
+        if minimum > self.console.width:
+            for row in rows:
+                for name, value in zip(headers, row):
+                    self.line(f"  {name}: {value}")
+                self.line("")
+            return
+        padding = int(minimum + 2 * len(headers) <= self.console.width)
+        self.show(self.table(headers, rows, rounded=True, fixed=fixed, padding=padding))
 
     def panel(self, title, blocks, style, subtitle=""):
         if self.console:
@@ -132,35 +163,85 @@ def home_path(args):
     return Path(args.home).expanduser() if args.home else Path.home()
 
 
+def custom_home(args):
+    if not getattr(args, "home", None):
+        return None
+    home = home_path(args)
+    try:
+        return home if home != Path.home() else None
+    except RuntimeError:
+        return home
+
+
 def display_path(value, args):
     path = Path(value)
     if not args.verbose:
-        try:
-            actual_home = Path.home()
-        except RuntimeError:
-            return str(path)  # An explicit --home also works without an ambient profile.
-        if actual_home == home_path(args) and path.is_relative_to(actual_home) and ".." not in path.parts:
-            return (Path("~") / path.relative_to(actual_home)).as_posix()
+        home = home_path(args)
+        if path.is_relative_to(home) and ".." not in path.parts:
+            prefix = "<home>" if custom_home(args) else "~"
+            return (Path(prefix) / path.relative_to(home)).as_posix()
     return str(path)
 
 
-def scope_line(selection):
+def origin_label(origin):
+    return "saved" if origin == "persisted" else origin
+
+
+def scope_rows(selection):
     harnesses = ", ".join(selection["harnesses"]) or "(none)"
-    return f"{harnesses} ({selection['origin']['harnesses']}) | runtime: {selection['runtime']} | manuals: {selection['manuals']}"
+    origin = selection["origin"]["harnesses"]
+    runtime = ("none (no worker dispatch)" if selection["runtime"] == "none"
+               else f"herdr | manuals: {selection['manuals']}")
+    return [("Harnesses", f"{harnesses} ({origin_label(origin)})"), ("Runtime", runtime)]
 
 
-def action_table(view, args, actions):
+def action_table(view, args, actions, *, fold_creates=False):
     rows = []
     for action in sorted(actions, key=lambda a: a["status"] != "conflict"):
         status = action["status"]
-        if not args.verbose and status in ("ok", "absent"):
+        adopted = action.get("adopted", False)
+        if not args.verbose and not adopted and (status in ("ok", "absent") or fold_creates and status == "create"):
             continue
-        rows.append((view.text(f"[{status}]", STYLES.get(status, "dim")), action["group"], display_path(action["path"], args)))
+        label = "[skipped]" if status == "skip" else f"[{status}]"
+        if adopted:
+            label = "[adopt]" if status == "ok" else f"{label} [adopt]"
+        rows.append((view.text(label, STYLES["update"] if adopted else STYLES.get(status, "dim")),
+                     action["group"], display_path(action["path"], args)))
     return view.table(("Action", "Kind", "Path"), rows) if rows else None
 
 
-def issues(view, report):
-    return [view.text("[issue] " + issue, "bold red") for issue in report["issues"]]
+def issues(view, args, report):
+    messages = report["issues"]
+    home = custom_home(args) if messages and not args.verbose else None
+    if home is not None:
+        # Prefer full known paths so their spelling matches the action table.
+        paths = [a["path"] for a in report["actions"]] + report.get("shadows", [])
+        labels = {path: display_path(path, args) for path in paths if Path(path).is_relative_to(home)}
+        labels[str(home) + os.sep] = "<home>" + os.sep
+        options = "|".join(re.escape(path) for path in sorted(labels, key=len, reverse=True))
+        pattern = re.compile(r"""(?<![^\s"'(\[])(?:""" + options + ")")
+        messages = [pattern.sub(lambda match: labels[match[0]], message) for message in messages]
+    return [view.text("[issue] " + issue, "bold red") for issue in messages]
+
+
+def overlay_problems(view, args, problems):
+    placeholders = {}
+    for problem in problems:
+        reason = problem["reason"]
+        if reason.startswith(STARTER_PLACEHOLDER_REASON):
+            placeholders.setdefault(problem["line"], []).append(reason.removeprefix(STARTER_PLACEHOLDER_REASON))
+    shown = set()
+    for problem in problems:
+        line = problem["line"]
+        reason = problem["reason"]
+        if line in placeholders:
+            if line in shown:
+                continue
+            reason = ", ".join(placeholders[line])
+            shown.add(line)
+        location = f"line {line}: " if line is not None else ""
+        source = f" ({problem['text']})" if args.verbose and problem["text"] else ""
+        yield view.text(f"{location}{reason}{source}")
 
 
 def doctor(view, args, report):
@@ -168,46 +249,62 @@ def doctor(view, args, report):
     selection, session, ledger = report["selection"], report["runtime_session"], report["ledger"]
     overlay = report["overlay"]
     overlay_path = display_path(overlay["path"], args)
-    health = "missing"
-    if ledger["exists"]:
-        health = "valid" if ledger["valid"] else "invalid"
-    elif ledger.get("error"):
-        health = "invalid"
+    ledger_error = ledger.get("error")
+    invalid_ledger = ledger_error is not None
+    health = "invalid" if invalid_ledger else "valid" if ledger["valid"] else "missing"
     selected = list(selection["harnesses"])
     if selection["runtime"] == "herdr":
         selected.extend(TOOLS)
     ready = sum(report["clis"][name]["installed"] for name in selected)
-    ok = sum(a["status"] == "ok" for a in report["actions"])
-    session_text = (f"In Herdr ({session['terminal_id']})" if session["in_herdr_session"]
-                    else "Outside Herdr (HC_TERMINAL_ID is unset)")
+    counts = Counter(a["status"] for a in report["actions"])
     database = display_path(Path(overlay["path"]).with_name("ledger.db"), args)
-    grid = [("Scope", scope_line(selection)), ("Session", session_text),
-            ("Overlay", view.text(f"{overlay['status']}  {overlay_path}", GREEN if overlay['status'] == 'ok' else YELLOW)),
-            ("Ledger", f"{health}  {database} | matrix.md ({ledger['matrix_bytes']} B) | {ledger['open_attempts']} open"),
-            ("CLIs", f"{ready}/{len(selected)} selected ready ({', '.join(selected) or 'none'})")]
+    history = f"{health}  {database}"
+    if invalid_ledger:
+        history += " | " + ledger_error
+    else:
+        history += f" | {ledger['open_attempts']} unassessed, {ledger['active_decisions']} active grants/cooldowns"
+    if args.verbose:
+        history += f" | matrix.md ({ledger['matrix_bytes']} B)"
+    grid = scope_rows(selection)
+    if selection["runtime"] == "herdr" or args.verbose:
+        session_text = (f"Terminal ID reported ({session['terminal_id']})" if session["terminal_id"]
+                        else "No terminal ID reported")
+        grid.append(("Session", session_text))
+    grid.append(("Local config", view.text(f"{OVERLAY_LABELS[overlay['status']]}  {overlay_path}",
+                                           GREEN if overlay["status"] == "ok" else YELLOW)))
+    if "primary" in overlay:
+        primary = overlay["primary"]
+        grid.append(("Primary Tech Lead", " / ".join((primary["harness"], primary["model"], primary["effort"] or "-"))))
+    grid.extend((("Routing history", view.text(history, RED if invalid_ledger else "")),
+                 ("CLIs", f"{ready}/{len(selected)} selected ready ({', '.join(selected) or 'none'})")))
     for name, info in report["clis"].items():
         if args.verbose or name in selected and args.probe_versions:
             detail = info.get("version") or info.get("version_error") or ""
-            grid.append((name, f"{info['path'] or 'missing'} {detail}".rstrip()))
-    grid.append(("Files", f"[ok] {ok} up to date"))
+            executable = display_path(info["path"], args) if info["path"] else "missing"
+            grid.append((name, f"{executable} {detail}".rstrip()))
+    pending = counts["create"] + counts["update"]
+    installed = "0 installed" if state == "fresh" else f"{counts['ok']} up to date"
+    grid.append(("Files", f"{installed}, {pending} pending"))
     if args.verbose:
         host = report["host"]
         grid.append(("Host", f"{host['os']} {host['arch']} | Python {host['python']}"))
         if host["os"] == "Windows":
             grid.append(("Developer Mode", str(host["windows_developer_mode"])))
-        grid.extend((name, selection["origin"][name]) for name in ("runtime", "manuals"))
-    blocks = [view.text("Issues", "bold red"), *issues(view, report)] if report["issues"] else []
-    blocks.extend((view.text(f"State: {state}", "bold " + STYLES[state]), view.table([], grid)))
+        origins = ("runtime", "manuals") if selection["runtime"] == "herdr" else ("runtime",)
+        grid.extend((f"{name.capitalize()} origin", origin_label(selection["origin"][name])) for name in origins)
+    blocks = [view.text("Issues", "bold red"), *issues(view, args, report)] if report["issues"] else []
+    blocks.extend((view.text(f"Status: {STATUS_LABELS[state]} ({state})", "bold " + STYLES[state]), view.table([], grid)))
+    if state == "fresh" and counts["create"] and not args.verbose:
+        blocks.append(view.text("Use -v to list pending paths or run gongyu apply --dry-run to preview."))
     if overlay["problems"]:
-        blocks.append(view.text("Overlay problems", "bold yellow"))
-        for problem in overlay["problems"]:
-            location = f"line {problem['line']}: " if problem["line"] is not None else ""
-            source = f" ({problem['text']})" if problem["text"] else ""
-            blocks.append(view.text(f"[overlay] {location}{problem['reason']}{source}"))
-    table = action_table(view, args, report["actions"])
+        blocks.append(view.text("Local config problems", "bold yellow"))
+        blocks.extend(overlay_problems(view, args, overlay["problems"]))
+    table = action_table(view, args, report["actions"], fold_creates=state == "fresh")
     if table is not None:
         blocks.extend((view.text("Static checks", "bold cyan"), table))
     view.panel(f"gongyu doctor v{__version__}", blocks, STYLES[state])
+    if invalid_ledger:
+        view.line("Warning: Routing history could not be verified.", "bold yellow")
     if "primary_launch_command" in report:
         write(view.stream, "Launch: " + printable(report["primary_launch_command"]) + "\n")
 
@@ -221,23 +318,28 @@ def matrix(view, args, report):
     score = [f"{len(rows)} {'binding' if len(rows) == 1 else 'bindings'} across {roles} {'role' if roles == 1 else 'roles'}"]
     score.extend(f"{n} {state}" + (f" ({primary} primary)" if state == "qualified" else "")
                  for state, n in states.items())
-    score.append(f"{active} open")
+    score.append(f"{active} {'binding' if active == 1 else 'bindings'} with unassessed attempts")
     view.line("gongyu ledger matrix" + (f" | {args.role}" if args.role else ""), "bold")
     view.line(" | ".join(score), CYAN)
     if not rows:
         return
 
+    identity_keys = ["role", "harness"]
+    if args.verbose or any(row["route"] != "default" for row in rows):
+        identity_keys.append("route")
+    identity_keys.extend(("model", "effort"))
     cells = []
-    for row in rows:
+    for row in sorted(rows, key=lambda row: row["role"]):
         flags = []
         for key, label in FLAGS:
             if row[key]:
                 marker = "★ " if label == "primary" and view.utf8 else ""
                 flags.append(view.text(marker + label, STYLES[label]))
-        identity = [row[key] or "-" for key in ("role", "harness", "route", "model", "effort")]
+        identity = [row[key] or "-" for key in identity_keys]
         cells.append([*identity, view.text(row["state"], STYLES.get(row["state"], "dim")),
                       view.text(", ").join(flags) if flags else "-"])
-    view.show(view.table(("Role", "Harness", "Route", "Model", "Effort", "State", "Flags"), cells, rounded=True))
+    headers = [*(key.capitalize() for key in identity_keys), "State", "Flags"]
+    view.records(headers, cells, wrap_column="Flags")
 
 
 def binding(row):
@@ -245,18 +347,26 @@ def binding(row):
 
 
 def elapsed(timestamp, now=None):
-    if not isinstance(timestamp, str) or not any(sep in timestamp for sep in ("T", "t", " ")):
+    started = display_time(timestamp)
+    if started is None:
         return None
-    try:
-        started = datetime.fromisoformat(timestamp)
-    except ValueError:
-        return None
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
-    seconds = max(0, int((current - started).total_seconds()))
+    return duration(max(0, int((current - started).total_seconds())))
+
+
+def display_time(timestamp):
+    if not isinstance(timestamp, str) or not any(sep in timestamp for sep in ("T", "t", " ")):
+        return None
+    try:
+        value = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def duration(seconds):
     if seconds < 60:
         return f"{seconds}s"
     minutes, rem_s = divmod(seconds, 60)
@@ -269,6 +379,18 @@ def elapsed(timestamp, now=None):
     return f"{days}d {rem_h}h"
 
 
+def expiry_text(timestamp, verbose):
+    expiry = display_time(timestamp)
+    if verbose or expiry is None:
+        return f"expires {timestamp or '-'}"
+    remaining = (expiry - datetime.now(timezone.utc)).total_seconds()
+    if remaining <= 0:
+        return "expired"
+    relative = duration(int(remaining)).split()[0]
+    utc = expiry.astimezone(timezone.utc)
+    return f"expires in {relative} ({utc:%Y-%m-%d %H:%M} UTC)"
+
+
 def open_work(view, args, report):
     assignments, decisions = report["assignments"], report["decisions"]
     if not assignments and not decisions:
@@ -276,7 +398,8 @@ def open_work(view, args, report):
     if assignments:
         view.line(f"Unassessed Assignments ({len(assignments)})", "bold cyan")
         for row in assignments:
-            view.line(f"  {row['attempt_id']} | task {row['task_id']} | {row['role']}", "bold")
+            attempt = row["attempt_id"] if args.verbose else row["attempt_id"][:8]
+            view.line(f"  task {row['task_id']} | {row['role']} | {attempt}", "bold")
             age = elapsed(row.get("created_at"))
             suffix = f" | elapsed {age}" if age is not None else ""
             view.line(f"    {binding(row['agent'])} | {row['mode']} | {row['trust_level']}{suffix}")
@@ -284,10 +407,15 @@ def open_work(view, args, report):
                 view.line(f"    Worktree: {row['worktree'] or '-'} | Terminal: {row['terminal_id'] or '-'} | Created: {row['created_at']}")
     if decisions:
         view.line(f"Active Grants & Cooldowns ({len(decisions)})", "bold yellow")
+        width = view.console.width if view.console else shutil.get_terminal_size().columns
         for row in decisions:
-            view.line(f"  #{row['id']} {row['action']} | {row['actor']} | expires {row['expires_at'] or '-'}", "bold")
+            expiry = expiry_text(row["expires_at"], args.verbose)
+            view.line(f"  #{row['id']} {row['action']} | {row['actor']} | {expiry}", "bold")
             if row["target"]:
-                view.line("    Target: " + row["target"])
+                for line in wrap(printable(row["target"]), width=max(width, 13), initial_indent="    Target: ",
+                                 subsequent_indent=" " * 12, drop_whitespace=False, break_long_words=False,
+                                 break_on_hyphens=False):
+                    view.line(line)
             if row["role"]:
                 view.line(f"    {row['role']} | {binding(row)}")
             if row["attempt_id"]:
@@ -315,47 +443,67 @@ def catalog(view, report):
             if asset["id"].startswith(prefix + "/"):
                 rows.append((view.text(label, "bold cyan"), asset["id"], asset["description"]))
                 label = ""
-    view.show(view.table(("Category", "Asset", "Description"), rows, rounded=True))
+    view.records(("Category", "Asset", "Description"), rows, wrap_column="Description")
 
 
 def changes(view, args, report):
     applying = args.command == "apply"
     mode, actions = report["summary"]["mode"], report["actions"]
     counts = Counter(a["status"] for a in actions)
+    adopted = [a for a in actions if a.get("adopted")]
+    counts["ok"] -= sum(a["status"] == "ok" for a in adopted)
     title = "gongyu " + args.command
     if mode == "dry-run":
         title += " --dry-run (no files written)"
     elif mode == "check":
         title += " --check"
-    blocks = issues(view, report)
+    blocks = issues(view, args, report)
     if applying:
-        blocks.append(view.text("Scope: " + scope_line(report["selection"])))
+        blocks.append(view.table([], scope_rows(report["selection"])))
     table = action_table(view, args, actions)
     if table is not None:
         blocks.append(table)
+    if adopted:
+        blocks.append(view.text("Uninstall will remove these manuals.", "bold yellow"))
     folded = [f"[{s}] {counts[s]}" for s in ("ok", "absent") if counts[s]]
     subtitle = " | ".join(folded) + " (pass -v to list paths)" if folded and not args.verbose else ""
     failed = bool(report["issues"])
     preview = mode in ("dry-run", "check")
-    view.panel(title, blocks, RED if failed else YELLOW if preview else GREEN, subtitle)
+    warning = False
+    if applying:
+        overlay = report["overlay"]
+        if overlay["status"] in ("unresolved-placeholders", "incomplete-bindings"):
+            warning = True
+            path = display_path(overlay["path"], args)
+            detail = ("unresolved bindings" if overlay["status"] == "unresolved-placeholders"
+                      else "an invalid Primary Tech Lead binding")
+            roles_written = not (preview or failed) and any(
+                a["group"] == "role" and a["status"] in ("create", "update") for a in actions)
+            lead = "Roles written, but " if roles_written else ""
+            blocks.append(view.text(f"{lead}{path} still has {detail}.", "bold yellow"))
+    view.panel(title, blocks, RED if failed else YELLOW if preview or warning else GREEN, subtitle)
     if failed:
-        result = "Apply failed" if applying else "Uninstall failed"
+        result = "Preview blocked" if preview else "Apply failed" if applying else "Uninstall failed"
     elif applying:
         pending = counts["create"] + counts["update"]
         if preview:
             result = f"Plan: {counts['create']} to create, {counts['update']} to update, 0 conflicts."
-        else:
+        elif pending:
             unit = "change" if pending == 1 else "changes"
-            result = f"Applied {pending} {unit}" if pending else "No changes needed"
+            result = f"Applied {pending} {unit}"
+        else:
+            result = "No files changed" if warning else "No changes needed"
     elif preview:
-        result = f"Uninstall preview | Plan: {counts['remove']} to remove, {counts['skip']} to keep."
+        result = f"Uninstall preview | Plan: {counts['remove']} to remove, {counts['skip']} skipped."
     else:
         removed = counts["remove"]
         unit = "entry" if removed == 1 else "entries"
-        result = f"Removed {removed} {unit}"
+        result = f"Removed {removed} {unit}, {counts['skip']} skipped."
     view.line(result, "bold red" if failed else "bold")
-    if not applying:
-        view.line("Preserved: " + display_path(home_path(args) / ".agents/local", args).replace(os.sep, "/") + "/")
+    if not applying and not failed:
+        local = home_path(args) / ".agents/local"
+        if local.is_dir():
+            view.line("Preserved: " + display_path(local, args).replace(os.sep, "/") + "/")
 
 
 def render(args, report, stream):
@@ -375,6 +523,9 @@ def render(args, report, stream):
             return
         mode = "never"  # An explicit table in a pipe still carries no terminal controls.
     view = Display(stream, mode)
+    home = custom_home(args)
+    if home is not None:
+        view.line(f"Home  {home}")
     if args.command == "doctor":
         doctor(view, args, report)
     elif args.command in ("apply", "uninstall"):
@@ -387,4 +538,8 @@ def render(args, report, stream):
         open_work(view, args, report)
     else:
         receipt(view, args, report)
-    view.next(report["next"])
+    step = report["next"]
+    if "overlay" in report:
+        path = report["overlay"]["path"]
+        step = step.replace(f" in {path}, then run ", f" in {display_path(path, args)}, then run ", 1)
+    view.next(step)

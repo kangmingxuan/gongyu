@@ -39,7 +39,7 @@ def ledger_parser(commands):
     root = command(commands, "ledger", "Record assignments and manage the local routing matrix.", "ledger matrix")
     subs = root.add_subparsers(dest="ledger_command", required=True)
     assign = command(subs, "assign", "Record an assignment or replay its attempt ID.",
-                     "ledger assign --task-id docs-1 --role reviewer --harness codex --model example")
+                     "ledger assign --task-id docs-1 --role reviewer --harness codex --model example --trust-level trusted")
     assess = command(subs, "assess", "Record assessment evidence for an assignment.",
                      "ledger assess --attempt-id ATTEMPT --outcome pass")
     decide = command(subs, "decide", "Record a routing decision.",
@@ -48,7 +48,7 @@ def ledger_parser(commands):
     opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns.", "ledger open -v")
     for sub in (assign, assess, decide, matrix, opened):
         sub.add_argument("--home", metavar="DIR", help="Use the ledger under DIR/.agents/local (default: user home).")
-        output_options(sub, verbose=sub is opened)
+        output_options(sub, verbose=sub in (matrix, opened))
     for sub in (assign, decide):
         sub.add_argument("--attempt-id", help="Create or replay this ID (default: generate one)." if sub is assign
                          else "Use the binding from this existing assignment.")
@@ -57,7 +57,7 @@ def ledger_parser(commands):
         sub.add_argument("--model", required=sub is assign, help="Exact model ID in the agent binding.")
         sub.add_argument("--route", help="Provider route (default: default or the attempt's route).")
         sub.add_argument("--effort", default=None if sub is assign else "",
-                         help="Reasoning effort for the binding (default: unspecified).")
+                         help="Reasoning effort for the binding (default: none).")
     assign.add_argument("--task-id", required=True, help="Required task identifier, shared across retries.")
     assign.add_argument("--complexity", choices=("low", "med", "high"), default="med", help="Task complexity (default: med).")
     assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"),
@@ -102,7 +102,8 @@ def make_parser():
     for sub in (diag, install, remove, show):
         output_options(sub, verbose=sub is not show)
     for sub in (diag, install):
-        sub.add_argument("--harnesses", type=harness_list, metavar="LIST", help="all or comma-separated harness names")
+        sub.add_argument("--harnesses", type=harness_list, metavar="LIST",
+                         help=f"Comma-separated harness names ({', '.join(HARNESSES)}, or all).")
         sub.add_argument("--runtime", choices=("herdr", "none"), help="Select the runtime (default: saved scope or PATH).")
     for sub in (diag, install, remove):
         sub.add_argument("--home", metavar="DIR", help="Use this home and ignore ambient harness homes.")
@@ -171,8 +172,13 @@ def run(args):
         plan = apply.Plan(homes, scope, issues=[str(exc)])
     pending = sum(a.pending for a in plan.actions)
     code = int(bool(plan.issues) or (args.check and pending > 0))
+    overlay_text = plan.overlay
+    if (mode != "apply" or plan.issues) and any(a.group == "overlay" and a.status == "create" for a in plan.actions):
+        overlay_text = None  # The starter is part of the plan, but was not installed.
+    overlay_status, _, _ = doctor.check_overlay(overlay_text, scope.harnesses, checked=plan.overlay_checked)
     return code, {"selection": scope.selection(), "actions": [a.report() for a in plan.actions],
-                  "issues": plan.issues, "summary": {"mode": mode, "planned_writes": pending}}
+                  "issues": plan.issues, "summary": {"mode": mode, "planned_writes": pending},
+                  "overlay": {"path": str(homes.overlay), "status": overlay_status}}
 
 
 def main(argv=None):

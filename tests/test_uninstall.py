@@ -112,11 +112,14 @@ class UninstallTests(HostCase):
         owner_link.parent.mkdir(parents=True)
         link_directory(owner_link, note.parent)
         managed = self.home / ".gemini/config/skills/dispatch-brief"
+        self.which.side_effect = lambda name: name
         for report in (self.call("apply", "--harnesses", "agy", "--runtime", "none"), self.call("doctor"),
                        self.call("uninstall", "--dry-run"), self.call("uninstall")):
             links = [row["path"] for row in report["actions"] if row["group"] == "link"]
             self.assertIn(str(managed), links)
             self.assertNotIn(str(owner_link), links)
+            if report["command"] == "doctor":
+                self.assertEqual(report["summary"]["state"], "needs-onboarding")
         self.assertFalse(os.path.lexists(managed))
         self.assertEqual((owner_link / note.name).read_bytes(), b"owner note")
 

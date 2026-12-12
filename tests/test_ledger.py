@@ -44,7 +44,7 @@ class LedgerTests(HostCase):
                             "--complexity", "high", "--mode", "shadow-trial", "--trust-level", "untrusted-external",
                             "--terminal-id", "t1", "--worktree", "work", "--capabilities", "read,test", "--brief", "brief.md")
         self.assertEqual(uuid.UUID(hex=first["attempt_id"]).version, 4)
-        self.assertEqual(self.assign("changed", "--attempt-id", first["attempt_id"]), first)
+        self.assertEqual(self.assign("work", "--attempt-id", first["attempt_id"]), first)
         opened = self.call("ledger", "open")["assignments"]
         self.assertEqual(len(opened), 1)
         self.assertEqual(opened[0], dict(attempt_id=first["attempt_id"], task_id="work", role="review",
@@ -56,6 +56,102 @@ class LedgerTests(HostCase):
         self.assertEqual(self.rows()[0]["state"], "untested")
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+
+    def test_assignment_replay_reports_every_explicit_identity_conflict(self):
+        first = self.assign("work", "--attempt-id", "stable", "--route", "batch", "--effort", "high",
+                            "--mode", "co-review", "--trust-level", "untrusted-external")
+        same = self.assign("work", "--attempt-id=stable", "--route=batch", "--effort", "high",
+                           "--mode", "co-review", "--trust-level", "untrusted-external", "--brief", "new.md")
+        self.assertEqual(same, first)
+        changed = self.call("ledger", "assign", "--attempt-id", "stable", "--task-id", "other", "--role", "lead",
+                            "--harness", "claude", "--model", "other", "--route", "default", "--effort", "",
+                            "--mode", "primary", "--trust-level", "trusted", code=1)
+        self.assertIn("identity conflicts", changed["error"])
+        for flag in ("--task-id", "--role", "--harness", "--model", "--route", "--effort", "--mode", "--trust-level"):
+            self.assertIn(flag, changed["error"])
+        self.assertEqual(self.assign("work", "--attempt-id", "stable"), first)
+
+    def test_assessment_replay_uses_latest_effective_receipt(self):
+        attempt = self.assign("work")["attempt_id"]
+        flags = ("--true-catches", "2", "--scope-clean", "true", "--elapsed-s", "3.5")
+        first = self.assess(attempt, "pass", *flags)
+        self.assertEqual(self.assess(attempt, "pass", *flags), first)
+        changed = self.assess(attempt, "pass", *flags, "--rework", "1")
+        self.assertNotEqual(changed["assessment_id"], first["assessment_id"])
+        replacement = self.assess(attempt, "pass", *flags, "--rework", "1", "--supersedes", changed["assessment_id"])
+        self.assertNotEqual(replacement["assessment_id"], changed["assessment_id"])
+        self.decide("retire", "--attempt-id", attempt)
+        self.assertEqual(self.assess(attempt, "pass", *flags, "--rework", "1"), replacement)
+        self.assertEqual(self.rows()[0]["state"], "retired")
+        other_attempt = self.assign("work")["attempt_id"]
+        self.assess(other_attempt, "inconclusive", "--supersedes", replacement["assessment_id"])
+        self.assertEqual(self.assess(attempt, "pass", *flags), first)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM assessments").fetchone()[0], 4)
+
+    def test_assessment_replay_respects_persistent_guardrail_evidence(self):
+        first = self.assign("work")["attempt_id"]
+        breach = self.assess(first, "pass", "--guardrail-breach")
+        retry = self.assign("work")["attempt_id"]
+        self.assess(retry, "pass", "--supersedes", breach["assessment_id"])
+        self.assertEqual(self.assess(first, "pass", "--guardrail-breach"), breach)
+        self.assertEqual(self.rows()[0]["state"], "retired")
+
+    def test_unknown_attempt_errors_include_id_and_recovery_sources(self):
+        for report in (self.assess("missing-attempt", "pass", code=1),
+                       self.decide("retire", "--attempt-id", "missing-attempt", code=1)):
+            self.assertIn("missing-attempt", report["error"])
+            self.assertIn("gongyu ledger open", report["error"])
+            self.assertIn("--home", report["error"])
+            self.assertIn("original assign receipt", report["error"])
+
+    def test_matrix_history_blocks_database_creation_in_every_command(self):
+        pending = self.assign("work")["attempt_id"]
+        self.assess(pending, "pass")
+        original = self.matrix.read_bytes()
+        self.path.unlink()
+        commands = (
+            ("apply",), ("apply", "--dry-run"), ("apply", "--check"),
+            ("ledger", "assign", *self.key, "--task-id", "another"),
+            ("ledger", "assess", "--attempt-id", pending, "--outcome", "pass"),
+            ("ledger", "decide", "--attempt-id", pending, "--action", "retire", "--reason", "Example"),
+            ("ledger", "matrix"), ("ledger", "open"),
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                report = self.call(*command, code=1)
+                reason = report["error"] if command[0] == "ledger" else " ".join(report["issues"])
+                self.assertIn("routing history may be lost", reason)
+                self.assertIn("Restore", reason)
+                self.assertIn("back up", reason)
+                self.assertFalse(self.path.exists())
+                self.assertEqual(self.matrix.read_bytes(), original)
+        self.matrix.write_bytes(ledger.HEADER.encode())
+        self.call("ledger", "open")
+        self.assertTrue(self.path.exists())
+
+    def test_header_only_matrix_with_alignment_allows_ledger_creation(self):
+        heading = "".join(ledger.HEADER.splitlines(keepends=True)[:-1])
+        snapshot = heading + "| :--- | :---: | ---: | --- | --- | --- | --- |\n"
+        self.put(".agents/local/matrix.md", snapshot)
+        self.assertEqual(self.call("ledger", "open")["assignments"], [])
+        self.assertTrue(self.path.is_file())
+        self.assertEqual(self.matrix.read_bytes(), snapshot.encode())
+
+    def test_apply_rebuilds_missing_and_empty_matrix_from_ledger(self):
+        self.assess(self.assign("work")["attempt_id"], "pass")
+        original = self.matrix.read_bytes()
+        for exists in (False, True):
+            with self.subTest(exists=exists):
+                if exists:
+                    self.matrix.write_bytes(b"")
+                else:
+                    self.matrix.unlink()
+                preview = self.call("apply", "--dry-run")
+                self.assertEqual([a["status"] for a in preview["actions"] if a["group"] == "matrix"],
+                                 ["update" if exists else "create"])
+                self.call("apply")
+                self.assertEqual(self.matrix.read_bytes(), original)
 
     def test_concurrent_first_assignments_replay_once_per_attempt(self):
         def replay(attempt):

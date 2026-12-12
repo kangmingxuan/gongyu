@@ -14,6 +14,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import paths
+from .guidance import follow
 from .text import printable
 
 
@@ -104,6 +105,24 @@ def database_info(path):
     return database
 
 
+def check_database_creation(path):
+    """Protect a surviving matrix snapshot before either writer initializes a ledger."""
+    database = database_info(path)
+    if database is None:
+        matrix = path.with_name("matrix.md")
+        if paths.regular(matrix) is not None:
+            header = {line for line in HEADER.splitlines() if line.startswith("|")}
+            with matrix.open(encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    line = line.strip()
+                    if not (line.startswith("|") and line.endswith("|")):
+                        continue
+                    if line not in header and not re.fullmatch(r"[|:\s-]+", line):
+                        raise ValueError(f"Ledger database is missing and routing history may be lost. "
+                                         f"Restore {path} or back up {matrix} before proceeding.")
+    return database
+
+
 @contextmanager
 def read_database(path):
     """Never create SQLite sidecars in an inspected home, including on an idle WAL database."""
@@ -150,9 +169,12 @@ def diagnostics(local):
             with read_database(path) as db:
                 result["open_attempts"] = db.execute("SELECT COUNT(*) FROM assignments a WHERE NOT EXISTS "
                     "(SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)").fetchone()[0]
-                result["valid"] = db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-    except (OSError, sqlite3.Error, ValueError):
-        result.update(valid=False, open_attempts=0)
+                check = db.execute("PRAGMA quick_check").fetchone()[0]
+                if check != "ok":
+                    raise ValueError(check)
+                result["valid"] = True
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        result.update(valid=False, open_attempts=0, error=str(exc).split("\n", 1)[0][:256])
     return result
 
 
@@ -181,6 +203,12 @@ def assignment(db, attempt_id):
         WHERE attempt_id=?""", (attempt_id,)).fetchone()
 
 
+def unknown_attempt(args):
+    return ValueError(f"Unknown attempt ID: {args.attempt_id!r}. "
+                      f"Run {follow(args, 'ledger open')} to find pending attempts "
+                      "or check the original assign receipt.")
+
+
 def version_changed(verified, observed):
     return bool(verified and observed and verified != observed)
 
@@ -191,6 +219,9 @@ def assign(db, args, at):
         raise ValueError("Task and attempt IDs must contain text")
     row = assignment(db, attempt_id)
     if row is None:
+        for key, default in (("route", "default"), ("effort", ""), ("mode", "primary"), ("trust_level", "trusted")):
+            if getattr(args, key) is None:
+                setattr(args, key, default)
         role = role_for(db, args)
         fields = ("task_id", "harness_version", "complexity", "mode", "trust_level", "capabilities", "brief",
                   "terminal_id", "worktree")
@@ -199,6 +230,11 @@ def assign(db, args, at):
         if role["state"] == "qualified" and version_changed(role["verified_version"], args.harness_version):
             db.execute("UPDATE role_states SET version_changed=1 WHERE id=?", (role["id"],))
         row = assignment(db, attempt_id)
+    else:
+        conflicts = ["--" + key.replace("_", "-") for key in ("task_id", *KEY, "mode", "trust_level")
+                     if getattr(args, key) is not None and getattr(args, key) != row[key]]
+        if conflicts:
+            raise ValueError("Assignment identity conflicts with the existing attempt: " + ", ".join(conflicts))
     return {"assignment": {key: row[key] for key in row.keys() if key not in ("event_id", "role_id")}}
 
 
@@ -213,14 +249,15 @@ def record_decision(db, role_id, at, action, actor, reason, *, attempt_id=None, 
     return decision_id
 
 
-def recompute(db, role_id):
-    """Replay effective evidence and explicit decisions in receipt order. Each state owns its score window."""
+def recompute(db, role_id, *, through=None):
+    """Update a binding from its events, or read its historical state through a receipt ID."""
     rows = db.execute("""SELECT e.created_at, a.harness_version AS observed, s.outcome, s.scope_clean, s.guardrail_breach,
             task.task_id, task.harness_version, d.action, d.actor
         FROM events e LEFT JOIN assignments a ON a.event_id=e.id LEFT JOIN assessments s ON s.id=e.id
         LEFT JOIN assignments task ON task.attempt_id=s.attempt_id LEFT JOIN decisions d ON d.id=e.id
-        WHERE e.role_id=? AND (s.guardrail_breach=1 OR NOT EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=e.id))
-        ORDER BY e.id""", (role_id,))
+        WHERE e.role_id=? AND e.id<=COALESCE(?, e.id) AND (s.guardrail_breach=1 OR NOT EXISTS (
+            SELECT 1 FROM assessments newer WHERE newer.supersedes=e.id AND newer.id<=COALESCE(?, newer.id)))
+        ORDER BY e.id""", (role_id, through, through))
     state, primary, excluded = "untested", False, False
     verified, version, changed = None, "", False
     scores = {}
@@ -265,15 +302,16 @@ def recompute(db, role_id):
                 state = "trial" if state == "qualified" else "retired"
                 primary, changed = False, False
                 scores.clear()
-    db.execute("""UPDATE role_states SET state=?, is_primary=?, owner_excluded=?, last_verified_at=?,
-        verified_version=?, version_changed=? WHERE id=?""", (state, primary, excluded, verified, version, changed, role_id))
+    if through is None:
+        db.execute("""UPDATE role_states SET state=?, is_primary=?, owner_excluded=?, last_verified_at=?,
+            verified_version=?, version_changed=? WHERE id=?""", (state, primary, excluded, verified, version, changed, role_id))
     return state
 
 
 def assess(db, args, at):
     row = assignment(db, args.attempt_id)
     if row is None:
-        raise ValueError("Unknown attempt ID")
+        raise unknown_attempt(args)
     if min(args.true_catches, args.false_positives, args.rework) < 0 or (
             args.elapsed_s is not None and (not math.isfinite(args.elapsed_s) or args.elapsed_s < 0)):
         raise ValueError("Assessment counts and elapsed time must be finite and nonnegative")
@@ -283,13 +321,20 @@ def assess(db, args, at):
         if not prior or tuple(prior) != (row["task_id"], row["role_id"]):
             raise ValueError("Supersede an assessment for the same task and agent-role binding")
     role_id = row["role_id"]
+    fields = ("attempt_id", "outcome", "assessor", "evidence", "target_rev", "true_catches", "false_positives",
+              "rework", "elapsed_s", "guardrail_breach")
+    clean = None if args.scope_clean is None else args.scope_clean == "true"
+    values = dict(reason=redact(args.reason), lesson=redact(args.lesson)[:160], scope_clean=clean,
+                  **{key: getattr(args, key) for key in fields})
+    if args.supersedes is None:
+        latest = db.execute("""SELECT s.* FROM assessments s WHERE s.attempt_id=? AND (
+            s.guardrail_breach=1 OR NOT EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=s.id))
+            ORDER BY s.id DESC LIMIT 1""", (args.attempt_id,)).fetchone()
+        if latest and all(latest[key] == value for key, value in values.items()):
+            return {"assessment_id": latest["id"], "state": recompute(db, role_id, through=latest["id"])}
     before = db.execute("SELECT state FROM role_states WHERE id=?", (role_id,)).fetchone()[0]
     assessment_id = event(db, role_id, at)
-    fields = ("attempt_id", "outcome", "assessor", "evidence", "target_rev", "true_catches", "false_positives",
-              "rework", "elapsed_s", "supersedes", "guardrail_breach")
-    clean = None if args.scope_clean is None else args.scope_clean == "true"
-    insert(db, "assessments", dict(id=assessment_id, reason=redact(args.reason), lesson=redact(args.lesson)[:160],
-           scope_clean=clean, **{key: getattr(args, key) for key in fields}))
+    insert(db, "assessments", dict(id=assessment_id, supersedes=args.supersedes, **values))
     state = recompute(db, role_id)
     if before != state:
         record_decision(db, role_id, at, state, "automatic", f"{before} -> {state}",
@@ -303,7 +348,7 @@ def decide(db, args, at):
     if args.attempt_id is not None:
         attempt = assignment(db, args.attempt_id)
         if attempt is None:
-            raise ValueError("Unknown attempt ID")
+            raise unknown_attempt(args)
         if any(getattr(args, k) and getattr(args, k) != attempt[k] for k in KEY if k != "route") or (
                 args.route is not None and args.route != attempt["route"]):
             raise ValueError("Decision identity conflicts with the assignment")
@@ -416,7 +461,7 @@ def run(home, args):
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
     with paths.installation_lock(home, timeout=5):
-        if not database_info(path):
+        if not check_database_creation(path):
             local.mkdir(parents=True, exist_ok=True)
             paths.atomic_file(path, initial_database(), 0o600, None)
         with closing(sqlite3.connect(path, isolation_level=None)) as db, db:

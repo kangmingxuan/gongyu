@@ -159,9 +159,7 @@ def load_overlay(homes):
     return text
 
 
-def manual(plan, tool, update, inspect):
-    path = plan.homes.agents / "skills" / tool / "SKILL.md"
-    info = paths.regular(path)
+def manual(plan, tool, path, info, update, inspect):
     present = info is not None and info.st_size > 0
     if plan.scope.manuals == "existing" or (present and not update):
         plan.actions.append(Action("manual", path, "ok" if present else "optional-missing"))
@@ -223,14 +221,16 @@ def build(homes, scope, *, update=False, inspect=False):
             database = log.with_name("ledger.db")
             matrix = log.with_name("matrix.md")
             with plan.checking("ledger", database):
-                ledger.database_info(database)
+                ledger.check_database_creation(database)
                 plan.file("ledger", database, None, preserve=True)
             with plan.checking("matrix", matrix):
                 snapshot = ledger.HEADER
-                if paths.regular(matrix) is None and paths.regular(database):
+                info = paths.regular(matrix)
+                preserve = info is not None and info.st_size > 0
+                if not preserve and paths.regular(database):
                     with ledger.read_database(database) as db:
                         snapshot = ledger.render(ledger.matrix_rows(db, ledger.timestamp(ledger.now())))
-                plan.file("matrix", matrix, snapshot.encode(), preserve=True)
+                plan.file("matrix", matrix, snapshot.encode(), preserve=preserve)
         name, description, body = roles.parse_tech_lead_source(policy.decode("utf-8"))
         body = roles.compose_markdown(body, plan.overlay)
         for key in scope.harnesses:
@@ -241,9 +241,18 @@ def build(homes, scope, *, update=False, inspect=False):
 
         skills = ["dispatch-brief"]
         if scope.runtime == "herdr":
+            manual_entries = []
             for tool in herdr.TOOLS:
-                with plan.checking("manual", homes.agents / "skills" / tool / "SKILL.md"):
-                    if manual(plan, tool, update, inspect or bool(plan.issues)):
+                path = homes.agents / "skills" / tool / "SKILL.md"
+                with plan.checking("manual", path):
+                    info = paths.regular(path)
+                    if not inspect and scope.origin["manuals"] == "auto" and info is not None and info.st_size:
+                        raise ValueError("Existing manual requires --manuals existing or --manuals generate. "
+                                         "Choosing generate makes uninstall remove this file.")
+                    manual_entries.append((tool, path, info))
+            for tool, path, info in manual_entries:
+                with plan.checking("manual", path):
+                    if manual(plan, tool, path, info, update, inspect or bool(plan.issues)):
                         skills.append(tool)
         for key, rel in (("claude", ".claude/skills"), ("agy", ".gemini/config/skills")):
             if key in scope.harnesses:

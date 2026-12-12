@@ -1,10 +1,18 @@
 # Usage — Launch, Smoke Test & Daily Prompts
 
-Run `gongyu doctor --strict --json` (passing any custom `--codex-home` or `--copilot-home` flags). Require exit code `0`, `summary.state: "converged"`, `selection.runtime: "herdr"`, `ledger.valid: true`, and `ledger.matrix_bytes > 0` (`~/.agents/local/matrix.md` present; run `gongyu apply` or `gongyu ledger matrix` if missing on an upgraded host). Open **Herdr GUI** in your workspace, export matching `CODEX_HOME` or `COPILOT_HOME` in that terminal if you installed with custom homes, and confirm `herdr-app ls` lists your terminal's `HC_TERMINAL_ID` before dispatching workers.
+- Run `gongyu doctor --strict --json` with the same home and scope flags used for apply.
+- Require exit code `0` and `summary.state: "converged"`.
+- For ledger-backed work, confirm `ledger.valid: true` and `ledger.matrix_bytes > 0`.
+- For worker dispatch, require `selection.runtime: "herdr"` and open a **Herdr GUI** terminal in your workspace.
+- Before dispatching workers, confirm that `herdr-app ls` lists the terminal's `HC_TERMINAL_ID`.
 
-## 1. Launch Your Tech Lead Inside Herdr GUI
+## 1. Launch Your Tech Lead
 
-`gongyu doctor --strict` prints your ready-to-paste `Launch: <command>` (`primary_launch_command` in `doctor --json`) directly from your verified Primary Tech Lead row. Verify effective harness permissions per [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) (`gongyu show docs/permissions-and-safety.md`) first, then run that command inside a **Herdr GUI** terminal:
+`gongyu doctor --strict` prints `Launch: <command>` (`primary_launch_command` in JSON) when the installation converges. The command includes the environment assignment for a custom Codex or Copilot home.
+
+Verify effective harness permissions before launch. [Permission checks](permissions-and-safety.md#pre-launch-effective-permission-gate)
+
+Run `Launch: <command>` in your terminal. Use a **Herdr GUI** terminal for worker dispatch. The launch arguments depend on the primary harness.
 
 - **Claude Code:** `claude --agent tech-lead --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
@@ -91,7 +99,7 @@ gongyu ledger assess --attempt-id "<attempt-id>" --outcome pass \
 # Transient infra/quota cooldown (requires row selector or --attempt-id, plus finite --expires-at)
 gongyu ledger decide --action cooldown --actor tech-lead \
   --harness codex --model "<codex-primary-model>" --role implementer --effort high \
-  --expires-at "2026-12-10T18:00:00Z" --reason "Transient endpoint rate limit"
+  --expires-at "<future-iso-8601-utc-time>" --reason "Transient endpoint rate limit"
 
 # Promote Primary (requires qualified state for --actor tech-lead; --actor owner accepts any state)
 gongyu ledger decide --action promote-primary --actor tech-lead \
@@ -109,8 +117,11 @@ gongyu ledger decide --action retire --actor owner \
   --reason "Owner excluded model from code writes"
 gongyu ledger decide --action approve-grant --actor owner \
   --target "git push origin feat/retry-fix" \
-  --expires-at "2026-12-10T17:30:00Z" --reason "Owner confirmed branch push after review"
+  --expires-at "<future-iso-8601-utc-time>" --reason "Owner confirmed branch push after review"
 ```
+
+- Replace the expiry placeholder with a future ISO 8601 UTC time.
+- Confirm the returned decision ID appears as active in `gongyu ledger open`.
 
 ## 5. What Local State Looks Like
 

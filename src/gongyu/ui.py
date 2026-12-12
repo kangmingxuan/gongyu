@@ -2,7 +2,6 @@
 
 import codecs
 import os
-import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -123,14 +122,9 @@ def overview(view):
         view.line("  " + step)
 
 
-def error(message, command, suffix):
-    topic = ["gongyu"] + ([command] if command else [])
-    if command == "ledger" and suffix and suffix[0] in ("matrix", "open", "assign", "assess", "decide"):
-        topic += suffix
-    hint = "Run '" + " ".join(topic) + " --help'."
-    if command == "show" and message.startswith("Unknown asset ID:"):
+def error(message, hint):
+    if message.startswith("Unknown asset ID:"):
         message = message.removesuffix(". Run 'gongyu show' to list assets.")
-        hint = "Run 'gongyu show' to list assets."
     write(sys.stderr, f"error: {printable(message)}\nhint: {hint}\n")
 
 
@@ -148,31 +142,6 @@ def display_path(value, args):
         if actual_home == home_path(args) and path.is_relative_to(actual_home) and ".." not in path.parts:
             return (Path("~") / path.relative_to(actual_home)).as_posix()
     return str(path)
-
-
-def follow(args, command):
-    """Keep the next command in the same explicitly selected installation or ledger."""
-    flags = ["home"]
-    if not command.startswith("ledger"):
-        flags.extend(("codex_home", "copilot_home"))
-    if command.startswith(("doctor", "apply")):
-        flags.extend(("harnesses", "runtime"))
-    if command.startswith("apply"):
-        flags.append("manuals")
-    result = "gongyu " + command
-    for name in flags:
-        value = getattr(args, name, None)
-        if value is not None:
-            value = ",".join(value) if isinstance(value, list) else value
-            # Single quotes work in POSIX shells and PowerShell for ordinary paths with spaces.
-            if not re.fullmatch(r"[\w./:\\, +~-]+", value):
-                return f"Run 'gongyu {command}' with the same scope and home options."
-            if " " in value or value.startswith("~") or (os.name != "nt" and "\\" in value):
-                value = "'" + value + "'"
-            result += f" --{name.replace('_', '-')} {value}"
-    if command.startswith("apply") and getattr(args, "update_core", False):
-        result += " --update-core"
-    return result
 
 
 def scope_line(selection):
@@ -202,6 +171,8 @@ def doctor(view, args, report):
     health = "missing"
     if ledger["exists"]:
         health = "valid" if ledger["valid"] else "invalid"
+    elif ledger.get("error"):
+        health = "invalid"
     selected = list(selection["harnesses"])
     if selection["runtime"] == "herdr":
         selected.extend(TOOLS)
@@ -227,33 +198,18 @@ def doctor(view, args, report):
         grid.extend((name, selection["origin"][name]) for name in ("runtime", "manuals"))
     blocks = [view.text("Issues", "bold red"), *issues(view, report)] if report["issues"] else []
     blocks.extend((view.text(f"State: {state}", "bold " + STYLES[state]), view.table([], grid)))
+    if overlay["problems"]:
+        blocks.append(view.text("Overlay problems", "bold yellow"))
+        for problem in overlay["problems"]:
+            location = f"line {problem['line']}: " if problem["line"] is not None else ""
+            source = f" ({problem['text']})" if problem["text"] else ""
+            blocks.append(view.text(f"[overlay] {location}{problem['reason']}{source}"))
     table = action_table(view, args, report["actions"])
     if table is not None:
-        blocks.append(table)
+        blocks.extend((view.text("Static checks", "bold cyan"), table))
     view.panel(f"gongyu doctor v{__version__}", blocks, STYLES[state])
-    if state == "converged" and overlay["status"] == "ok" and report["primary_launch_command"]:
+    if "primary_launch_command" in report:
         write(view.stream, "Launch: " + printable(report["primary_launch_command"]) + "\n")
-
-    if state == "needs-attention":
-        hint = "Resolve the issues above and repeat doctor."
-    elif state == "needs-onboarding" and overlay["status"] != "missing":
-        hint = f"Complete the Primary Tech Lead binding in {overlay_path}, then repeat apply with the same options."
-    elif state != "converged" or health == "missing":
-        hint = follow(args, "apply --dry-run")
-        if args.herdr_core_home or args.herdr_app_home:
-            if hint.startswith("Run "):
-                hint = "Confirm the effective Herdr homes for apply. " + hint
-            else:
-                hint = "Confirm the effective Herdr homes for apply, then preview with " + hint
-    elif health == "invalid":
-        hint = "Inspect the invalid ledger before recording new work."
-    elif not ledger["matrix_bytes"]:
-        hint = follow(args, "ledger matrix")
-    elif selection["runtime"] == "herdr" and not session["in_herdr_session"]:
-        hint = "Open a Herdr GUI terminal and verify permissions before launch."
-    else:
-        hint = "Verify permissions and follow the role-load check in gongyu show docs/usage.md."
-    view.next(hint)
 
 
 def matrix(view, args, report):
@@ -269,7 +225,6 @@ def matrix(view, args, report):
     view.line("gongyu ledger matrix" + (f" | {args.role}" if args.role else ""), "bold")
     view.line(" | ".join(score), CYAN)
     if not rows:
-        view.next(follow(args, "ledger matrix") if args.role else "gongyu ledger assign --help")
         return
 
     cells = []
@@ -283,7 +238,6 @@ def matrix(view, args, report):
         cells.append([*identity, view.text(row["state"], STYLES.get(row["state"], "dim")),
                       view.text(", ").join(flags) if flags else "-"])
     view.show(view.table(("Role", "Harness", "Route", "Model", "Effort", "State", "Flags"), cells, rounded=True))
-    view.next(follow(args, "ledger open"))
 
 
 def binding(row):
@@ -340,12 +294,6 @@ def open_work(view, args, report):
                 view.line("    Attempt: " + row["attempt_id"])
             if args.verbose:
                 view.line(f"    Created: {row['created_at']} | Evidence: {row['evidence_ids'] or '-'} | Reason: {row['reason']}")
-    hint = "gongyu ledger assign --help"
-    if assignments:
-        hint = "gongyu ledger assess --help"
-    elif decisions:
-        hint = follow(args, "ledger matrix")
-    view.next(hint)
 
 
 def receipt(view, args, report):
@@ -353,15 +301,11 @@ def receipt(view, args, report):
         row = report["assignment"]
         view.line(f"Assignment {row['attempt_id']} | task {row['task_id']}", "bold green")
         view.line(f"  {row['role']} | {binding(row)} | {row['mode']}")
-        hint = "gongyu ledger assess --help"
     elif args.ledger_command == "assess":
         view.line(f"Assessment {report['assessment_id']} | state: {report['state']} (matrix.md updated)", "bold green")
-        hint = follow(args, "ledger matrix")
     else:
         action = report["action"]
         view.line(f"Decision {report['decision_id']} | action: {action} (matrix.md updated)", "bold green")
-        hint = follow(args, "ledger open" if action in ("approve-grant", "cooldown") else "ledger matrix")
-    view.next(hint)
 
 
 def catalog(view, report):
@@ -372,7 +316,6 @@ def catalog(view, report):
                 rows.append((view.text(label, "bold cyan"), asset["id"], asset["description"]))
                 label = ""
     view.show(view.table(("Category", "Asset", "Description"), rows, rounded=True))
-    view.next("gongyu show docs/setup.md")
 
 
 def changes(view, args, report):
@@ -397,33 +340,22 @@ def changes(view, args, report):
     view.panel(title, blocks, RED if failed else YELLOW if preview else GREEN, subtitle)
     if failed:
         result = "Apply failed" if applying else "Uninstall failed"
-        hint = "Resolve the issues above, then preview again with the same options."
     elif applying:
         pending = counts["create"] + counts["update"]
         if preview:
             result = f"Plan: {counts['create']} to create, {counts['update']} to update, 0 conflicts."
-            next_command = "doctor --strict"
-            if pending:
-                next_command = "apply" if mode == "dry-run" else "apply --dry-run"
-            hint = follow(args, next_command)
         else:
             unit = "change" if pending == 1 else "changes"
             result = f"Applied {pending} {unit}" if pending else "No changes needed"
-            hint = follow(args, "doctor --strict")
-            if any(a["group"] == "overlay" and a["status"] == "create" for a in actions):
-                hint = "Complete the Primary Tech Lead binding in the new overlay, then repeat apply with the same options."
     elif preview:
         result = f"Uninstall preview | Plan: {counts['remove']} to remove, {counts['skip']} to keep."
-        hint = follow(args, "uninstall") if counts["remove"] else "No removal is needed."
     else:
         removed = counts["remove"]
         unit = "entry" if removed == 1 else "entries"
         result = f"Removed {removed} {unit}"
-        hint = follow(args, "uninstall --dry-run")
     view.line(result, "bold red" if failed else "bold")
     if not applying:
         view.line("Preserved: " + display_path(home_path(args) / ".agents/local", args).replace(os.sep, "/") + "/")
-    view.next(hint)
 
 
 def render(args, report, stream):
@@ -455,3 +387,4 @@ def render(args, report, stream):
         open_work(view, args, report)
     else:
         receipt(view, args, report)
+    view.next(report["next"])

@@ -43,7 +43,7 @@ def iter_repo_files(root: pathlib.Path) -> list[pathlib.Path]:
                       and not d.endswith(".egg-info")]
         cur = pathlib.Path(dirpath)
         for name in sorted(filenames):
-            if not name.endswith(".pyc"):
+            if name != ".git" and not name.endswith(".pyc"):
                 files.append(cur / name)
     return sorted(files)
 

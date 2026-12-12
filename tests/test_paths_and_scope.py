@@ -155,8 +155,12 @@ class ScopeTests(HostCase):
                     json.dumps({**valid, "harnesses": ["codex", "codex"]}).encode(),
                     json.dumps({**valid, "schema_version": True}).encode()):
             path.write_bytes(raw)
-            self.assertIn("gongyu.json", str(self.call("apply", "--harnesses", "codex", code=1)["issues"]))
-            self.assertEqual(self.call("doctor", code=1)["summary"]["state"], "needs-attention")
+            blocked = self.call("apply", "--harnesses", "codex", code=1)
+            self.assertIn("gongyu.json", str(blocked["issues"]))
+            self.assertTrue(blocked["next"].startswith("Resolve the reported issues, then run gongyu apply --dry-run"))
+            report = self.call("doctor", code=1)
+            self.assertEqual(report["summary"]["state"], "needs-attention")
+            self.assertTrue(report["next"].startswith("Resolve the reported issues, then run gongyu doctor"))
             self.assertEqual(path.read_bytes(), raw)
             self.assertEqual(list(path.parent.iterdir()), [path])
 

@@ -104,7 +104,7 @@ class WheelTests(unittest.TestCase):
             report("show", "../README.md", expected=2)
             report("apply", "--check", "--dry-run", expected=2)
             self.assertEqual(report("doctor")["summary"]["state"], "fresh")
-            self.assertIn("State: fresh", invoke(gongyu, "doctor", runtime=True))
+            self.assertIn("Status: Not installed (fresh)", invoke(gongyu, "doctor", runtime=True))
             report("doctor", "--strict", expected=1)
             report("apply", "--check", expected=1)
             report("apply", "--dry-run")

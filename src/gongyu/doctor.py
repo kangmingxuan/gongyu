@@ -6,6 +6,7 @@ import re
 import shlex
 import sys
 import subprocess
+from pathlib import Path
 
 from . import apply, assets, ledger, paths
 from .guidance import powershell_literal
@@ -249,8 +250,16 @@ def launch_command(binding, homes):
     prefix = ""
     if harness in ("codex", "copilot"):
         harness_home = getattr(homes, harness)
-        if harness_home != homes.home / f".{harness}":
-            variable, value = f"{harness.upper()}_HOME", str(harness_home)
+        variable = f"{harness.upper()}_HOME"
+        ambient = os.environ.get(variable)
+        try:
+            shell_home = Path(ambient) if ambient else Path.home() / f".{harness}"
+            if harness == "codex" and shell_home.parts[:1] == ("~",):
+                shell_home = paths.absolute(ambient, tilde=Path.home())
+        except (RuntimeError, ValueError):
+            shell_home = None
+        if harness_home != shell_home:
+            value = str(harness_home)
             prefix = (f"$env:{variable}={powershell_literal(value)}; " if os.name == "nt"
                       else f"{variable}={shlex.quote(value)} ")
     if harness == "codex":
@@ -277,33 +286,38 @@ def cli_details(executable, probe):
     return result
 
 
+STARTER_PLACEHOLDER_REASON = "Unresolved starter placeholder: "
+
+
+def check_overlay(text, harnesses, *, checked):
+    if not checked or text is None:
+        return ("missing" if checked else "unverified"), [], None
+    source = text.split("\n")
+    visible = strip_markdown_comments_and_fences(text).split("\n")
+    starter = assets.read("roles/local-tech-lead.md.template").decode("utf-8")
+    tokens = set(PLACEHOLDER.findall(strip_markdown_comments_and_fences(starter)))
+    problems = []
+
+    def problem(index, reason):
+        problems.append({"line": index + 1 if index is not None else None,
+                         "text": source[index] if index is not None else "", "reason": reason})
+
+    for number, line in enumerate(visible):
+        for token in dict.fromkeys(PLACEHOLDER.findall(line)):
+            if token in tokens:
+                problem(number, STARTER_PLACEHOLDER_REASON + token)
+    unresolved = bool(problems)
+    binding = primary_binding(visible, harnesses, problem)
+    status = "unresolved-placeholders" if unresolved else "incomplete-bindings" if binding is None else "ok"
+    return status, problems, binding
+
+
 def diagnose(homes, scope, probe=False):
     plan = apply.build(homes, scope, inspect=True)
     for key in scope.harnesses:
         if not scope.clis[key]:
             plan.issues.append(f"Selected harness is missing from PATH: {key}")
-    binding, problems = None, []
-    if not plan.overlay_checked:
-        overlay = "unverified"
-    elif plan.overlay is None:
-        overlay = "missing"
-    else:
-        source = plan.overlay.split("\n")
-        visible = strip_markdown_comments_and_fences(plan.overlay).split("\n")
-        starter = assets.read("roles/local-tech-lead.md.template").decode("utf-8")
-        tokens = set(PLACEHOLDER.findall(strip_markdown_comments_and_fences(starter)))
-
-        def problem(index, reason):
-            problems.append({"line": index + 1 if index is not None else None,
-                             "text": source[index] if index is not None else "", "reason": reason})
-
-        for number, line in enumerate(visible):
-            for token in dict.fromkeys(PLACEHOLDER.findall(line)):
-                if token in tokens:
-                    problem(number, f"Unresolved starter placeholder: {token}")
-        unresolved = bool(problems)
-        binding = primary_binding(visible, scope.harnesses, problem)
-        overlay = "unresolved-placeholders" if unresolved else "incomplete-bindings" if binding is None else "ok"
+    overlay, problems, binding = check_overlay(plan.overlay, scope.harnesses, checked=plan.overlay_checked)
     if plan.issues:
         state = "needs-attention"
     elif (scope.saved is None and overlay in ("missing", "ok") and all(
@@ -317,13 +331,16 @@ def diagnose(homes, scope, probe=False):
     else:
         state = "converged"
     terminal = os.environ.get("HC_TERMINAL_ID") or None
+    local = {"path": str(homes.overlay), "status": overlay, "problems": problems}
+    if overlay == "ok":
+        local["primary"] = dict(zip(("harness", "model", "effort"), binding))
     return {
         "host": {"os": platform.system(), "arch": platform.machine(), "python": platform.python_version(),
                  "python_ok": sys.version_info >= (3, 11), "windows_developer_mode": paths.read_windows_developer_mode()},
         "selection": scope.selection(),
         "clis": {name: cli_details(path, probe) for name, path in scope.clis.items()},
         "actions": [a.report() for a in plan.actions],
-        "overlay": {"path": str(homes.overlay), "status": overlay, "problems": problems},
+        "overlay": local,
         **({"primary_launch_command": launch_command(binding, homes)} if state == "converged" else {}),
         "runtime_session": {"in_herdr_session": bool(terminal), "terminal_id": terminal},
         "ledger": ledger.diagnostics(homes.overlay.parent),

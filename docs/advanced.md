@@ -2,6 +2,15 @@
 
 Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with direct `hc run --bg` launches out of the box. Use this guide for optional Herdr GUI worker templates, `programs.json` launcher entries, shell shortcuts, custom harness homes, live troubleshooting drills, or removal.
 
+## CLI Output Modes and Redirection
+
+- Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, `ledger open`, or `ledger matrix` for more detail, such as full paths and records.
+- Each command that accepts `--json` also accepts `--color auto|always|never`.
+- A nonempty `NO_COLOR` selects plain output.
+- Redirect `show ASSET` to read the original file.
+- Redirect `ledger matrix` to read the Markdown snapshot.
+- An explicit `ledger matrix --color=always` selects the table in a pipe, with no ANSI escapes.
+
 ## 1. Herdr GUI Integration (`herdr-app` + `hc`)
 
 Gongyu targets the **Herdr GUI** app (`herdr-app` together with its bundled `hc` terminal core; legacy CLI-only `herdr` is not targeted).
@@ -52,7 +61,8 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c mod
 
 - `CODEX_HOME` and `COPILOT_HOME` must be absolute paths outside `~/.agents/`. `COPILOT_HOME` must not contain a literal `~` (Copilot CLI does not expand `~`).
 - `--home` ignores ambient harness homes. Supply custom paths with `--codex-home` or `--copilot-home` on each `gongyu` invocation (`doctor`, `apply`, and `uninstall`), because `~/.agents/gongyu.json` records only the logical selection.
-- Run the converged doctor's `Launch: <command>` to start the primary Codex or Copilot harness with its custom home. The command includes the environment assignment for a POSIX shell or Windows PowerShell. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
+- Before launch, verify that the launch terminal uses the intended harness home. Doctor adds the environment assignment, in POSIX shell or Windows PowerShell form, only when the selected home differs from the one that doctor's own environment resolves.
+- Run the command after the converged doctor's `Launch:` to start the primary Codex or Copilot harness. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
 - For a separate launcher, set the matching `CODEX_HOME` or `COPILOT_HOME` in its environment.
 - Verify that the custom-home role loaded. [Role Load Check](usage.md#step-1-role-load-check)
 - **Copilot skill lookup under `COPILOT_HOME`**: Gongyu links skills only into `~/.claude/skills/` and `~/.gemini/config/skills/`, and setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. Link or copy `~/.agents/skills/dispatch-brief` (and `hc` / `herdr-app` manuals when using `--runtime herdr`) into `<COPILOT_HOME>/skills/` if you want Copilot to discover them under a custom home.

@@ -1,18 +1,15 @@
 # Usage — Launch, Smoke Test & Daily Prompts
 
-- Run `gongyu doctor --strict --json` with the same home and scope flags used for apply.
-- Require exit code `0` and `summary.state: "converged"`.
-- For ledger-backed work, confirm `ledger.valid: true` and `ledger.matrix_bytes > 0`.
-- For worker dispatch, require `selection.runtime: "herdr"` and open a **Herdr GUI** terminal in your workspace.
-- Before dispatching workers, confirm that `herdr-app ls` lists the terminal's `HC_TERMINAL_ID`.
-
 ## 1. Launch Your Tech Lead
 
-`gongyu doctor --strict` prints `Launch: <command>` (`primary_launch_command` in JSON) when the installation converges. The command includes the environment assignment for a custom Codex or Copilot home.
+1. Run `gongyu doctor --strict --json` with the same home and scope flags that you used for `gongyu apply`. Require exit code `0`.
+2. Verify effective harness permissions. See [Permission checks](permissions-and-safety.md#pre-launch-effective-permission-gate).
+3. For worker dispatch, require `selection.runtime: "herdr"` in that report. Open a **Herdr GUI** terminal in your workspace and confirm that `herdr-app ls` lists the terminal's `HC_TERMINAL_ID`.
+4. For ledger-backed work, run the ledger checks in [JSON Preflight Checks](#json-preflight-checks) on the same report.
+5. Verify that the launch terminal uses the intended harness home. Doctor adds a `CODEX_HOME` or `COPILOT_HOME` assignment only when the selected home differs from the one that doctor's own environment resolves.
+6. Run `primary_launch_command` from that report. Human output shows the same command after `Launch:`.
 
-Verify effective harness permissions before launch. [Permission checks](permissions-and-safety.md#pre-launch-effective-permission-gate)
-
-Run `Launch: <command>` in your terminal. Use a **Herdr GUI** terminal for worker dispatch. The launch arguments depend on the primary harness.
+The launch arguments depend on the primary harness:
 
 - **Claude Code:** `claude --agent tech-lead --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
@@ -34,6 +31,8 @@ From your already-loaded instructions, quote my Primary Tech Lead declaration an
 
 ### Step 2: Herdr GUI Worker Handoff
 
+Send Step 2 only when the section 1 checks for worker dispatch and ledger-backed work pass. See [JSON Preflight Checks](#json-preflight-checks).
+
 After Step 1 passes, send this one-line trigger to your Tech Lead:
 
 ```text
@@ -47,6 +46,8 @@ Dispatch one approved worker via `hc run --bg` to compute SHA-256 of `~/.agents/
 ```
 
 **Pass:** Tech Lead dispatches via `hc run --bg`, treats `hc wait <T>` return as a wakeup to verify the literal `hc send <parent>` callback and read back the complete result file, matches the SHA-256 digest independently, verifies `git status --porcelain` is clean before recording `--scope-clean true`, and leaves no smoke worker in `hc ls`.
+
+Optionally, run this manual check to compute the SHA-256 digest of the installed Tech Lead policy for comparison with the worker result. The command reads the default home. For an installation under another `--home`, hash the policy under that home in both places.
 
 ```sh
 python -c "import hashlib, pathlib; print(hashlib.sha256((pathlib.Path.home() / '.agents/sources/tech-lead.md').read_bytes()).hexdigest())"
@@ -67,23 +68,56 @@ python -c "import hashlib, pathlib; print(hashlib.sha256((pathlib.Path.home() / 
   My current lead harness has no live browser tool. Check Harnesses & Capabilities, dispatch a browser-capable worker to reproduce the layout regression on http://localhost:3000 and capture DOM/console evidence into local/runs/, then dispatch an implementer in an isolated worktree to fix the CSS and re-verify.
   ```
 
-## 4. `gongyu ledger` Daily Loop & Command Reference
+<a id="5-what-local-state-looks-like"></a>
 
-The Tech Lead tracks routing qualification and open attempts via `gongyu ledger` (pass `--json` on each subcommand via `gongyu ledger <subcommand> --json`, or inspect full options with `gongyu ledger <subcommand> --help`):
+## 4. What Local State Looks Like
+
+```text
+~/.agents/local/
+├── tech-lead.md                             # Static capabilities, Primary Tech Lead & delegation policy
+├── ledger.db                                # Warm SQLite WAL ledger (assignments, assessments, decisions)
+├── matrix.md                                # Hot <= 6,000 UTF-8 bytes routing table regenerated from ledger.db
+└── runs/2026/12/2026-12-10-fix-retry/       # Cold per-task briefs, worker results & evidence
+    ├── brief-impl.md
+    ├── result-impl-r1.md
+    └── result-review-r1.md
+```
+
+For optional Herdr GUI worker templates, `programs.json`, shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), custom homes, or removal, see **[docs/advanced.md](advanced.md)**.
+
+<a id="4-gongyu-ledger-daily-loop--command-reference"></a>
+
+## 5. Read the Routing Records
+
+Run the ledger checks in [JSON Preflight Checks](#json-preflight-checks) first. If you used `--home` to install Gongyu, pass the same flag and value to every `gongyu ledger` command, including the decision readback below. The Tech Lead tracks routing qualification and open attempts via `gongyu ledger`. Pass `--json` on each subcommand via `gongyu ledger <subcommand> --json`. Inspect full options with `gongyu ledger <subcommand> --help`.
 
 ```sh
-# 1. Session start, resume, or post-compaction recovery (does not rebuild matrix.md)
+# Session start, resume, or post-compaction recovery (does not rebuild matrix.md)
 gongyu ledger open
 
-# 2. Refresh full <= 6,000 UTF-8 bytes matrix.md on disk, then filter output by role
+# Refresh full <= 6,000 UTF-8 bytes matrix.md on disk, then filter output by role
 gongyu ledger matrix --role reviewer
+```
 
-# 3. Register an attempt before launch (does not rebuild matrix.md; always pass --trust-level)
+## Agent Reference
+
+### JSON Preflight Checks
+
+- Run `gongyu doctor --strict --json` with the same home and scope flags used for apply.
+- Require exit code `0` and `summary.state: "converged"`.
+- For ledger-backed work, confirm `ledger.valid: true` and `ledger.matrix_bytes > 0`.
+- For worker dispatch, require `selection.runtime: "herdr"` and open a **Herdr GUI** terminal in your workspace.
+- Before dispatching workers, confirm that `herdr-app ls` lists the terminal's `HC_TERMINAL_ID`.
+
+### Assignment and Assessment
+
+```sh
+# Register an attempt before launch (does not rebuild matrix.md; always pass --trust-level)
 gongyu ledger assign --task-id fix-retry --role implementer \
   --harness codex --model "<codex-primary-model>" --effort high \
   --mode primary --trust-level trusted --terminal-id t12 --worktree "<worktree-path>"
 
-# 4. Score outcome after reading result + verifying git status --porcelain (rebuilds matrix.md)
+# Score outcome after reading result + verifying git status --porcelain (rebuilds matrix.md)
 # Optional correction/metric flags: --assessor <actor> --reason "<why>" --evidence <path>
 #   --target-rev <rev> --true-catches <n> --false-positives <n> --rework <n>
 #   --elapsed-s <sec> --supersedes <assessment-id> --guardrail-breach --lesson "<text>"
@@ -121,19 +155,4 @@ gongyu ledger decide --action approve-grant --actor owner \
 ```
 
 - Replace the expiry placeholder with a future ISO 8601 UTC time.
-- Confirm the returned decision ID appears as active in `gongyu ledger open`.
-
-## 5. What Local State Looks Like
-
-```text
-~/.agents/local/
-├── tech-lead.md                             # Static capabilities, Primary Tech Lead & delegation policy
-├── ledger.db                                # Warm SQLite WAL ledger (assignments, assessments, decisions)
-├── matrix.md                                # Hot <= 6,000 UTF-8 bytes routing table regenerated from ledger.db
-└── runs/2026/12/2026-12-10-fix-retry/       # Cold per-task briefs, worker results & evidence
-    ├── brief-impl.md
-    ├── result-impl-r1.md
-    └── result-review-r1.md
-```
-
-For optional Herdr GUI worker templates, `programs.json`, shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), custom homes, or removal, see **[docs/advanced.md](advanced.md)**.
+- For cooldown and grant decisions, confirm that the returned decision ID appears as active in `gongyu ledger open`. Use the same `--home` if you specified one for the decision.

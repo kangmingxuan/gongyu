@@ -398,8 +398,7 @@ def open_work(view, args, report):
     if assignments:
         view.line(f"Unassessed Assignments ({len(assignments)})", "bold cyan")
         for row in assignments:
-            attempt = row["attempt_id"] if args.verbose else row["attempt_id"][:8]
-            view.line(f"  task {row['task_id']} | {row['role']} | {attempt}", "bold")
+            view.line(f"  task {row['task_id']} | {row['role']} | {row['attempt_id']}", "bold")
             age = elapsed(row.get("created_at"))
             suffix = f" | elapsed {age}" if age is not None else ""
             view.line(f"    {binding(row['agent'])} | {row['mode']} | {row['trust_level']}{suffix}")
@@ -428,12 +427,18 @@ def receipt(view, args, report):
     if args.ledger_command == "assign":
         row = report["assignment"]
         view.line(f"Assignment {row['attempt_id']} | task {row['task_id']}", "bold green")
-        view.line(f"  {row['role']} | {binding(row)} | {row['mode']}")
+        view.line(f"  {row['role']} | {binding(row)} | {row['mode']} | {row['trust_level']}")
     elif args.ledger_command == "assess":
         view.line(f"Assessment {report['assessment_id']} | state: {report['state']} (matrix.md updated)", "bold green")
     else:
         action = report["action"]
         view.line(f"Decision {report['decision_id']} | action: {action} (matrix.md updated)", "bold green")
+        if action == "revoke":
+            view.line(f"  Revoked decision #{report['revoked_decision_id']}")
+        if report["binding"]:
+            row = report["binding"]
+            label = "Binding created: " if report["binding_created"] else ""
+            view.line(f"  {label}{row['role']} | {binding(row)}")
 
 
 def catalog(view, report):

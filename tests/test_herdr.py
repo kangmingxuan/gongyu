@@ -12,6 +12,33 @@ class HerdrTests(HostCase):
         super().setUp()
         self.which.side_effect = lambda name: name if name in ("codex", *herdr.TOOLS) else None
 
+    def test_preview_carries_auto_selection_into_apply(self):
+        with patch.object(herdr, "generate", return_value=b"manual\n"):
+            for flag, code in (("--check", 1), ("--dry-run", 0)):
+                preview = self.call("apply", flag, "--update-core", code=code)
+                self.assertIn("--harnesses codex --runtime herdr --manuals generate --update-core", preview["next"])
+            preview = self.call("apply", "--dry-run", "--harnesses", "codex", "--runtime", "herdr")
+            self.assertIn("--harnesses codex --runtime herdr --manuals generate", preview["next"])
+        self.which.side_effect = lambda name: name if name in ("claude", "codex") else None
+        names = "'claude,codex'" if os.name == "nt" else "claude,codex"
+        for flag, code in (("--dry-run", 0), ("--check", 1)):
+            preview = self.call("apply", flag, code=code)
+            self.assertIn(f"--harnesses {names} --runtime none", preview["next"])
+            self.assertNotIn("--manuals", preview["next"])
+
+    def test_blocked_preview_keeps_explicit_options_and_leaves_manual_choice_open(self):
+        manual = self.put(".agents/skills/hc/SKILL.md", "Owner manual")
+        for mode in ("--dry-run", "--check"):
+            with self.subTest(mode=mode):
+                preview = self.call("apply", mode, "--codex-home", self.root / "custom", code=1)
+                self.assertIn("--manuals existing or --manuals generate", " ".join(preview["issues"]))
+                step = preview["next"]
+                self.assertIn("gongyu apply --dry-run --home", step)
+                self.assertIn("--codex-home", step)
+                for option in ("--manuals", "--runtime", "--harnesses"):
+                    self.assertNotIn(option, step)
+                self.assertEqual(manual.read_bytes(), b"Owner manual")
+
     def test_only_single_line_frontmatter_fields_are_accepted(self):
         header = "---\nname: worker\ncommand: example\n"
         for line in ("  continued value", "\tkey: value", "bare text"):

@@ -8,7 +8,7 @@ Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with dire
 - Each command that accepts `--json` also accepts `--color auto|always|never`.
 - A nonempty `NO_COLOR` selects plain output.
 - Redirect `show ASSET` to read the original file.
-- Redirect `ledger matrix` to read the Markdown snapshot.
+- Redirect `ledger matrix` to render Markdown from the ledger without changing `matrix.md`. Use `ledger matrix --refresh` to write the full snapshot.
 - An explicit `ledger matrix --color=always` selects the table in a pipe, with no ANSI escapes.
 
 ## 1. Herdr GUI Integration (`herdr-app` + `hc`)

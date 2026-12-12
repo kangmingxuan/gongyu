@@ -42,33 +42,37 @@ def ledger_parser(commands):
                      "ledger assign --task-id docs-1 --role reviewer --harness codex --model example --trust-level trusted")
     assess = command(subs, "assess", "Record assessment evidence for an assignment.",
                      "ledger assess --attempt-id ATTEMPT --outcome pass")
-    decide = command(subs, "decide", "Record a routing decision.",
+    decide = command(subs, "decide", "Select a binding by attempt ID or by harness, model and role with matching route and effort. "
+                     "Only the owner can create a binding with retire or promote-primary. "
+                     "Grants and cooldowns require exactly one expiry. Revoke by decision ID.",
                      "ledger decide --attempt-id ATTEMPT --action retire --reason 'Repeated failures'")
-    matrix = command(subs, "matrix", "Refresh and show the routing matrix.", "ledger matrix --role reviewer")
+    matrix = command(subs, "matrix", "Show the routing matrix without writing by default.", "ledger matrix --role reviewer")
     opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns.", "ledger open -v")
     for sub in (assign, assess, decide, matrix, opened):
         sub.add_argument("--home", metavar="DIR", help="Use the ledger under DIR/.agents/local (default: user home).")
         output_options(sub, verbose=sub in (matrix, opened))
+    attempt_help = f"Exact attempt ID or a unique prefix of at least {ledger.MIN_PREFIX} characters."
     for sub in (assign, decide):
         sub.add_argument("--attempt-id", help="Create or replay this ID (default: generate one)." if sub is assign
-                         else "Use the binding from this existing assignment.")
+                         else attempt_help)
         sub.add_argument("--role", required=sub is assign, help="Role in the agent binding.")
-        sub.add_argument("--harness", choices=HARNESSES, required=sub is assign, help="CLI in the agent binding.")
+        # Redact before normalization so invalid choices retain no case-sensitive credential markers.
+        sub.add_argument("--harness", type=lambda value: ledger.redact(value).strip().lower(), choices=HARNESSES,
+                         required=sub is assign, help="CLI in the agent binding.")
         sub.add_argument("--model", required=sub is assign, help="Exact model ID in the agent binding.")
         sub.add_argument("--route", help="Provider route (default: default or the attempt's route).")
-        sub.add_argument("--effort", default=None if sub is assign else "",
-                         help="Reasoning effort for the binding (default: none).")
+        sub.add_argument("--effort", help="Reasoning effort (default: empty or the attempt's effort).")
     assign.add_argument("--task-id", required=True, help="Required task identifier, shared across retries.")
     assign.add_argument("--complexity", choices=("low", "med", "high"), default="med", help="Task complexity (default: med).")
     assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"),
                         help="Assignment mode (default: primary).")
     assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"),
-                        help="Trust level of task input (default: trusted).")
+                        help="Required for new attempts. Omit on exact replay to keep the stored level.")
     for name, help_text in (("harness-version", "Observed CLI version."), ("capabilities", "Required capabilities."),
                             ("brief", "Assignment brief reference."), ("reason", "Reason for this assignment."),
                             ("terminal-id", "Worker terminal ID."), ("worktree", "Worker checkout path.")):
         assign.add_argument("--" + name, default="", help=help_text)
-    assess.add_argument("--attempt-id", required=True, help="Required ID from the assignment receipt.")
+    assess.add_argument("--attempt-id", required=True, help=attempt_help)
     assess.add_argument("--outcome", choices=ledger.OUTCOMES, required=True, help="Required assessment result.")
     assess.add_argument("--assessor", default="tech-lead", help="Who assessed the work (default: tech-lead).")
     for name, help_text in (("reason", "Reason for this outcome."), ("evidence", "Supporting evidence reference."),
@@ -84,9 +88,14 @@ def ledger_parser(commands):
     decide.add_argument("--reason", required=True, help="Required reason for this decision.")
     decide.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead", help="Decision maker (grants require owner).")
     decide.add_argument("--target", help="Exact grant target (required for approve-grant).")
-    decide.add_argument("--expires-at", help="ISO 8601 expiry for a grant or cooldown (default time zone: UTC).")
+    decide.add_argument("--decision-id", type=int, help="Active grant or cooldown ID from ledger open (required for revoke).")
+    expiry = decide.add_mutually_exclusive_group()
+    expiry.add_argument("--expires-at", help="Future ISO 8601 time for a grant or cooldown (default time zone: UTC).")
+    expiry.add_argument("--expires-in", metavar="DURATION",
+                        help="Positive whole minutes, hours or days for a grant or cooldown (30m, 2h, 7d).")
     decide.add_argument("--evidence-ids", help="Comma-separated assessment IDs supporting the decision.")
-    matrix.add_argument("--role", help="Show one role while refreshing the full snapshot (default: all roles).")
+    matrix.add_argument("--role", help="Filter output to one role (default: all roles).")
+    matrix.add_argument("--refresh", action="store_true", help="Rewrite the full matrix.md before filtering output.")
 
 
 def make_parser():
@@ -217,7 +226,7 @@ def main(argv=None):
                                     "--brief", "--reason", "--terminal-id", "--worktree", "--outcome", "--assessor",
                                     "--evidence", "--target-rev", "--lesson", "--true-catches", "--false-positives",
                                     "--rework", "--scope-clean", "--elapsed-s", "--supersedes", "--action", "--actor",
-                                    "--target", "--expires-at", "--evidence-ids"})
+                                    "--target", "--expires-at", "--expires-in", "--decision-id", "--evidence-ids"})
             for index, token in enumerate(argv):
                 if token == "--":
                     break
@@ -227,13 +236,18 @@ def main(argv=None):
                     json_output = True
                 elif token == "--dry-run":
                     fallback_dry_run = True
-        code, data = 2, {"error": str(exc)}
+        message = str(exc)
+        if cmd == "ledger":
+            message = ledger.redact(message)
+        code, data = 2, {"error": message}
     except (OSError, ValueError, RuntimeError, OverflowError, sqlite3.Error) as exc:
         code, data = 1, {"error": str(exc)}
-    advice = guidance(args, data, cmd, argv[1:2])
+    if cmd == "ledger" and len(argv) > 1 and argv[1] in ("assign", "assess", "decide", "matrix", "open"):
+        data["subcommand"] = argv[1]
+    advice = guidance(args, data, cmd)
     if cmd == "uninstall" and json_output and "error" in data:
         dry_run = args.dry_run if args is not None else fallback_dry_run
-        data = {"actions": [], "issues": [data["error"]], "summary": {
+        data = {**data, "actions": [], "issues": [data["error"]], "summary": {
             "mode": "dry-run" if dry_run else "uninstall", "planned_removals": 0,
         }}
     report = {"schema_version": 1, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}

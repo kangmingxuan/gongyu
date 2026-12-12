@@ -16,7 +16,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY, ROOT
-from gongyu import __version__, assets, guidance, ui
+from gongyu import __version__, assets, guidance, ledger, ui
 from gongyu.cli import main
 
 
@@ -321,7 +321,8 @@ assert 'rich' not in sys.modules
                 if "docs/setup.md" in argv:
                     self.assertEqual(p.stdout, assets.read("docs/setup.md"))
                 if "matrix" in argv and "--color=always" not in argv:
-                    self.assertEqual(p.stdout, (self.home / ".agents/local/matrix.md").read_bytes())
+                    self.assertEqual(p.stdout, ledger.HEADER.encode())
+                    self.assertFalse((self.home / ".agents").exists())
 
     def test_apply_and_uninstall_modes(self):
         def run(command, *args, code=0):
@@ -388,7 +389,9 @@ assert 'rich' not in sys.modules
         attempt = "attempt-" + "xyz" * 50
         target = "read:" + "long target " * 20 + "end"
         assigned = ledger("assign", "--task-id", "t1", "--attempt-id", attempt, "--role", "review",
-                          "--harness", "codex", "--model", "example", "--worktree", "fixture-tree", "--terminal-id", "t1")
+                          "--harness", "codex", "--model", "example", "--worktree", "fixture-tree", "--terminal-id", "t1",
+                          "--trust-level", "untrusted-external")
+        self.assertIn("untrusted-external", assigned)
         self.assertIn(attempt, assigned)
         self.assertLessEqual(len(assigned.splitlines()), 4)
         expires = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
@@ -413,7 +416,9 @@ assert 'rich' not in sys.modules
             for value in ("fixture-tree", "Terminal: t1", "Created:", attempt):
                 self.assertIn(value, ledger("open", "-v", stream=stream()))
         self.assertIn("state: trial (matrix.md updated)", ledger("assess", "--attempt-id", attempt, "--outcome", "pass"))
-        ledger("decide", "--action", "promote-primary", "--actor", "owner", "--attempt-id", attempt, "--reason", "fixture")
+        promoted = ledger("decide", "--action", "promote-primary", "--actor", "owner", "--attempt-id", attempt,
+                          "--reason", "fixture")
+        self.assertIn("review | codex / default / example / -", promoted)
         scoreboard = ledger("matrix")
         for value in ("1 binding across 1 role", "qualified", "★ primary", "Next:"):
             self.assertIn(value, scoreboard)
@@ -423,6 +428,21 @@ assert 'rich' not in sys.modules
         with patch.dict(os.environ, FORCE_COLOR="1"):
             raw = self.output("ledger", "matrix", "--home", self.home, stream=io.StringIO())
             self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
+
+    def test_open_never_abbreviates_to_another_exact_id(self):
+        for attempt in ("review01", "review01-B"):
+            self.call("ledger", "assign", "--task-id", "task", "--attempt-id", attempt, "--role", "review",
+                      "--harness", "codex", "--model", "example", "--trust-level", "trusted")
+        self.call("ledger", "assess", "--attempt-id", "review01", "--outcome", "pass")
+        text = self.output("ledger", "open", "--home", self.home, "--color=never")
+        self.assertIn("task task | review | review01-B", text)
+
+    def test_owner_created_binding_receipt(self):
+        receipt = self.output("ledger", "decide", "--home", self.home, "--action", "retire", "--actor", "owner",
+                              "--harness", "codex", "--role", "review", "--model", "example", "--route", "fast",
+                              "--effort", "high", "--reason", "excluded")
+        self.assertIn("binding created", receipt.lower())
+        self.assertIn("review | codex / fast / example / high", receipt)
 
     def test_selected_probe_results_and_ledger_health(self):
         self.which.side_effect = lambda name: name
@@ -434,13 +454,15 @@ assert 'rich' not in sys.modules
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
         for task in ("task-1", "task-2"):
-            self.call("ledger", "assign", "--task-id", task, "--role", "review", "--harness", "codex", "--model", "example")
+            self.call("ledger", "assign", "--task-id", task, "--role", "review", "--harness", "codex", "--model", "example",
+                      "--trust-level", "trusted")
         expiry = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
         for subargs in (("--action", "approve-grant", "--actor", "owner", "--target", "fixture"),
                         ("--action", "cooldown", "--role", "review", "--harness", "codex", "--model", "example")):
             self.call("ledger", "decide", *subargs, "--expires-at", expiry, "--reason", "fixture")
-        self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "expired fixture",
-                  "--expires-at", "2000-01-01T00:00:00+00:00", "--reason", "fixture")
+        with patch("gongyu.ledger.now", return_value=datetime(1999, 1, 1, tzinfo=timezone.utc)):
+            self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "expired fixture",
+                      "--expires-at", "2000-01-01T00:00:00+00:00", "--reason", "fixture")
         text = SGR.sub("", self.output("doctor", "--home", self.home))
         self.assertIn("2 unassessed, 2 active grants/cooldowns", text)
         self.assertEqual(self.call("doctor")["ledger"]["active_decisions"], 2)
@@ -497,10 +519,13 @@ assert 'rich' not in sys.modules
 
         self.assertIn("claude, agy, codex, copilot, or all", help_for("apply"))
         assign = help_for("ledger", "assign")
-        self.assertIn("(default: none)", assign)
+        self.assertIn("required for new", assign.lower())
+        self.assertIn("--refresh", help_for("ledger", "matrix"))
+        for flag in ("--expires-in", "--decision-id", "revoke"):
+            self.assertIn(flag, help_for("ledger", "decide"))
         self.assertIn("--model example --trust-level trusted", assign)
-        self.assertEqual(__version__, "0.9.0")
-        self.assertIn('version = "0.9.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, "0.10.0")
+        self.assertIn('version = "0.10.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
     @has_rich
     def test_narrow_catalog_preserves_asset_ids_and_descriptions(self):
@@ -520,7 +545,7 @@ assert 'rich' not in sys.modules
             effort = "unspecified" if i == 0 else ""
             self.call("ledger", "assign", "--attempt-id", f"attempt-{i}", "--model", model, "--role", role,
                       "--harness", "codex", "--task-id", f"task-{i}", "--effort", effort,
-                      "--route", "custom" if i == 3 else "default")
+                      "--route", "custom" if i == 3 else "default", "--trust-level", "trusted")
         self.call("ledger", "decide", "--action", "promote-primary", "--actor", "owner",
                   "--attempt-id", "attempt-0", "--reason", "fixture")
         report = self.call("ledger", "matrix")
@@ -549,8 +574,9 @@ assert 'rich' not in sys.modules
             clock.now.return_value = now
             self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason", "fixture",
                       "--target", target, "--expires-at", "2026-12-12T05:21:00+00:00")
-            self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason", "fixture",
-                      "--target", "expired fixture", "--expires-at", "2026-12-12T05:07:00+00:00")
+            with patch("gongyu.ledger.now", return_value=now - timedelta(minutes=2)):
+                self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason", "fixture",
+                          "--target", "expired fixture", "--expires-at", "2026-12-12T05:07:00+00:00")
             flags = ("ledger", "open", "--home", self.home, "--color=never")
             with patch.dict(os.environ, COLUMNS="80"):
                 text = self.output(*flags)
@@ -602,7 +628,7 @@ assert 'rich' not in sys.modules
         compare("show")
         for sub, options in (
             ("assign", ("--attempt-id", "example", "--task-id", "work", "--role", "review", "--harness", "codex",
-                        "--model", "example")),
+                        "--model", "example", "--trust-level", "trusted")),
             ("open", ()),
             ("assess", ("--attempt-id", "example", "--outcome", "pass")),
             ("decide", ("--attempt-id", "example", "--action", "retire", "--reason", "Example")),
@@ -650,7 +676,7 @@ assert 'rich' not in sys.modules
             self.assertEqual(self.output("show", "docs/setup.md"), assets.read("docs/setup.md").decode())
         model = "[/][bold]example-\u03a9\u4e2d\x1b[2J\nrow"
         for stream in (Terminal, AsciiTerminal):
-            args = ["--role", "review", "--harness", "codex", "--model", model, "--task-id", "t"]
+            args = ["--role", "review", "--harness", "codex", "--model", model, "--task-id", "t", "--trust-level", "trusted"]
             receipt = self.output("ledger", "assign", "--home", self.home, *args, stream=stream())
             self.assertIn("[/][bold]example-", receipt)
             self.assertIn("\\x1b[2J\\nrow", receipt)
@@ -660,7 +686,7 @@ assert 'rich' not in sys.modules
             self.assertIn("[/][bold]example-", table)
         data = self.output("ledger", "open", "--home", self.home, "--json", stream=AsciiTerminal())
         self.assertEqual(json.loads(data)["assignments"][0]["agent"]["model"], model)
-        raw = self.output("ledger", "matrix", "--home", self.home, stream=io.StringIO())
+        raw = self.output("ledger", "matrix", "--refresh", "--home", self.home, stream=io.StringIO())
         self.assertNotIn("\x1b", raw)
         self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
 

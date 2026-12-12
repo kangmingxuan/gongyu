@@ -110,7 +110,7 @@ class WheelTests(unittest.TestCase):
             report("apply", "--dry-run")
             self.assertEqual(list(home.iterdir()), [])
             assignment = report("ledger", "assign", "--harness", "codex", "--role", "review",
-                                "--task-id", "fixture", "--model", "example")["assignment"]
+                                "--task-id", "fixture", "--model", "example", "--trust-level", "trusted")["assignment"]
             self.assertEqual(report("ledger", "open")["assignments"][0]["attempt_id"], assignment["attempt_id"])
             self.assertEqual(report("doctor")["ledger"]["open_attempts"], 1)
             report("apply")

@@ -48,11 +48,11 @@ If doctor reports core asset drift during an upgrade:
 
 ## 3. Apply and complete static bindings
 
-Run `gongyu apply --dry-run --json` with the same flags you intend to use for apply. This is the write preview for the owner to approve. Require exit code `0` before applying the approved writes. Under `--runtime herdr`, manual generation in the preview can invoke `hc --skill` and `herdr-app --skill`.
+Run `gongyu apply --dry-run --json` with the same flags you intend to use for apply. This is the write preview for the owner to approve. Require exit code `0` before applying the approved writes. Use the apply command in `next` to keep the reviewed scope, including any automatically detected options. Under `--runtime herdr`, manual generation in the preview can invoke `hc --skill` and `herdr-app --skill`.
 
 ```sh
 gongyu apply --dry-run --json --harnesses <approved-harnesses> --runtime <herdr|none>
-gongyu apply --harnesses <approved-harnesses> --runtime <herdr|none>
+# After approval, run the apply command from the preview.
 ```
 
 Supply any explicit `--home`, `--codex-home`, and `--copilot-home` flags on both commands. On first run, `gongyu apply` automatically:

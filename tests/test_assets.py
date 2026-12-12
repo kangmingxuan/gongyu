@@ -43,6 +43,18 @@ class AssetTests(unittest.TestCase):
         self.assertTrue(any("removal" in line and "(advanced.md)" in line for line in guide.splitlines()))
         self.assertIn("Run Step 2 of the smoke test in gongyu show docs/usage.md.", guide)
 
+    def test_ledger_guidance_matches_cli(self):
+        for key in ("docs/usage.md", "docs/overlays.md", "docs/methodology.md", "docs/advanced.md", "roles/tech-lead.md"):
+            with self.subTest(asset=key):
+                self.assertIn("matrix --refresh", assets.read(key).decode())
+        methodology = assets.read("docs/methodology.md").decode()
+        self.assertIn("--action revoke --decision-id", methodology)
+        for line in methodology.splitlines():
+            if "gongyu ledger decide" in line and "--harness " in line:
+                self.assertIn("--effort ", line)
+        for key in ("skills/dispatch-brief/SKILL.md", "docs/permissions-and-safety.md"):
+            self.assertNotIn("defaults to `trusted`", assets.read(key).decode())
+
     def test_asset_ids_are_exact(self):
         for key in ("", "../README.md", "/docs/setup.md", "./docs/setup.md", "roles\\tech-lead.md", "README.md"):
             with self.subTest(key=key), self.assertRaises(assets.UnknownAsset):

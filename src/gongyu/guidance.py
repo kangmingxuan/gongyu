@@ -3,6 +3,7 @@
 import os
 import re
 import shlex
+from copy import copy
 from pathlib import Path
 
 
@@ -67,7 +68,7 @@ def doctor_next(args, report):
     elif ledger.get("error"):
         step = ""
     elif not ledger["matrix_bytes"]:
-        step = follow(args, "ledger matrix")
+        step = follow(args, "ledger matrix --refresh")
     elif report["selection"]["runtime"] == "herdr" and not report["runtime_session"]["in_herdr_session"]:
         step = "Open a Herdr GUI terminal and verify permissions before launch."
     else:
@@ -82,6 +83,16 @@ def changes_next(args, report):
     mode = report["summary"]["mode"]
     if report["issues"]:
         return "Resolve the reported issues, then run " + follow(args, f"{command} --dry-run")
+    if command == "apply" and mode in ("check", "dry-run"):
+        selection = report["selection"]
+        herdr = selection["runtime"] == "herdr"
+        keys = ("harnesses", "runtime", "manuals") if herdr else ("harnesses", "runtime")
+        if any(selection["origin"][key] == "auto" for key in keys):
+            args = copy(args)
+            args.harnesses = selection["harnesses"] or None
+            args.runtime = selection["runtime"]
+            if herdr:
+                args.manuals = selection["manuals"]
     if command == "uninstall":
         if mode == "dry-run":
             return follow(args, "uninstall") if report["summary"]["planned_removals"] else "No removal is needed."
@@ -101,27 +112,29 @@ def ledger_next(args, report):
         else:
             target = "matrix" if args.role else "assign --help"
     elif command == "open":
+        if report.get("missing"):
+            return "No ledger exists yet. Run " + follow(args, "ledger assign --help")
         if report["assignments"]:
             target = "assess --help"
         else:
             target = "matrix" if report["decisions"] else "assign --help"
     elif command == "assign":
         target = "assess --help"
-    elif command == "decide" and report["action"] in ("approve-grant", "cooldown"):
+    elif command == "decide" and report["action"] in ("approve-grant", "cooldown", "revoke"):
         target = "open"
     else:
         target = "matrix"
     return follow(args, "ledger " + target)
 
 
-def guidance(args, report, command, suffix):
+def guidance(args, report, command):
     """Return the guidance fields shown by both renderers."""
     if "error" in report:
         if command == "show" and report["error"].startswith("Unknown asset ID:"):
             return {"hint": "Run 'gongyu show' to list assets."}
         topic = ["gongyu"] + ([command] if command else [])
-        if command == "ledger" and suffix and suffix[0] in ("matrix", "open", "assign", "assess", "decide"):
-            topic += suffix
+        if "subcommand" in report:
+            topic.append(report["subcommand"])
         return {"hint": "Run '" + " ".join(topic) + " --help'."}
     if command == "doctor":
         return {"next": doctor_next(args, report)}

@@ -5,16 +5,18 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY, ROOT
-from gongyu import __version__, assets, ui
+from gongyu import __version__, assets, guidance, ui
 from gongyu.cli import main
 
 
@@ -71,7 +73,7 @@ class UITests(HostCase):
     @has_rich
     def test_all_doctor_states_and_folding(self):
         def doctor(state, *options):
-            raw = self.output("doctor", "--home", self.home, *options)
+            raw = self.output("doctor", "--home", self.home, *options, code=int(state == "needs-attention"))
             self.assertIn("\x1b[", raw)
             text = SGR.sub("", raw)
             self.assertIn("╭", text)
@@ -81,9 +83,13 @@ class UITests(HostCase):
             self.assertIn("HC_TERMINAL_ID", text)
             return text
 
-        self.assertIn("missing", doctor("fresh"))
+        fresh = doctor("fresh")
+        self.assertIn("missing", fresh)
+        self.assertIn("Static checks", fresh)
         self.call("apply")
-        doctor("needs-onboarding")
+        onboarding = doctor("needs-onboarding")
+        self.assertIn("Overlay problems", onboarding)
+        self.assertIn("Unresolved starter placeholder", onboarding)
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.assertIn("[update]", doctor("needs-apply"))
         self.call("apply")
@@ -245,6 +251,67 @@ assert 'rich' not in sys.modules
             with context:
                 text = self.output("doctor", "--home", self.home, stream=io.StringIO())
             self.assertIn(str(self.home / ".agents/local/tech-lead.md"), text)
+
+    def test_json_next_and_hint_match_human_guidance(self):
+        def compare(command, *options, code=0):
+            argv = [command, "--color=never", *map(str, options)] if command != "ledger" else [
+                command, options[0], "--color=never", *map(str, options[1:])]
+            human = self.output(*argv, stream=io.StringIO(), code=code)
+            report = json.loads(self.output(*argv, "--json", stream=io.StringIO(), code=code))
+            self.assertEqual(report["schema_version"], 1)
+            self.assertIn("Next: " + report["next"] + "\n", human)
+            return report
+
+        flags = ("--home", self.home, "--codex-home", self.root / "codex config",
+                 "--copilot-home", self.root / "copilot owner's config", "--harnesses", "codex", "--runtime", "none")
+        fresh = compare("doctor", *flags)
+        compare("apply", "--dry-run", *flags)
+        with patch("gongyu.cli.apply.execute"):
+            applied = compare("apply", *flags)
+        self.call("apply", *flags[2:])
+        onboarding = compare("doctor", *flags)
+        for report, options in ((fresh, ["--dry-run"]), (applied, []), (onboarding, [])):
+            for flag in flags[::2]:
+                self.assertIn(flag, report["next"])
+            self.assertIn("copilot owner", report["next"])
+            self.assertNotIn("same options", report["next"])
+            if os.name != "nt":
+                command = report["next"].split("then run ", 1)[-1]
+                try:
+                    argv = shlex.split(command)
+                except ValueError as exc:
+                    self.fail(f"Invalid POSIX follow-up command: {exc}")
+                self.assertEqual(argv, ["gongyu", "apply", *options, *map(str, flags)])
+        compare("uninstall", "--dry-run", *flags[:6])
+        compare("show")
+        for sub, options in (
+            ("assign", ("--attempt-id", "example", "--task-id", "work", "--role", "review", "--harness", "codex",
+                        "--model", "example")),
+            ("open", ()),
+            ("assess", ("--attempt-id", "example", "--outcome", "pass")),
+            ("decide", ("--attempt-id", "example", "--action", "retire", "--reason", "Example")),
+            ("matrix", ("--color", "always")),
+        ):
+            report = compare("ledger", sub, "--home", self.home, *options)
+            self.assertIn("--home", report["next"])
+
+        for cmd in (("show", "unknown"), ("ledger", "assess", "--home", str(self.home)), ("uninstall", "--home", "")):
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(main(list(cmd)), 2)
+            report = json.loads(self.output(*cmd, "--json", stream=io.StringIO(), code=2))
+            self.assertIn("hint: " + report["hint"] + "\n", err.getvalue())
+        content = json.loads(self.output("show", "docs/setup.md", "--json", stream=io.StringIO()))
+        self.assertNotIn("next", content)
+
+    def test_windows_follow_quotes_commas_and_apostrophes(self):
+        args = SimpleNamespace(home=r"C:\Home", codex_home=r"C:\Config\codex,1",
+                               copilot_home=r"C:\Config\Owner's setup", harnesses=["claude", "codex"],
+                               runtime="none")
+        with patch.object(guidance, "os", SimpleNamespace(name="nt")):
+            command = guidance.follow(args, "apply --dry-run")
+        self.assertEqual(command, r"gongyu apply --dry-run --home C:\Home --codex-home 'C:\Config\codex,1'"
+                         r" --copilot-home 'C:\Config\Owner''s setup' --harnesses 'claude,codex' --runtime none")
 
     @has_rich
     def test_catalog_and_markdown_only_on_tty(self):

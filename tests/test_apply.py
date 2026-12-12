@@ -124,7 +124,7 @@ class ApplyTests(HostCase):
                              ("agy", ".agents/agents/tech-lead.md"), ("agy", ".agents/agents/tech-lead/agent.md")):
             shadow = self.put(rel, "independent definition")
             self.call("apply", "--harnesses", harness, "--runtime", "none", code=1)
-            self.assertIn(str(shadow), self.call("doctor", "--harnesses", harness, "--runtime", "none")["shadows"])
+            self.assertIn(str(shadow), self.call("doctor", "--harnesses", harness, "--runtime", "none", code=1)["shadows"])
             self.assertFalse((self.home / ".agents/sources").exists())
             shadow.unlink()
 

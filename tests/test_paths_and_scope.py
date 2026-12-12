@@ -129,7 +129,7 @@ class ScopeTests(HostCase):
             self.assertEqual(code, 0, data)
             self.assertTrue((custom / "tech-lead.config.toml").is_file())
             code, data = run(make_parser().parse_args(["doctor", "--harnesses", "copilot"]))
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 1)
             self.assertEqual(data["summary"]["state"], "needs-attention")
             self.assertIn("COPILOT_HOME", str(data["issues"]))
 
@@ -156,7 +156,7 @@ class ScopeTests(HostCase):
                     json.dumps({**valid, "schema_version": True}).encode()):
             path.write_bytes(raw)
             self.assertIn("gongyu.json", str(self.call("apply", "--harnesses", "codex", code=1)["issues"]))
-            self.assertEqual(self.call("doctor")["summary"]["state"], "needs-attention")
+            self.assertEqual(self.call("doctor", code=1)["summary"]["state"], "needs-attention")
             self.assertEqual(path.read_bytes(), raw)
             self.assertEqual(list(path.parent.iterdir()), [path])
 

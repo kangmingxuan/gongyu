@@ -83,7 +83,7 @@ Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, or `ledger open` fo
 
 | Command | Purpose |
 | --- | --- |
-| `gongyu doctor` | Host, shadow, overlay, ledger, and static convergence diagnostics with no managed installation writes; prints copy-pasteable `Launch:` command (`--strict`, `--probe-versions`, `--json`). |
+| `gongyu doctor` | Inspects host, shadow, overlay, ledger, and static convergence without managed installation writes. Prints `Launch:` on convergence (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, NTFS junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr\|none`). |
 | `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and `<= 6,000 UTF-8 bytes` routing matrix (`assign`, `assess`, `decide`, `matrix`, `open`; `gongyu ledger <subcommand> --json`). |
 | `gongyu uninstall` | Ownership-verified removal of managed roles, core assets, skill links/junctions, and scope-generated `hc`/`herdr-app` manuals while preserving `~/.agents/local/` and personal configs (`--dry-run`, `--json`). |

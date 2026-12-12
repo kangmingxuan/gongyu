@@ -33,12 +33,46 @@ class HerdrTests(HostCase):
     def test_missing_runtime_blocks_all_modes_even_with_existing_manuals(self):
         for tool in herdr.TOOLS:
             self.put(f".agents/skills/{tool}/SKILL.md", "local manual")
-        self.call("apply")
+        self.call("apply", "--manuals", "existing")
         for missing in herdr.TOOLS:
             self.which.side_effect = lambda n: n if n in ("codex", *herdr.TOOLS) and n != missing else None
             for flag in ([], ["--check"], ["--dry-run"], ["--manuals", "existing"]):
                 self.assertIn(missing, str(self.call("apply", *flag, code=1)["issues"]))
             self.assertEqual(self.call("doctor", "--strict", code=1)["summary"]["state"], "needs-attention")
+
+    def test_owner_manuals_require_explicit_mode_and_repeat_uses_saved_choice(self):
+        for choice in ("existing", "generate"):
+            with self.subTest(choice=choice):
+                self.home = self.root / choice
+                self.home.mkdir()
+                manual = self.put(".agents/skills/herdr-app/SKILL.md", "Owner manual\n")
+                with patch.object(herdr, "generate", return_value=b"# Generated manual\n") as generate:
+                    for mode in ((), ("--dry-run",), ("--check",)):
+                        report = self.call("apply", *mode, code=1)
+                        issue = " ".join(report["issues"])
+                        self.assertIn("--manuals existing", issue)
+                        self.assertIn("--manuals generate", issue)
+                        self.assertIn("uninstall", issue)
+                        self.assertIn(str(manual), issue)
+                        self.assertFalse((self.home / ".agents/gongyu.json").exists())
+                    generate.assert_not_called()
+                    self.call("apply", "--manuals", choice)
+                    repeated = self.call("apply")
+                    self.assertEqual(repeated["selection"]["origin"]["manuals"], "persisted")
+                    self.assertEqual(repeated["summary"]["planned_writes"], 0)
+                    self.assertEqual(manual.read_bytes(), b"Owner manual\n")
+                status = "skip" if choice == "existing" else "remove"
+                report = self.call("uninstall", "--dry-run")
+                self.assertIn({"group": "manual", "path": str(manual), "status": status}, report["actions"])
+
+    def test_zero_byte_manual_allows_automatic_generation(self):
+        manual = self.put(".agents/skills/herdr-app/SKILL.md", b"")
+        with patch.object(herdr, "generate", return_value=b"# Generated manual\n"):
+            preview = self.call("apply", "--dry-run")
+            self.assertEqual(preview["issues"], [])
+            self.assertEqual(manual.read_bytes(), b"")
+            self.call("apply")
+        self.assertEqual(manual.read_bytes(), b"# Generated manual\n")
 
     def test_owner_configuration_and_templates_can_be_linked(self):
         if os.name == "nt" and not paths.can_create_symlinks():
@@ -111,13 +145,13 @@ class HerdrTests(HostCase):
         config = self.home / ".config/herdr-app/programs.json"
         for args in (["copilot", "--allow-tool=shell(hc send:*)"], ["codex", "-m", "<local-model>"], [], [None]):
             self.put(config, json.dumps({"programs": {"example": {"run": args}}}))
-            self.assertTrue(self.call("doctor")["herdr"]["issues"])
+            self.assertTrue(self.call("doctor", code=1)["herdr"]["issues"])
             self.call("apply", "--manuals", "existing", code=1)
             self.assertFalse((self.home / ".agents").exists())
         config.unlink()
         core = self.root / "core-home"
         path = self.put(core / "templates/worker.md", '---\nname: worker\ncommand: "copilot shell(hc send:*)"\n---\n')
-        self.assertTrue(self.call("doctor", "--herdr-core-home", core)["herdr"]["issues"])
+        self.assertTrue(self.call("doctor", "--herdr-core-home", core, code=1)["herdr"]["issues"])
         self.assertIsNone(self.call("doctor", "--herdr-core-home", core, "--runtime", "none")["herdr"])
         path.write_text("---\nname: worker\ncommand: codex\n---\nUse <parent> in the task.\n", encoding="utf-8")
         self.assertFalse(self.call("doctor", "--herdr-core-home", core)["herdr"]["issues"])

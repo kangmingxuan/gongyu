@@ -6,16 +6,21 @@ gongyu apply creates a trimmed copy for your selected --harnesses when missing a
 Keep static capability notes, Primary Tech Lead declaration, and delegation policy here.
 Dynamic (harness, route, model, effort) x role routing evidence lives in ~/.agents/local/ledger.db and renders to ~/.agents/local/matrix.md via gongyu ledger.
 Replace each placeholder with a verified local value, run gongyu apply, and verify with gongyu doctor --strict.
+For Claude, verify web tools, MCPs, sandbox and approval rules, and reads outside the working directory.
+For Antigravity, verify batch tools, browser and web tools, MCPs, and permission settings.
+For Codex, verify --no-daemon, web_search, sandbox constraints, and exec-policy settings.
+For Copilot, verify browser and web tools, MCPs, and --add-dir and --allow-tool rules.
+Always specify --model when launching Copilot.
 -->
 
 ## Harnesses & Capabilities
 
 | Harness | Tech Lead Route | Capabilities & Constraints (Verified Locally) |
 | --- | --- | --- |
-| `claude` | `claude --agent tech-lead` | Record verified web tools, MCPs, sandbox/ask rules, and outside-cwd read behavior |
-| `agy` | `agy --agent tech-lead` | Record verified batch tools, browser/web tools, MCPs, and permission settings |
-| `codex` | `codex -p tech-lead` | Record verified `--no-daemon`, `web_search`, and sandbox/exec-policy settings |
-| `copilot` | `copilot --agent tech-lead` | Record verified web/browser tools, MCPs, and `--add-dir` / `--allow-tool` rules (never rely on bare `copilot` without explicit `--model`) |
+| `claude` | `claude --agent tech-lead` | <claude-capabilities> |
+| `agy` | `agy --agent tech-lead` | <agy-capabilities> |
+| `codex` | `codex -p tech-lead` | <codex-capabilities> |
+| `copilot` | `copilot --agent tech-lead` | <copilot-capabilities> |
 
 ## Active Matrix
 

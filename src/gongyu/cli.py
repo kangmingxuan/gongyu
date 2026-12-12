@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from . import __version__, apply, assets, doctor, ledger, uninstall
+from .guidance import guidance
 from .paths import Homes, absolute, installation_lock
 from .scope import HARNESSES, Scope, UsageError, harness_list
 
@@ -54,13 +55,14 @@ def ledger_parser(commands):
         sub.add_argument("--role", required=sub is assign, help="Role in the agent binding.")
         sub.add_argument("--harness", choices=HARNESSES, required=sub is assign, help="CLI in the agent binding.")
         sub.add_argument("--model", required=sub is assign, help="Exact model ID in the agent binding.")
-        sub.add_argument("--route", default="default" if sub is assign else None, help="Provider route (default: default or the attempt's route).")
-        sub.add_argument("--effort", default="", help="Reasoning effort for the binding (default: unspecified).")
+        sub.add_argument("--route", help="Provider route (default: default or the attempt's route).")
+        sub.add_argument("--effort", default=None if sub is assign else "",
+                         help="Reasoning effort for the binding (default: unspecified).")
     assign.add_argument("--task-id", required=True, help="Required task identifier, shared across retries.")
     assign.add_argument("--complexity", choices=("low", "med", "high"), default="med", help="Task complexity (default: med).")
-    assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"), default="primary",
+    assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"),
                         help="Assignment mode (default: primary).")
-    assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"), default="trusted",
+    assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"),
                         help="Trust level of task input (default: trusted).")
     for name, help_text in (("harness-version", "Observed CLI version."), ("capabilities", "Required capabilities."),
                             ("brief", "Assignment brief reference."), ("reason", "Reason for this assignment."),
@@ -92,7 +94,8 @@ def make_parser():
                     epilog="Example: gongyu show docs/setup.md")
     parser.add_argument("-V", "--version", action="version", version=f"gongyu {__version__}")
     commands = parser.add_subparsers(dest="command")
-    diag = command(commands, "doctor", "Inspect the host and report convergence.", "doctor --strict")
+    diag = command(commands, "doctor", "Inspect the host and report convergence. Return 1 on needs-attention.",
+                   "doctor --strict")
     install = command(commands, "apply", "Plan or apply the selected installation.", "apply --dry-run")
     remove = command(commands, "uninstall", "Remove verified Gongyu files and links.", "uninstall --dry-run")
     show = command(commands, "show", "List or print packaged assets.", "show docs/setup.md")
@@ -107,9 +110,10 @@ def make_parser():
         sub.add_argument("--copilot-home", metavar="ABS_DIR", help="Override COPILOT_HOME with an absolute path (usual default: ~/.copilot).")
     diag.add_argument("--herdr-core-home", metavar="DIR", help="Inspect this Herdr Core configuration directory.")
     diag.add_argument("--herdr-app-home", metavar="DIR", help="Inspect this Herdr GUI configuration directory.")
-    diag.add_argument("--strict", action="store_true", help="Return exit code 1 unless converged.")
+    diag.add_argument("--strict", action="store_true", help="Return exit code 1 unless the installation is statically converged.")
     diag.add_argument("--probe-versions", action="store_true", help="Run bounded CLI version probes.")
-    install.add_argument("--manuals", choices=("generate", "existing"), help="Select the manual source (requires Herdr, default: saved mode or generate).")
+    install.add_argument("--manuals", choices=("generate", "existing"),
+                         help="Select the Herdr manual source. Required for existing manuals without a saved mode.")
     install.add_argument("--update-core", action="store_true", help="Update upstream files and regenerate selected manuals.")
     mode = install.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Check the plan without writing.")
@@ -140,7 +144,8 @@ def run(args):
     if args.command == "doctor":
         scope = Scope.resolve(args, homes)
         report = doctor.diagnose(homes, scope, args.probe_versions)
-        return int(args.strict and not report["summary"]["converged"]), report
+        summary = report["summary"]
+        return int(not summary["converged"] if args.strict else summary["state"] == "needs-attention"), report
     if args.command == "uninstall":
         try:
             with nullcontext() if args.dry_run else installation_lock(homes.home):
@@ -219,12 +224,13 @@ def main(argv=None):
         code, data = 2, {"error": str(exc)}
     except (OSError, ValueError, RuntimeError, OverflowError, sqlite3.Error) as exc:
         code, data = 1, {"error": str(exc)}
+    advice = guidance(args, data, cmd, argv[1:2])
     if cmd == "uninstall" and json_output and "error" in data:
         dry_run = args.dry_run if args is not None else fallback_dry_run
         data = {"actions": [], "issues": [data["error"]], "summary": {
             "mode": "dry-run" if dry_run else "uninstall", "planned_removals": 0,
         }}
-    report = {"schema_version": 1, "command": cmd, "version": __version__, "exit_code": code, **data}
+    report = {"schema_version": 1, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
     if json_output:
         output = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
         if hasattr(sys.stdout, "buffer"):
@@ -237,7 +243,7 @@ def main(argv=None):
     else:
         from . import ui
         if "error" in report:
-            ui.error(report["error"], cmd, argv[1:2])
+            ui.error(report["error"], report["hint"])
         else:
             ui.render(args, report, sys.stdout)
     return code

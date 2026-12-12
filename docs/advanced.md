@@ -52,7 +52,9 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c mod
 
 - `CODEX_HOME` and `COPILOT_HOME` must be absolute paths outside `~/.agents/`. `COPILOT_HOME` must not contain a literal `~` (Copilot CLI does not expand `~`).
 - `--home` ignores ambient harness homes. Supply custom paths with `--codex-home` or `--copilot-home` on each `gongyu` invocation (`doctor`, `apply`, and `uninstall`), because `~/.agents/gongyu.json` records only the logical selection.
-- **Export custom homes at runtime**: `gongyu doctor` prints `Launch: <command>` without environment prefixes. Export matching `CODEX_HOME` or `COPILOT_HOME` in the actual Herdr GUI terminal (or shell/launcher environment) before running `Launch: <command>`, and run Step 1 of [docs/usage.md](usage.md#step-1-role-load-check) to verify the custom-home role loaded.
+- Run the converged doctor's `Launch: <command>` to start the primary Codex or Copilot harness with its custom home. The command includes the environment assignment for a POSIX shell or Windows PowerShell. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
+- For a separate launcher, set the matching `CODEX_HOME` or `COPILOT_HOME` in its environment.
+- Verify that the custom-home role loaded. [Role Load Check](usage.md#step-1-role-load-check)
 - **Copilot skill lookup under `COPILOT_HOME`**: Gongyu links skills only into `~/.claude/skills/` and `~/.gemini/config/skills/`, and setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. Link or copy `~/.agents/skills/dispatch-brief` (and `hc` / `herdr-app` manuals when using `--runtime herdr`) into `<COPILOT_HOME>/skills/` if you want Copilot to discover them under a custom home.
 
 ## 4. Optional Live Verification Drills

@@ -127,5 +127,5 @@ flowchart LR
 ```
 
 - **Cold (`~/.agents/local/runs/YYYY/MM/YYYY-MM-DD-<topic>/`)**: full dispatch briefs, per-round worker reports, and raw verification outputs. Kept outside repositories and read on demand when auditing specific runs (`~/.agents/local/dispatch-log.md` is preserved untouched for optional narrative notes).
-- **Warm (`~/.agents/local/ledger.db`)**: transactional SQLite database storing structured attempt records, scored outcomes, automatic lifecycle transitions, cooldowns, and temporary approval grants (`gongyu ledger open` recovers active state after session resume or compaction without rebuilding `matrix.md`).
+- **Warm (`~/.agents/local/ledger.db`)**: transactional SQLite database storing structured attempt records, scored outcomes, automatic lifecycle transitions, cooldowns, and temporary approval grants. Use `gongyu ledger open` to recover active state after session resume or compaction without rebuilding `matrix.md`. Use `gongyu ledger log` to inspect past events.
 - **Hot (`~/.agents/local/matrix.md`)**: compact Markdown snapshot capped at **6,000 UTF-8 bytes**, regenerated automatically on `assess`, `decide`, and `matrix --refresh`. Use `matrix` to read current routing evidence without writing. The `--role` filter affects output only.

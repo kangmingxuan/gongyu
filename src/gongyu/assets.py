@@ -1,7 +1,8 @@
 """Read the same catalog from an installed distribution or a source checkout."""
 
+from difflib import get_close_matches
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 CATALOG = {
     "docs/setup.md": "Follow the four setup phases.",
@@ -25,10 +26,34 @@ CATALOG = {
 class UnknownAsset(ValueError):
     """The supplied name does not identify a public asset."""
 
+    def __init__(self, name, matches=()):
+        if matches:
+            super().__init__(f"Ambiguous asset name {name!r}. Use one of: " + ", ".join(matches))
+            self.suggestions = []
+            return
+        super().__init__(f"Unknown asset ID: {name!r}. Run 'gongyu show' to list assets.")
+        self.suggestions = get_close_matches(name, CATALOG.keys() | {short_name(k) for k in CATALOG}, n=1)
+
+
+def short_name(asset_id):
+    path = PurePosixPath(asset_id.removesuffix(".template"))
+    if path.parts[0] == "skills" and path.name == "SKILL.md":
+        return path.parent.name
+    return path.stem
+
+
+def resolve(name):
+    if name in CATALOG:
+        return name
+    matches = [key for key in CATALOG if short_name(key) == name]
+    if len(matches) != 1:
+        raise UnknownAsset(name, matches)
+    return matches[0]
+
 
 def read(asset_id: str) -> bytes:
     if asset_id not in CATALOG:
-        raise UnknownAsset(f"Unknown asset ID: {asset_id!r}. Run 'gongyu show' to list assets.")
+        raise UnknownAsset(asset_id)
     root = files("gongyu").joinpath("_assets")
     if not root.is_dir():
         source = Path(__file__).resolve().parent

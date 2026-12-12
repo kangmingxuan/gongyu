@@ -9,6 +9,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from textwrap import wrap
+from unicodedata import east_asian_width
 
 from . import __version__
 from .doctor import STARTER_PLACEHOLDER_REASON
@@ -145,12 +146,13 @@ class Display:
 
 
 def overview(view):
-    commands = [("Installation", "doctor, apply, uninstall"), ("Routing", "ledger assign, assess, decide, matrix, open"),
+    commands = [("Installation", "doctor, apply, uninstall"), ("Routing", "ledger assign, assess, decide, matrix, open, log"),
                 ("Guides", "show [ASSET]")]
     view.panel(f"gongyu v{__version__}", [view.table([], commands)], CYAN)
     view.line("Quick Start", "bold cyan")
     for step in ("gongyu doctor", "gongyu show docs/setup.md", "gongyu apply --dry-run", "gongyu apply"):
         view.line("  " + step)
+    view.line("Run 'gongyu <command> --help' for options.")
 
 
 def error(message, hint):
@@ -423,6 +425,82 @@ def open_work(view, args, report):
                 view.line(f"    Created: {row['created_at']} | Evidence: {row['evidence_ids'] or '-'} | Reason: {row['reason']}")
 
 
+def history(view, args, report):
+    width = min(80, view.console.width if view.console else shutil.get_terminal_size().columns)
+
+    def columns(text):
+        return len(text) + sum(east_asian_width(c) in ("F", "W") for c in text)
+
+    def prose(text, style="", *, break_long_words=True):
+        text = printable(text)
+        # textwrap counts code points. Reserve two cells when wrapping wide characters.
+        cells = columns(text)
+        size = width // 2 if cells > width and cells > len(text) else width
+        for line in wrap(text, width=max(5, size), subsequent_indent="    ", break_on_hyphens=False,
+                         break_long_words=break_long_words):
+            view.line(line, style)
+
+    def field(label, value):
+        text = f"  {label}: {printable(value)}"
+        if columns(text) <= width:
+            view.line(text)
+        else:
+            view.line(f"  {label}:")
+            view.line(value)
+
+    home = custom_home(args)
+    if home is not None:
+        prose(f"Home  {home}")
+    events = report["assignments"] + report["assessments"] + report["decisions"]
+    if not events:
+        view.line("No matching events.")
+    for row in sorted(events, key=lambda item: item["event_id"], reverse=True):
+        if "assessment_id" in row:
+            title = f"Assessment #{row['assessment_id']} | {row['outcome']}"
+        elif "decision_id" in row:
+            title = f"Decision #{row['decision_id']} | {row['action']}"
+        else:
+            title = "Assignment"
+        prose(f"{title} | {row['created_at']}", "bold cyan")
+        if row["attempt_id"]:
+            field("Attempt", row["attempt_id"])
+        if row["task_id"]:
+            field("Task", row["task_id"])
+        if row.get("role"):
+            identity = f"{row['role']} | {binding(row)}"
+            if columns(printable("  Binding: " + identity)) <= width:
+                field("Binding", identity)
+            else:
+                for key in ("role", "harness", "route", "model", "effort"):
+                    field(key.capitalize(), row[key] or "-")
+        if "mode" in row:
+            view.line(f"  Mode: {row['mode']} | Trust: {row['trust_level']}")
+        if "assessor" in row:
+            field("Assessor", row["assessor"])
+            if row["supersedes"] is not None:
+                view.line(f"  Supersedes assessment #{row['supersedes']}")
+        if "actor" in row:
+            field("Actor", row["actor"])
+            if "revoked_decision_id" in row:
+                view.line(f"  Revoked decision #{row['revoked_decision_id']}")
+            elif row["target"]:
+                prose("  Target: " + row["target"], break_long_words=False)
+            if "status" in row:
+                status = row["status"]
+                if "revoked_by" in row:
+                    status += f" by decision #{row['revoked_by']}"
+                view.line(f"  Status: {status}")
+                view.line(f"  Expires: {row['expires_at'] or '-'}")
+        if row.get("reason"):
+            reason = row["reason"]
+            if not args.verbose and len(reason) > 70:
+                reason = reason[:67] + "..."
+            prose("  Reason: " + reason)
+        if row.get("lesson"):
+            prose("  Lesson: " + row["lesson"])
+    prose("Next: " + report["next"], "bold cyan")
+
+
 def receipt(view, args, report):
     if args.ledger_command == "assign":
         row = report["assignment"]
@@ -513,13 +591,17 @@ def changes(view, args, report):
 
 def render(args, report, stream):
     if "content" in report:
-        if stream.isatty() and args.asset.endswith(".md"):
+        if not args.raw and stream.isatty() and report["id"].endswith(".md"):
             view = Display(stream, args.color)
             if view.console:
                 from rich.markdown import Markdown
                 view.show(Markdown(report["content"]))
                 return
-        write(stream, report["content"])
+        if args.raw and hasattr(stream, "buffer"):
+            stream.flush()
+            stream.buffer.write(report["content"].encode("utf-8"))
+        else:
+            write(stream, report["content"])
         return
     mode = args.color
     if "markdown" in report and not stream.isatty():
@@ -528,6 +610,9 @@ def render(args, report, stream):
             return
         mode = "never"  # An explicit table in a pipe still carries no terminal controls.
     view = Display(stream, mode)
+    if args.command == "ledger" and args.ledger_command == "log":
+        history(view, args, report)
+        return
     home = custom_home(args)
     if home is not None:
         view.line(f"Home  {home}")

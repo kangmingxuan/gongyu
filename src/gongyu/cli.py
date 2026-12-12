@@ -5,6 +5,7 @@ import json
 import sqlite3
 import sys
 from contextlib import nullcontext
+from difflib import get_close_matches
 from pathlib import Path
 
 from . import __version__, apply, assets, doctor, ledger, uninstall
@@ -18,13 +19,28 @@ class Parser(argparse.ArgumentParser):
         if sys.version_info >= (3, 14):
             kwargs["color"] = False
         super().__init__(*args, allow_abbrev=False, **kwargs)
+        self.commands = {}
+        self.suggestions = None
+
+    def add_subparsers(self, **kwargs):
+        group = super().add_subparsers(**kwargs)
+        self.commands = group.choices
+        return group
+
+    def _check_value(self, action, value):
+        # Use argparse's converted value and choices without parsing localized error text.
+        try:
+            super()._check_value(action, value)
+        except argparse.ArgumentError:
+            self.suggestions = get_close_matches(value, action.choices, n=1)
+            raise
 
     def error(self, message):
         raise UsageError(message)
 
 
-def command(parsers, name, description, example):
-    return parsers.add_parser(name, help=description, description=description, epilog="Example: gongyu " + example)
+def command(parsers, name, description, example, *, summary=None):
+    return parsers.add_parser(name, help=summary or description, description=description, epilog="Example: gongyu " + example)
 
 
 def output_options(parser, *, verbose=False):
@@ -45,12 +61,15 @@ def ledger_parser(commands):
     decide = command(subs, "decide", "Select a binding by attempt ID or by harness, model and role with matching route and effort. "
                      "Only the owner can create a binding with retire or promote-primary. "
                      "Grants and cooldowns require exactly one expiry. Revoke by decision ID.",
-                     "ledger decide --attempt-id ATTEMPT --action retire --reason 'Repeated failures'")
+                     "ledger decide --attempt-id ATTEMPT --action retire --reason 'Repeated failures'",
+                     summary="Record a routing decision, grant, or revocation.")
     matrix = command(subs, "matrix", "Show the routing matrix without writing by default.", "ledger matrix --role reviewer")
-    opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns.", "ledger open -v")
-    for sub in (assign, assess, decide, matrix, opened):
+    opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns.", "ledger open -v",
+                     summary="Show open attempts, grants, and cooldowns.")
+    log = command(subs, "log", "Read recent assignments, assessments, and decisions.", "ledger log --task-id docs-1")
+    for sub in (assign, assess, decide, matrix, opened, log):
         sub.add_argument("--home", metavar="DIR", help="Use the ledger under DIR/.agents/local (default: user home).")
-        output_options(sub, verbose=sub in (matrix, opened))
+        output_options(sub, verbose=sub in (matrix, opened, log))
     attempt_help = f"Exact attempt ID or a unique prefix of at least {ledger.MIN_PREFIX} characters."
     for sub in (assign, decide):
         sub.add_argument("--attempt-id", help="Create or replay this ID (default: generate one)." if sub is assign
@@ -73,7 +92,8 @@ def ledger_parser(commands):
                             ("terminal-id", "Worker terminal ID."), ("worktree", "Worker checkout path.")):
         assign.add_argument("--" + name, default="", help=help_text)
     assess.add_argument("--attempt-id", required=True, help=attempt_help)
-    assess.add_argument("--outcome", choices=ledger.OUTCOMES, required=True, help="Required assessment result.")
+    assess.add_argument("--outcome", choices=(*ledger.OUTCOMES, "material-failure"), required=True,
+                        help="Required assessment result. Store material-failure as material_failure.")
     assess.add_argument("--assessor", default="tech-lead", help="Who assessed the work (default: tech-lead).")
     for name, help_text in (("reason", "Reason for this outcome."), ("evidence", "Supporting evidence reference."),
                             ("target-rev", "Revision assessed."), ("lesson", "Lesson to retain (up to 160 characters).")):
@@ -96,6 +116,10 @@ def ledger_parser(commands):
     decide.add_argument("--evidence-ids", help="Comma-separated assessment IDs supporting the decision.")
     matrix.add_argument("--role", help="Filter output to one role (default: all roles).")
     matrix.add_argument("--refresh", action="store_true", help="Rewrite the full matrix.md before filtering output.")
+    log.add_argument("--task-id", help="Filter events by exact task ID.")
+    log.add_argument("--attempt-id", help=attempt_help)
+    log.add_argument("--role", help="Filter events by role.")
+    log.add_argument("--limit", type=int, default=20, metavar="N", help="Show the latest N events (positive, default: 20).")
 
 
 def make_parser():
@@ -129,7 +153,8 @@ def make_parser():
     mode.add_argument("--dry-run", action="store_true", help="Check the plan without writing.")
     mode.add_argument("--check", action="store_true", help="Return exit code 1 for pending writes or conflicts.")
     remove.add_argument("--dry-run", action="store_true", help="Preview removals without changing the home.")
-    show.add_argument("asset", metavar="ASSET", nargs="?", help="Exact asset ID (omit to list the catalog).")
+    show.add_argument("asset", metavar="ASSET", nargs="?", help="Exact asset ID or unique short name (omit to list assets).")
+    show.add_argument("--raw", action="store_true", help="Write the original asset bytes even on a terminal.")
     ledger_parser(commands)
     return parser
 
@@ -145,7 +170,8 @@ def run(args):
         return 0, ledger.run(home, args)
     if args.command == "show":
         if args.asset is not None:
-            return 0, {"id": args.asset, "content": assets.read(args.asset).decode("utf-8")}
+            asset_id = assets.resolve(args.asset)
+            return 0, {"id": asset_id, "content": assets.read(asset_id).decode("utf-8")}
         return 0, {"assets": [{"id": k, "description": v} for k, v in assets.CATALOG.items()]}
     try:
         homes = Homes.from_args(args)
@@ -203,13 +229,19 @@ def main(argv=None):
         from . import ui
         ui.overview(ui.Display(sys.stdout))
         return 0
-    cmd = argv[0] if argv[0] in ("doctor", "apply", "uninstall", "show", "ledger") else None
+    cmd = argv[0] if argv[0] in parser.commands else None
+    selected = parser.commands.get(cmd, parser)
+    if argv == ["ledger"]:
+        selected.print_help()
+        return 0
+    subcommand = argv[1] if cmd == "ledger" and argv[1] in selected.commands else None
+    if subcommand:
+        selected = selected.commands[subcommand]
+    suggestions = []
     json_output = False
     fallback_dry_run = False
     args = None
     try:
-        if argv == ["ledger"]:
-            raise UsageError("Select a ledger command: assign, assess, decide, matrix, or open.")
         args = parser.parse_args(argv)
         if args.command is None:
             raise UsageError("Select doctor, apply, uninstall, show, or ledger")
@@ -218,15 +250,11 @@ def main(argv=None):
         code, data = run(args)
     except (UsageError, assets.UnknownAsset) as exc:
         if args is None:
-            value_flags = {"--home", "--codex-home", "--copilot-home", "--herdr-app-home", "--herdr-core-home",
-                           "--manuals", "--harnesses", "--runtime", "--color"}
-            if cmd == "ledger":
-                value_flags.update({"--attempt-id", "--role", "--harness", "--model", "--route", "--effort", "--task-id",
-                                    "--complexity", "--mode", "--trust-level", "--harness-version", "--capabilities",
-                                    "--brief", "--reason", "--terminal-id", "--worktree", "--outcome", "--assessor",
-                                    "--evidence", "--target-rev", "--lesson", "--true-catches", "--false-positives",
-                                    "--rework", "--scope-clean", "--elapsed-s", "--supersedes", "--action", "--actor",
-                                    "--target", "--expires-at", "--expires-in", "--decision-id", "--evidence-ids"})
+            suggestions = selected.suggestions
+            # An empty list means a choice failed without a match. Only scan flags for other errors.
+            scan_options = suggestions is None
+            options = selected._option_string_actions
+            value_flags = {name for name, action in options.items() if action.nargs != 0}
             for index, token in enumerate(argv):
                 if token == "--":
                     break
@@ -236,15 +264,24 @@ def main(argv=None):
                     json_output = True
                 elif token == "--dry-run":
                     fallback_dry_run = True
+                if not scan_options or suggestions:
+                    continue
+                option = token.partition("=")[0]
+                if option.startswith("-") and option not in options and option != "--json":
+                    suggestions = get_close_matches(option, options, n=1)
+        elif isinstance(exc, assets.UnknownAsset):
+            suggestions = exc.suggestions
         message = str(exc)
         if cmd == "ledger":
             message = ledger.redact(message)
         code, data = 2, {"error": message}
     except (OSError, ValueError, RuntimeError, OverflowError, sqlite3.Error) as exc:
         code, data = 1, {"error": str(exc)}
-    if cmd == "ledger" and len(argv) > 1 and argv[1] in ("assign", "assess", "decide", "matrix", "open"):
-        data["subcommand"] = argv[1]
+    if subcommand:
+        data["subcommand"] = subcommand
     advice = guidance(args, data, cmd)
+    if suggestions:
+        advice["hint"] = f"Did you mean {suggestions[0]!r}? " + advice["hint"]
     if cmd == "uninstall" and json_output and "error" in data:
         dry_run = args.dry_run if args is not None else fallback_dry_run
         data = {**data, "actions": [], "issues": [data["error"]], "summary": {

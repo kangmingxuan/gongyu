@@ -58,7 +58,7 @@ After the owner approves the plan, run the exact `Next:` command. Set a verified
 
 ```text
 $ gongyu doctor --strict
-╭─ gongyu doctor v0.9.0 ───────────────────────────────────────────────────────╮
+╭─ gongyu doctor v0.10.0 ──────────────────────────────────────────────────────╮
 │ Status: Ready (converged)                                                    │
 │ Harnesses          codex (saved)                                             │
 │ Runtime            none (no worker dispatch)                                 │
@@ -117,13 +117,13 @@ Hand one-shot onboarding to your favorite coding CLI (`claude`, `agy`, `codex`, 
 
 > Ask your coding agent to run `gongyu show docs/setup.md`, follow [the setup guide](docs/setup.md), and confirm your harness scope and Primary Tech Lead before applying changes.
 
-Or run the flow directly. Review the dry-run plan before you apply it.
+Or run the flow directly. Resolve any issues and repeat the preview. After owner approval, use the exact apply command from `Next:` to keep the reviewed scope.
 
 ```sh
 gongyu apply --dry-run      # Preview planned writes (no managed installation writes)
-gongyu apply                # Install policy, skills, roles, local starter & ledger.db
+# Run the approved apply command from Next
 # Fill verified models in ~/.agents/local/tech-lead.md
-gongyu apply                # Compile read-only role files with your static bindings
+# Repeat the same apply command to compile the role files
 gongyu doctor --strict      # Confirm convergence and print your Launch command
 ```
 

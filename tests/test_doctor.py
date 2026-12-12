@@ -108,7 +108,8 @@ class DoctorTests(HostCase):
         self.assertFalse(database.with_suffix(".db-shm").exists())
         with closing(sqlite3.connect(database)) as live:
             live.execute("SELECT 1 FROM assignments").fetchall()
-            self.call("ledger", "assign", "--role", "review", "--task-id", "task", "--model", "a", "--harness", "codex")
+            self.call("ledger", "assign", "--role", "review", "--task-id", "task", "--model", "a", "--harness", "codex",
+                      "--trust-level", "trusted")
             wal = database.with_suffix(".db-wal")
             self.assertGreater(wal.stat().st_size, 0)
             original = wal.read_bytes()

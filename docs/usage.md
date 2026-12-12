@@ -91,12 +91,17 @@ For optional Herdr GUI worker templates, `programs.json`, shell shortcuts (`cltl
 
 Run the ledger checks in [JSON Preflight Checks](#json-preflight-checks) first. If you used `--home` to install Gongyu, pass the same flag and value to every `gongyu ledger` command, including the decision readback below. The Tech Lead tracks routing qualification and open attempts via `gongyu ledger`. Pass `--json` on each subcommand via `gongyu ledger <subcommand> --json`. Inspect full options with `gongyu ledger <subcommand> --help`.
 
+Ledger JSON reports identify the operation in `subcommand`. Invalid arguments return exit code `2` with an `error`. State and runtime failures return `1`. Both `open` and `matrix` read the database without changing the home. On a fresh home, `open` returns empty lists and reports the missing ledger in `next`.
+
 ```sh
 # Session start, resume, or post-compaction recovery (does not rebuild matrix.md)
 gongyu ledger open
 
-# Refresh full <= 6,000 UTF-8 bytes matrix.md on disk, then filter output by role
+# Inspect current bindings for one role
 gongyu ledger matrix --role reviewer
+
+# Rewrite the full matrix.md snapshot (up to 6,000 UTF-8 bytes)
+gongyu ledger matrix --refresh
 ```
 
 ## Agent Reference
@@ -110,6 +115,8 @@ gongyu ledger matrix --role reviewer
 - Before dispatching workers, confirm that `herdr-app ls` lists the terminal's `HC_TERMINAL_ID`.
 
 ### Assignment and Assessment
+
+New attempts require `--trust-level`. Replay an assignment with its exact ID to reuse the stored trust level. A conflicting value fails. For `assess` and `decide`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. Use `gongyu ledger open -v` or `--json` for full pending IDs.
 
 ```sh
 # Register an attempt before launch (does not rebuild matrix.md; always pass --trust-level)
@@ -127,13 +134,17 @@ gongyu ledger assess --attempt-id "<attempt-id>" --outcome pass \
 
 ### Governance Decisions (`gongyu ledger decide`)
 
-`decide` rebuilds `matrix.md` and defaults `--actor` to `tech-lead`. Pass `--actor tech-lead` explicitly on routine governance and require `--actor owner` for owner overrides (`approve-grant`, owner `retire` exclusions, owner-excluded `retest`, or promoting a non-`qualified` row). Every row action requires `--attempt-id <id>` or `--harness <harness> --model "<model>" --role <role>` (plus matching `--route` and `--effort` when set) and a non-empty `--reason`:
+`decide` rebuilds `matrix.md` and defaults `--actor` to `tech-lead`. Pass `--actor tech-lead` explicitly on routine governance and require `--actor owner` for owner overrides (`approve-grant`, owner `retire` exclusions, owner-excluded `retest`, or promoting a non-`qualified` row). Every row action requires `--attempt-id <id>` or `--harness <harness> --model "<model>" --role <role>` (plus matching `--route` and `--effort` when set) and a non-empty `--reason`.
+
+Match an existing binding exactly. The CLI trims and lowercases harness, route, and effort. An omitted effort in a tuple means an empty string. Literal `none` and `unspecified` remain distinct. Only an owner decision to retire or promote a primary can create a new binding. Check the receipt for the resolved binding and whether the CLI created it.
+
+For a cooldown or grant, specify one future ISO 8601 time with `--expires-at` (UTC by default) or a positive whole duration with `--expires-in` (for example, `30m`, `2h`, or `1d`).
 
 ```sh
-# Transient infra/quota cooldown (requires row selector or --attempt-id, plus finite --expires-at)
+# Temporary cooldown for a rate limit
 gongyu ledger decide --action cooldown --actor tech-lead \
   --harness codex --model "<codex-primary-model>" --role implementer --effort high \
-  --expires-at "<future-iso-8601-utc-time>" --reason "Transient endpoint rate limit"
+  --expires-in 30m --reason "Transient endpoint rate limit"
 
 # Promote Primary (requires qualified state for --actor tech-lead; --actor owner accepts any state)
 gongyu ledger decide --action promote-primary --actor tech-lead \
@@ -147,12 +158,17 @@ gongyu ledger decide --action retest --actor tech-lead \
 
 # Owner exclusion & already-confirmed human Red-Line grant (--actor owner required)
 gongyu ledger decide --action retire --actor owner \
-  --harness copilot --model "<copilot-model>" --role implementer \
+  --harness copilot --model "<copilot-model>" --role implementer --effort high \
   --reason "Owner excluded model from code writes"
 gongyu ledger decide --action approve-grant --actor owner \
   --target "git push origin feat/retry-fix" \
-  --expires-at "<future-iso-8601-utc-time>" --reason "Owner confirmed branch push after review"
+  --expires-in 30m --reason "Owner confirmed branch push after review"
 ```
 
-- Replace the expiry placeholder with a future ISO 8601 UTC time.
-- For cooldown and grant decisions, confirm that the returned decision ID appears as active in `gongyu ledger open`. Use the same `--home` if you specified one for the decision.
+Confirm the active decision ID in `gongyu ledger open`. Either actor can end an active cooldown or grant early. Use the same `--home` and verify that the original ID disappears from the active list. The ledger preserves the original decision and appends the revocation.
+
+```sh
+gongyu ledger open
+gongyu ledger decide --action revoke --decision-id "<decision-id>" --reason "No longer needed"
+gongyu ledger open
+```

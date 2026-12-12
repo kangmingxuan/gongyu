@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import paths
 from .guidance import follow
+from .scope import UsageError
 from .text import printable
 
 
@@ -22,7 +23,8 @@ KEY = ("harness", "route", "model", "effort", "role")
 FLAGS = (("is_primary", "primary"), ("active", "open"), ("reverify", "reverify"),
          ("cooldown", "cooldown"), ("owner_excluded", "excluded"))
 OUTCOMES = ("pass", "material_failure", "inconclusive")
-ACTIONS = ("promote-primary", "clear-primary", "retire", "retest", "approve-grant", "cooldown")
+ACTIONS = ("promote-primary", "clear-primary", "retire", "retest", "approve-grant", "cooldown", "revoke")
+MIN_PREFIX = 8
 MAX_BYTES = 6000
 HEADER = "# Routing Matrix\n\n| Role | Harness | Route | Model | Effort | State | Flags |\n|---|---|---|---|---|---|---|\n"
 SCHEMA = """
@@ -158,7 +160,9 @@ def validate_database(db):
         db.execute(f"SELECT 1 FROM {table} LIMIT 0")
 
 
-ACTIVE_DECISIONS = "action IN ('approve-grant','cooldown') AND (expires_at IS NULL OR expires_at>?)"
+# A revoke event stores the original decision ID in target. Keep the original row intact.
+ACTIVE_DECISIONS = """d.action IN ('approve-grant','cooldown') AND (d.expires_at IS NULL OR d.expires_at>?)
+    AND CAST(d.id AS TEXT) NOT IN (SELECT target FROM decisions WHERE action='revoke' AND target IS NOT NULL)"""
 
 
 def diagnostics(local):
@@ -173,7 +177,7 @@ def diagnostics(local):
                 result["open_attempts"] = db.execute("SELECT COUNT(*) FROM assignments a WHERE NOT EXISTS "
                     "(SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)").fetchone()[0]
                 result["active_decisions"] = db.execute(
-                    f"SELECT COUNT(*) FROM decisions WHERE {ACTIVE_DECISIONS}", (timestamp(now()),)).fetchone()[0]
+                    f"SELECT COUNT(*) FROM decisions d WHERE {ACTIVE_DECISIONS}", (timestamp(now()),)).fetchone()[0]
                 check = db.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":
                     raise ValueError(check)
@@ -193,13 +197,20 @@ def insert(db, table, values):
     db.execute(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(values.values()))
 
 
-def role_for(db, args):
+def role_for(db, args, *, create):
     key = tuple(getattr(args, name) for name in KEY)
-    if any(not value or not value.strip() for value in (args.harness, args.model, args.role, args.route)):
-        raise ValueError("Specify --harness, --model and --role, or identify an assignment with --attempt-id")
     columns = ",".join(KEY)
-    db.execute(f"INSERT INTO role_states({columns}) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING", key)
-    return db.execute(f"SELECT * FROM role_states WHERE ({columns})=(?,?,?,?,?)", key).fetchone()
+    query = f"SELECT * FROM role_states WHERE ({columns})=(?,?,?,?,?)"
+    role = db.execute(query, key).fetchone()
+    if role:
+        return role, False
+    if not create:
+        matches = db.execute(f"""SELECT {columns} FROM role_states WHERE role=? OR (harness=? AND model=?)
+            ORDER BY role, harness, route, model, effort""", (args.role, args.harness, args.model))
+        options = ", ".join(repr(tuple(row)) for row in matches) or "none"
+        raise ValueError(f"Unknown binding {key!r}. Existing bindings ({', '.join(KEY)}): {options}")
+    db.execute(f"INSERT INTO role_states({columns}) VALUES (?,?,?,?,?)", key)
+    return db.execute(query, key).fetchone(), True
 
 
 def assignment(db, attempt_id):
@@ -208,10 +219,22 @@ def assignment(db, attempt_id):
         WHERE attempt_id=?""", (attempt_id,)).fetchone()
 
 
-def unknown_attempt(args):
-    return ValueError(f"Unknown attempt ID: {args.attempt_id!r}. "
-                      f"Run {follow(args, 'ledger open')} to find pending attempts "
-                      "or check the original assign receipt.")
+def resolve_attempt(db, args):
+    attempt_id = args.attempt_id
+    exact = assignment(db, attempt_id)
+    if exact:
+        return exact
+    if len(attempt_id) >= MIN_PREFIX:
+        matches = [row[0] for row in db.execute(
+            "SELECT attempt_id FROM assignments WHERE substr(attempt_id, 1, ?)=? ORDER BY attempt_id",
+            (len(attempt_id), attempt_id))]
+        if len(matches) == 1:
+            return assignment(db, matches[0])
+        if matches:
+            raise ValueError(f"Ambiguous attempt ID {attempt_id!r}. Use a full ID: " + ", ".join(map(repr, matches)))
+    raise ValueError(f"Unknown attempt ID: {attempt_id!r}. Use an exact ID or at least {MIN_PREFIX} characters. "
+                     f"Run {follow(args, 'ledger open -v')} or use --json for full pending IDs. "
+                     "For closed attempts, check the original assign receipt.")
 
 
 def version_changed(verified, observed):
@@ -220,14 +243,14 @@ def version_changed(verified, observed):
 
 def assign(db, args, at):
     attempt_id = args.attempt_id if args.attempt_id is not None else uuid.uuid4().hex
-    if not attempt_id.strip() or not args.task_id.strip():
-        raise ValueError("Task and attempt IDs must contain text")
     row = assignment(db, attempt_id)
     if row is None:
-        for key, default in (("route", "default"), ("effort", ""), ("mode", "primary"), ("trust_level", "trusted")):
+        if args.trust_level is None:
+            raise UsageError("--trust-level is required for new attempts")
+        for key, default in (("route", "default"), ("effort", ""), ("mode", "primary")):
             if getattr(args, key) is None:
                 setattr(args, key, default)
-        role = role_for(db, args)
+        role, _ = role_for(db, args, create=True)
         fields = ("task_id", "harness_version", "complexity", "mode", "trust_level", "capabilities", "brief",
                   "terminal_id", "worktree")
         insert(db, "assignments", dict(event_id=event(db, role["id"], at), attempt_id=attempt_id,
@@ -314,69 +337,117 @@ def recompute(db, role_id, *, through=None):
 
 
 def assess(db, args, at):
-    row = assignment(db, args.attempt_id)
-    if row is None:
-        raise unknown_attempt(args)
-    if min(args.true_catches, args.false_positives, args.rework) < 0 or (
-            args.elapsed_s is not None and (not math.isfinite(args.elapsed_s) or args.elapsed_s < 0)):
-        raise ValueError("Assessment counts and elapsed time must be finite and nonnegative")
+    row = resolve_attempt(db, args)
+    attempt_id = row["attempt_id"]
     if args.supersedes is not None:
         prior = db.execute("""SELECT a.task_id, e.role_id FROM assessments s JOIN assignments a ON a.attempt_id=s.attempt_id
             JOIN events e ON e.id=s.id WHERE s.id=?""", (args.supersedes,)).fetchone()
         if not prior or tuple(prior) != (row["task_id"], row["role_id"]):
             raise ValueError("Supersede an assessment for the same task and agent-role binding")
     role_id = row["role_id"]
-    fields = ("attempt_id", "outcome", "assessor", "evidence", "target_rev", "true_catches", "false_positives",
+    fields = ("outcome", "assessor", "evidence", "target_rev", "true_catches", "false_positives",
               "rework", "elapsed_s", "guardrail_breach")
     clean = None if args.scope_clean is None else args.scope_clean == "true"
-    values = dict(reason=redact(args.reason), lesson=redact(args.lesson)[:160], scope_clean=clean,
+    values = dict(attempt_id=attempt_id, reason=redact(args.reason), lesson=redact(args.lesson)[:160], scope_clean=clean,
                   **{key: getattr(args, key) for key in fields})
     if args.supersedes is None:
         latest = db.execute("""SELECT s.* FROM assessments s WHERE s.attempt_id=? AND (
             s.guardrail_breach=1 OR NOT EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=s.id))
-            ORDER BY s.id DESC LIMIT 1""", (args.attempt_id,)).fetchone()
+            ORDER BY s.id DESC LIMIT 1""", (attempt_id,)).fetchone()
         if latest and all(latest[key] == value for key, value in values.items()):
-            return {"assessment_id": latest["id"], "state": recompute(db, role_id, through=latest["id"])}
+            return {"assessment_id": latest["id"], "attempt_id": attempt_id,
+                    "state": recompute(db, role_id, through=latest["id"])}
     before = db.execute("SELECT state FROM role_states WHERE id=?", (role_id,)).fetchone()[0]
     assessment_id = event(db, role_id, at)
     insert(db, "assessments", dict(id=assessment_id, supersedes=args.supersedes, **values))
     state = recompute(db, role_id)
     if before != state:
         record_decision(db, role_id, at, state, "automatic", f"{before} -> {state}",
-                        attempt_id=args.attempt_id, evidence=[assessment_id])
-    return {"assessment_id": assessment_id, "state": state}
+                        attempt_id=attempt_id, evidence=[assessment_id])
+    return {"assessment_id": assessment_id, "attempt_id": attempt_id, "state": state}
 
 
-def decide(db, args, at):
-    if not args.reason.strip():
-        raise ValueError("A decision requires a reason")
-    if args.attempt_id is not None:
-        attempt = assignment(db, args.attempt_id)
-        if attempt is None:
-            raise unknown_attempt(args)
-        if any(getattr(args, k) and getattr(args, k) != attempt[k] for k in KEY if k != "route") or (
-                args.route is not None and args.route != attempt["route"]):
-            raise ValueError("Decision identity conflicts with the assignment")
-        role = db.execute("SELECT * FROM role_states WHERE id=?", (attempt["role_id"],)).fetchone()
-    elif args.action == "approve-grant" and not any(getattr(args, k) for k in KEY):
-        role = None
-    else:
-        args.route = args.route or "default"
-        role = role_for(db, args)
-    role_id = role["id"] if role else None
-    expiry = None
-    if args.expires_at:
+def decision_expiry(args, current):
+    if args.action not in ("approve-grant", "cooldown"):
+        if args.expires_at is not None or args.expires_in is not None:
+            raise UsageError("Only approve-grant and cooldown accept --expires-at or --expires-in")
+        return None
+    if args.expires_in is not None:
+        match = re.fullmatch(r"([0-9]+)([mhd])", args.expires_in)
+        if not match or not match[1].lstrip("0"):
+            raise UsageError("--expires-in requires a positive whole duration such as 30m, 2h or 7d")
+        try:
+            minutes = int(match[1]) * {"m": 1, "h": 60, "d": 1440}[match[2]]
+            return timestamp(current + timedelta(minutes=minutes))
+        except (ValueError, OverflowError) as exc:
+            raise UsageError("--expires-in exceeds the supported time range") from exc
+    if args.expires_at is None:
+        raise UsageError(f"{args.action} requires --expires-at or --expires-in")
+    try:
         value = datetime.fromisoformat(args.expires_at)
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
         expiry = timestamp(value)
+    except (ValueError, OverflowError) as exc:
+        raise UsageError("--expires-at requires a valid ISO 8601 time") from exc
+    if expiry <= timestamp(current):
+        raise UsageError("--expires-at must be in the future")
+    return expiry
+
+
+def validate_decision(args):
+    if not args.reason.strip():
+        raise UsageError("A decision requires a reason")
     if args.action == "approve-grant":
         if args.actor != "owner":
-            raise ValueError("approve-grant requires --actor owner")
+            raise UsageError("approve-grant requires --actor owner")
         if not (args.target or "").strip() or "*" in args.target:
-            raise ValueError("An approval requires an exact --target")
-    if args.action in ("approve-grant", "cooldown") and not expiry:
-        raise ValueError(f"{args.action} requires --expires-at")
+            raise UsageError("An approval requires an exact --target")
+    elif args.target is not None:
+        raise UsageError("--target is only valid for approve-grant")
+    selected = any(getattr(args, key) is not None for key in KEY)
+    if args.action == "revoke":
+        if args.decision_id is None or args.attempt_id is not None or selected:
+            raise UsageError("revoke requires --decision-id without an attempt or binding selector")
+    elif args.decision_id is not None:
+        raise UsageError("--decision-id is only valid for revoke")
+    elif args.attempt_id is None and (args.action != "approve-grant" or selected):
+        if not (args.harness and args.model and args.role):
+            raise UsageError("Specify --harness, --model and --role, or identify an assignment with --attempt-id")
+        args.route = args.route or "default"
+        args.effort = args.effort or ""
+    if args.evidence_ids is not None:
+        tokens = [token.strip() for token in args.evidence_ids.split(",")]
+        if any(not re.fullmatch(r"[0-9]{1,19}", token) or not 0 < int(token) < 2**63 for token in tokens):
+            raise UsageError("--evidence-ids requires comma-separated positive assessment IDs")
+    # Reject invalid flags before touching the home. Recheck against the transaction time after locking.
+    decision_expiry(args, now())
+
+
+def decide(db, args, at):
+    expiry = decision_expiry(args, datetime.fromisoformat(at))
+    created = False
+    attempt_id, target = args.attempt_id, args.target
+    if args.action == "revoke":
+        original = db.execute(f"""SELECT d.attempt_id, e.role_id FROM decisions d JOIN events e ON e.id=d.id
+            WHERE d.id=? AND {ACTIVE_DECISIONS}""", (args.decision_id, at)).fetchone()
+        if not original:
+            raise ValueError(f"Decision {args.decision_id} is not an active grant or cooldown. Run {follow(args, 'ledger open')}.")
+        target = str(args.decision_id)
+        attempt_id = original["attempt_id"]
+        role = db.execute("SELECT * FROM role_states WHERE id=?", (original["role_id"],)).fetchone()
+    elif args.attempt_id is not None:
+        attempt = resolve_attempt(db, args)
+        attempt_id = attempt["attempt_id"]
+        if any(getattr(args, k) is not None and getattr(args, k) != attempt[k] for k in KEY):
+            raise ValueError("Decision identity conflicts with the assignment")
+        role = db.execute("SELECT * FROM role_states WHERE id=?", (attempt["role_id"],)).fetchone()
+    elif args.action == "approve-grant" and args.harness is None:
+        role = None
+    else:
+        create = args.actor == "owner" and args.action in ("retire", "promote-primary")
+        role, created = role_for(db, args, create=create)
+    role_id = role["id"] if role else None
     if args.action == "retest":
         if role["owner_excluded"] and args.actor != "owner":
             raise ValueError("Only the owner can retest an owner-excluded agent")
@@ -397,16 +468,20 @@ def decide(db, args, at):
             if item is None:
                 raise ValueError("Unknown evidence ID")
             evidence.append(item[0])
-    decision_id = record_decision(db, role_id, at, args.action, args.actor, args.reason, attempt_id=args.attempt_id,
-                                  target=args.target, expires_at=expiry, evidence=evidence)
-    if role and args.action not in ("approve-grant", "cooldown"):
+    decision_id = record_decision(db, role_id, at, args.action, args.actor, args.reason, attempt_id=attempt_id,
+                                  target=target, expires_at=expiry, evidence=evidence)
+    if role and args.action not in ("approve-grant", "cooldown", "revoke"):
         recompute(db, role_id)
-    return {"decision_id": decision_id, "action": args.action}
+    report = {"decision_id": decision_id, "action": args.action, "attempt_id": attempt_id,
+              "binding": {key: role[key] for key in KEY} if role else None, "binding_created": created}
+    if args.action == "revoke":
+        report["revoked_decision_id"] = args.decision_id
+    return report
 
 
 def matrix_rows(db, at):
-    rows = db.execute("""SELECT r.*, EXISTS (SELECT 1 FROM events e JOIN decisions d ON d.id=e.id
-            WHERE e.role_id=r.id AND d.action='cooldown' AND d.expires_at>?) AS cooldown,
+    rows = db.execute(f"""SELECT r.*, EXISTS (SELECT 1 FROM events e JOIN decisions d ON d.id=e.id
+            WHERE e.role_id=r.id AND d.action='cooldown' AND {ACTIVE_DECISIONS}) AS cooldown,
         EXISTS (SELECT 1 FROM events e JOIN assignments a ON a.event_id=e.id WHERE e.role_id=r.id
             AND NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)) AS active
         FROM role_states r ORDER BY is_primary DESC, active DESC, cooldown DESC, (state='trial') DESC,
@@ -443,11 +518,16 @@ def render(rows):
     return "".join(lines)
 
 
-def open_items(db, at):
-    rows = db.execute("""SELECT a.attempt_id, a.task_id, r.role, r.harness, r.route, r.model, r.effort,
+def open_items(db, at, *, abbreviate=False):
+    # An exact ID wins even if its assignment is closed. Never display it for a different attempt.
+    rows = db.execute("""SELECT CASE WHEN ? AND NOT EXISTS (
+            SELECT 1 FROM assignments other WHERE other.attempt_id=substr(a.attempt_id, 1, ?))
+            THEN substr(a.attempt_id, 1, ?) ELSE a.attempt_id END AS attempt_id,
+        a.task_id, r.role, r.harness, r.route, r.model, r.effort,
         a.mode, a.trust_level, a.terminal_id, a.worktree, e.created_at
         FROM assignments a JOIN events e ON e.id=a.event_id JOIN role_states r ON r.id=e.role_id
-        WHERE NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id) ORDER BY e.id""")
+        WHERE NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id) ORDER BY e.id""",
+        (abbreviate, MIN_PREFIX, MIN_PREFIX))
     assignments = []
     for row in rows:
         item = dict(row)
@@ -459,14 +539,58 @@ def open_items(db, at):
     return {"assignments": assignments, "decisions": list(map(dict, active))}
 
 
-def run(home, args):
+def validate_args(args):
     for key, value in vars(args).items():
         if key not in ("reason", "lesson", "home") and isinstance(value, str) and redact(value) != value:
-            raise ValueError(f"Remove the credential from --{key.replace('_', '-')}")
+            raise UsageError(f"Remove the credential from --{key.replace('_', '-')}")
+        if key in ("task_id", "attempt_id", "model", "role", "route") and value is not None and not value.strip():
+            raise UsageError(f"--{key.replace('_', '-')} must contain text")
+        if key in ("effort", "route") and value is not None:
+            setattr(args, key, value.strip().lower())
+        if key in ("decision_id", "supersedes") and value is not None and not 0 < value < 2**63:
+            raise UsageError(f"--{key.replace('_', '-')} requires a positive SQLite ID")
+    if args.ledger_command == "assess":
+        counts = (args.true_catches, args.false_positives, args.rework)
+        if any(not 0 <= count < 2**63 for count in counts) or (
+                args.elapsed_s is not None and (not math.isfinite(args.elapsed_s) or args.elapsed_s < 0)):
+            raise UsageError("Use nonnegative 64-bit counts and finite nonnegative elapsed time")
+    elif args.ledger_command == "decide":
+        validate_decision(args)
+
+
+def matrix_report(rows, role):
+    if role is not None:
+        rows = [row for row in rows if row["role"] == role]
+    return {"rows": rows, "markdown": render(rows)}
+
+
+def run(home, args):
+    validate_args(args)
+    command = args.ledger_command
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
+    if command == "open" or (command == "matrix" and not args.refresh):
+        if database_info(path) is None:
+            if command == "open":
+                return {"assignments": [], "decisions": [], "missing": True}
+            return matrix_report([], args.role)
+        with read_database(path) as db:
+            at = timestamp(now())
+            if command == "open":
+                return open_items(db, at, abbreviate=not (args.json or args.verbose))
+            return matrix_report(matrix_rows(db, at), args.role)
+
+    if command == "assign" and args.trust_level is None and (args.attempt_id is None or database_info(path) is None):
+        raise UsageError("--trust-level is required for new attempts")
     with paths.installation_lock(home, timeout=5):
         if not check_database_creation(path):
+            if command in ("assess", "decide"):
+                # Check state against an empty ledger before creating any files in the home.
+                with closing(sqlite3.connect(":memory:")) as empty:
+                    empty.row_factory = sqlite3.Row
+                    empty.executescript(SCHEMA)
+                    operation = assess if command == "assess" else decide
+                    operation(empty, args, timestamp(now()))
             local.mkdir(parents=True, exist_ok=True)
             paths.atomic_file(path, initial_database(), 0o600, None)
         with closing(sqlite3.connect(path, isolation_level=None)) as db, db:
@@ -475,11 +599,8 @@ def run(home, args):
             validate_database(db)
             db.execute("BEGIN IMMEDIATE")
             at = timestamp(now())
-            command = args.ledger_command
             if command == "assign":
                 return assign(db, args, at)
-            if command == "open":
-                return open_items(db, at)
             info = paths.regular(matrix)
             if info and info.st_nlink != 1:
                 raise ValueError("Expected an independent matrix file")
@@ -501,7 +622,5 @@ def run(home, args):
                     paths.atomic_file(matrix, previous, stat.S_IMODE(info.st_mode), paths.regular(matrix))
                 raise
             if command == "matrix":
-                if args.role is not None:
-                    rows = [row for row in rows if row["role"] == args.role]
-                report.update(rows=rows, markdown=render(rows))
+                return matrix_report(rows, args.role)
             return report

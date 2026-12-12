@@ -355,6 +355,8 @@ class UninstallTests(HostCase):
                 self.assertEqual(report["summary"], {"mode": "dry-run", "planned_removals": 0})
                 self.assertEqual(report["actions"], [])
                 self.assertTrue(report["issues"])
+                if code == 2:
+                    self.assertEqual(report["error"], report["issues"][0])
         self.assertEqual(snapshot(self.home), before)
 
     def test_usage_error_mode_counts_dry_run_only_in_option_position(self):

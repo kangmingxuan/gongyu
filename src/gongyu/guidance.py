@@ -40,7 +40,7 @@ def follow(args, command):
 def doctor_next(args, report):
     state, overlay, ledger = report["summary"]["state"], report["overlay"], report["ledger"]
     if state == "needs-attention":
-        step = "Resolve the issues above, then run " + follow(args, "doctor")
+        step = "Resolve the reported issues, then run " + follow(args, "doctor")
     elif state == "needs-onboarding" and overlay["status"] != "missing":
         step = f"Complete the Primary Tech Lead binding in {overlay['path']}, then run {follow(args, 'apply')}"
     elif state != "converged" or not ledger["exists"] and not ledger.get("error"):
@@ -69,7 +69,7 @@ def changes_next(args, report):
     command = args.command
     mode, actions = report["summary"]["mode"], report["actions"]
     if report["issues"]:
-        return "Resolve the issues above, then run " + follow(args, f"{command} --dry-run")
+        return "Resolve the reported issues, then run " + follow(args, f"{command} --dry-run")
     if command == "uninstall":
         if mode == "dry-run":
             return follow(args, "uninstall") if report["summary"]["planned_removals"] else "No removal is needed."

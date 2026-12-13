@@ -461,12 +461,12 @@ class UninstallTests(HostCase):
                             (("--copilot-home", "~/home"), 2), (("--codex-home", ""), 2), (("--unknown",), 2)):
             with self.subTest(flags=flags):
                 report = self.call("uninstall", "--dry-run", *flags, code=code)
-                self.assertEqual((report["schema_version"], report["version"]), (1, __version__))
+                self.assertEqual((report["schema_version"], report["version"]), (2, __version__))
                 self.assertEqual(report["summary"], {"mode": "dry-run", "planned_removals": 0})
                 self.assertEqual(report["actions"], [])
                 self.assertTrue(report["issues"])
                 if code == 2:
-                    self.assertEqual(report["error"], report["issues"][0])
+                    self.assertEqual(report["error"]["message"], report["issues"][0])
         self.assertEqual(snapshot(self.home), before)
 
     def test_usage_error_mode_counts_dry_run_only_in_option_position(self):

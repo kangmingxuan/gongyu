@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gongyu"
-version = "0.12.1"
+version = "0.13.0"
 description = "Cross-family multi-agent orchestration for Claude Code, Codex CLI, Copilot CLI, and Antigravity"
 readme = "README.md"
 license = "MIT"
@@ -50,6 +50,7 @@ packages = ["src/gongyu"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "docs/advanced.md" = "gongyu/_assets/docs/advanced.md"
+"docs/json.md" = "gongyu/_assets/docs/json.md"
 "docs/methodology.md" = "gongyu/_assets/docs/methodology.md"
 "docs/overlays.md" = "gongyu/_assets/docs/overlays.md"
 "docs/permissions-and-safety.md" = "gongyu/_assets/docs/permissions-and-safety.md"

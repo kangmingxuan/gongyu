@@ -102,6 +102,8 @@ def changes_next(args, report):
 
 def ledger_next(args, report):
     command = args.ledger_command
+    if command == "role":
+        return follow(args, "ledger role list" if args.catalog_command == "role_add" else "ledger matrix")
     if command == "matrix":
         if report["rows"]:
             target = "open"
@@ -143,6 +145,9 @@ def guidance(args, report, command):
         return {"next": changes_next(args, report)}
     if command == "ledger":
         return {"next": ledger_next(args, report)}
+    if command == "config":
+        target = "capability list" if getattr(args, "catalog_command", None) == "capability_add" else "show"
+        return {"next": follow(args, "config " + target)}
     if command == "show" and "assets" in report:
         return {"next": "gongyu show docs/setup.md"}
     return {}

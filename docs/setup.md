@@ -11,6 +11,8 @@ Gongyu splits one-shot onboarding cleanly between deterministic CLI code and age
 
 ## 1. Inspect the host
 
+Ledger writes require a Python installation linked to SQLite 3.27 or newer. To check the linked version, run `python -c "import sqlite3; print(sqlite3.sqlite_version)"` with the Python that runs Gongyu.
+
 - Run `gongyu doctor --json` with the intended home and scope flags.
 - Read `next` for the suggested follow-up. On Windows, replace `<...>` placeholders and run commands in PowerShell, not `cmd.exe`; see [docs/advanced.md](advanced.md#cli-output-modes-and-redirection) for escaped paths.
 - Inspect `selection`, `issues`, `overlay.problems`, `ledger`, `runtime_session`, and `summary.state`.
@@ -25,7 +27,7 @@ Gongyu splits one-shot onboarding cleanly between deterministic CLI code and age
 | `converged` | 0 | 0 | Verify ledger readiness and launch permissions. |
 
 - `doctor` prints the full JSON report on exit `1`.
-- Doctor usage errors return exit `2` with JSON fields `error` and `hint`.
+- Doctor usage errors return exit `2` with a structured `error` object. See the [JSON report contract](json.md).
 - Treat the doctor action table as static checks. Doctor makes no managed installation writes.
 - For an active ledger WAL, doctor inspects a temporary snapshot.
 
@@ -42,7 +44,7 @@ If doctor reports core asset drift during an upgrade:
 
 Remove `--manuals` from saved commands. Run `gongyu doctor --json` and review any core changes as described above. Preview the `scope` update with `gongyu apply --dry-run`. Use `--update-core` when the bundled policy has changed.
 
-The next successful `gongyu apply` migrates `~/.agents/gongyu.json` from schema 1 to schema 2. It keeps the saved harnesses and runtime unless you override them. **Older Gongyu releases cannot read schema 2.** CLI JSON reports still use schema 1.
+The next successful `gongyu apply` migrates `~/.agents/gongyu.json` from schema 1 to schema 2. It keeps the saved harnesses and runtime unless you override them. **Older Gongyu releases cannot read schema 2.** The installation receipt has a version separate from the [CLI JSON report contract](json.md).
 
 Gongyu no longer generates, links, or removes `hc` or `herdr-app` skills. Both `doctor` and `apply` list [detected legacy paths](overlays.md) in `legacy_manuals` for owner review. Cleanup is optional. These paths do not block convergence, `doctor --strict`, or `apply --check`.
 

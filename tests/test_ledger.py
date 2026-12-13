@@ -16,7 +16,7 @@ from gongyu.cli import main, make_parser, run
 class LedgerTests(HostCase):
     def setUp(self):
         super().setUp()
-        self.key = ("--harness", "codex", "--model", "example", "--role", "review")
+        self.key = ("--harness", "codex", "--model", "example", "--role", "code-review")
         self.local = self.home / ".agents/local"
         self.path = self.local / "ledger.db"
         self.matrix = self.local / "matrix.md"
@@ -24,7 +24,9 @@ class LedgerTests(HostCase):
         self.clock.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
     def assign(self, task, *args):
-        return self.call("ledger", "assign", *self.key, "--task-id", task, "--trust-level", "trusted", *args)["assignment"]
+        effort = () if any(flag == "--effort" or flag.startswith("--effort=") for flag in args) else ("--effort", "default")
+        return self.call("ledger", "assign", *self.key, "--task-id", task, "--trust-level", "trusted",
+                         *effort, *args)["assignment"]
 
     def assess(self, attempt, outcome, *args, code=0):
         return self.call("ledger", "assess", "--attempt-id", attempt, "--outcome", outcome, *args, code=code)
@@ -34,7 +36,8 @@ class LedgerTests(HostCase):
         return self.assess(attempt["attempt_id"], outcome)["state"]
 
     def decide(self, action, *args, code=0):
-        return self.call("ledger", "decide", *self.key, "--action", action, "--reason", "local review", *args, code=code)
+        key = () if action == "cooldown" and "--attempt-id" in args else self.key
+        return self.call("ledger", "decide", *key, "--action", action, "--reason", "local review", *args, code=code)
 
     def rows(self):
         return self.call("ledger", "matrix")["rows"]
@@ -52,31 +55,31 @@ class LedgerTests(HostCase):
         latest = report["assessments"][0]
         self.assertEqual((latest["attempt_id"], latest["outcome"], latest["supersedes"]), (attempt, "pass", first))
         self.assertEqual((latest["reason"], latest["lesson"], latest["assessor"]), ("[redacted]", "check again", "owner"))
-        self.assertEqual(report["decisions"][0]["actor"], "automatic")
+        self.assertEqual(report["transitions"][0]["to_state"], "trial")
         limited = self.call("ledger", "log", "--limit", "2")
         self.assertEqual(limited["assignments"], [])
         self.assertEqual(limited["assessments"], [latest])
-        self.assertEqual(limited["decisions"], report["decisions"])
+        self.assertEqual(limited["transitions"], report["transitions"])
 
     def test_log_filters_and_attempt_resolution(self):
         prefix = "review%_"
         first = self.assign("task", "--attempt-id", prefix + "1", "--route", "batch", "--effort", "high")
         self.assess(first["attempt_id"], "pass")
-        self.assign("task", "--role", "writer")
+        self.assign("task", "--role", "doc-authoring")
         self.assign("other")
         self.decide("cooldown", "--expires-in", "1h")
-        self.assertIn("Unknown", self.call("ledger", "log", "--attempt-id", prefix[:7], code=1)["error"])
-        for flags in (("--attempt-id", prefix), ("--task-id", "task", "--role", "review")):
+        self.assertIn("Unknown", self.call("ledger", "log", "--attempt-id", prefix[:7], code=1)["error"]["message"])
+        for flags in (("--attempt-id", prefix), ("--task-id", "task", "--role", "code-review")):
             report = self.call("ledger", "log", *flags)
-            for key in ("assignments", "assessments", "decisions"):
+            for key in ("assignments", "assessments", "transitions"):
                 self.assertEqual([item["attempt_id"] for item in report[key]], [first["attempt_id"]])
             for key in (*ledger.KEY, "created_at", "mode", "trust_level"):
                 self.assertEqual(report["assignments"][0][key], first[key])
         self.assertEqual(len(self.call("ledger", "log", "--task-id", "task")["assignments"]), 2)
-        self.assertEqual(len(self.call("ledger", "log", "--role", "review")["decisions"]), 2)
+        self.assertEqual(len(self.call("ledger", "log", "--role", "code-review")["decisions"]), 1)
         self.assertFalse(self.call("ledger", "log", "--attempt-id", prefix, "--task-id", "other")["assessments"])
         self.assign("other", "--attempt-id", prefix + "2")
-        self.assertIn("Ambiguous", self.call("ledger", "log", "--attempt-id", prefix, code=1)["error"])
+        self.assertIn("Ambiguous", self.call("ledger", "log", "--attempt-id", prefix, code=1)["error"]["message"])
         self.assign("exact", "--attempt-id", prefix)
         self.assertEqual(self.call("ledger", "log", "--attempt-id", prefix)["assignments"][0]["task_id"], "exact")
 
@@ -90,23 +93,22 @@ class LedgerTests(HostCase):
         self.clock.return_value += timedelta(minutes=1)
         grant, expired, revoke, cooldown = self.call("ledger", "log")["decisions"]
         self.assertEqual((grant["target"], grant["actor"], grant["status"]), ("exact", "owner", "active"))
-        self.assertEqual((expired["role"], expired["status"]), ("review", "expired"))
+        self.assertEqual((expired["role"], expired["status"]), ("code-review", "expired"))
         self.assertEqual(revoke["revoked_decision_id"], original)
         self.assertEqual((cooldown["status"], cooldown["revoked_by"]), ("revoked", revoked["decision_id"]))
         self.assertEqual(self.call("ledger", "log", "--task-id", "work")["decisions"], [revoke, cooldown])
 
-    def test_log_ignores_orphans_and_duplicate_revocations(self):
+    def test_log_ignores_orphans_and_schema_blocks_duplicate_revocations(self):
         grant = self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "exact",
                           "--expires-in", "1h", "--reason", "approved")["decision_id"]
         first = self.call("ledger", "decide", "--action", "revoke", "--decision-id", grant, "--reason", "done")["decision_id"]
-        # Simulate manual edits that the CLI would never write.
         with closing(sqlite3.connect(self.path)) as db, db:
             at = ledger.timestamp(self.clock.return_value)
-            duplicate = ledger.record_decision(db, None, at, "revoke", "owner", "duplicate", target=str(grant))
-            ledger.event(db, None, at)
+            with self.assertRaises(sqlite3.IntegrityError):
+                ledger.record_decision(db, None, at, "revoke", "owner", "duplicate", revokes=grant)
         report = self.call("ledger", "log")
         self.assertEqual(report["assignments"], [])
-        self.assertEqual([row["decision_id"] for row in report["decisions"]], [duplicate, first, grant])
+        self.assertEqual([row["decision_id"] for row in report["decisions"]], [first, grant])
         self.assertEqual(report["decisions"][-1]["revoked_by"], first)
         self.assertEqual(self.call("ledger", "log", "--limit", 1)["decisions"], report["decisions"][:1])
 
@@ -128,7 +130,7 @@ class LedgerTests(HostCase):
             with self.subTest(value=value):
                 report = self.call("ledger", "log", "--limit", value, code=2)
                 self.assertEqual(report["subcommand"], "log")
-                self.assertIn("--limit", report["error"])
+                self.assertIn("--limit", report["error"]["message"])
         self.assertFalse(self.local.exists())
 
     def test_log_read_only_home(self):
@@ -173,20 +175,20 @@ class LedgerTests(HostCase):
         for flags in ((), ("--model", "exmaple", "--effort", "high"), ("--route", "other")):
             with self.subTest(flags=flags):
                 failure = self.decide("retire", *flags, code=1)
-                for value in ("review", "codex", "default", "example", "high"):
-                    self.assertIn(value, failure["error"])
+                for value in ("code-review", "codex", "default", "example", "high"):
+                    self.assertIn(value, failure["error"]["message"])
         self.decide("cooldown", "--actor", "owner", "--expires-in", "1h", code=1)
         self.assertEqual([r["state"] for r in self.rows()], ["untested"])
 
     def test_owner_creation_and_normalized_binding_receipts(self):
-        for action, effort in (("retire", "none"), ("promote-primary", "unspecified")):
-            result = self.decide(action, "--actor", "owner", "--effort", effort)
+        for action, effort in (("retire", "none"), ("promote-primary", "default")):
+            result = self.decide(action, "--actor", "owner", "--route", "default", "--effort", effort)
             self.assertTrue(result["binding_created"])
             self.assertEqual(result["binding"]["effort"], effort)
-            self.assertFalse(self.decide(action, "--actor", "owner", "--effort", effort)["binding_created"])
+            self.assertFalse(self.decide(action, "--actor", "owner", "--route", "default", "--effort", effort)["binding_created"])
         flags = ("--harness", " CodEX ", "--route", " FAST ", "--effort", " HIGH ")
         row = self.assign("test", *flags)
-        expected = dict(harness="codex", route="fast", model="example", effort="high", role="review")
+        expected = dict(harness="codex", route="fast", model="example", effort="high", role="code-review")
         self.assertEqual({key: row[key] for key in ledger.KEY}, expected)
         self.assertEqual(self.decide("retire", *flags)["binding"], expected)
         self.assertEqual(len(self.rows()), 3)
@@ -198,18 +200,18 @@ class LedgerTests(HostCase):
         self.assign("other", "--attempt-id", "reviewXY-a")
         self.assign("underscore", "--attempt-id", "review%X-a")
         self.assign("percent", "--attempt-id", "reviewX_-a")
-        self.assertIn("open -v", self.assess(prefix[:7], "pass", code=1)["error"])
+        self.assertIn("open -v", self.assess(prefix[:7], "pass", code=1)["error"]["message"])
         receipt = self.assess(prefix, "pass")
         self.assertEqual(receipt["attempt_id"], first)
         self.assertEqual(self.assess(first, "pass"), receipt)
         decision = self.decide("retire", "--attempt-id", prefix)
         self.assertEqual(decision["attempt_id"], first)
-        self.assertEqual(decision["binding"]["role"], "review")
+        self.assertEqual(decision["binding"]["role"], "code-review")
         self.assign("two", "--attempt-id", second)
         for result in (self.assess(prefix, "pass", code=1), self.decide("retire", "--attempt-id", prefix, code=1)):
-            self.assertIn(first, result["error"])
-            self.assertIn(second, result["error"])
-            self.assertNotIn("reviewXY-a", result["error"])
+            self.assertIn(first, result["error"]["message"])
+            self.assertIn(second, result["error"]["message"])
+            self.assertNotIn("reviewXY-a", result["error"]["message"])
         self.assertEqual(self.assign("exact", "--attempt-id", prefix)["attempt_id"], prefix)
         self.assertEqual(self.assess(prefix, "pass")["attempt_id"], prefix)
         self.assertEqual(self.decide("retire", "--attempt-id", prefix)["attempt_id"], prefix)
@@ -217,9 +219,9 @@ class LedgerTests(HostCase):
     def test_new_trust_and_exact_replay(self):
         flags = ("ledger", "assign", *self.key, "--task-id", "task")
         for extra in ((), ("--attempt-id", "abcdefgh-more")):
-            self.assertIn("--trust-level", self.call(*flags, *extra, code=2)["error"])
+            self.assertIn("--trust-level", self.call(*flags, *extra, code=2)["error"]["message"])
             self.assertFalse(self.local.exists())
-        initial = self.call(*flags, "--attempt-id", "abcdefgh-more", "--trust-level", "untrusted-external")
+        initial = self.call(*flags, "--attempt-id", "abcdefgh-more", "--trust-level", "untrusted-external", "--effort", "default")
         self.assertEqual(self.call(*flags, "--attempt-id", "abcdefgh-more"), initial)
         self.call(*flags, "--attempt-id", "abcdefgh", code=2)
         self.call(*flags, "--attempt-id", "abcdefgh-more", "--trust-level", "trusted", code=1)
@@ -231,13 +233,13 @@ class LedgerTests(HostCase):
                           "--expires-in", "2h", "--reason", "approved")["decision_id"]
         active = self.call("ledger", "open")["decisions"]
         self.assertEqual([d["expires_at"] for d in active],
-                         ["2026-01-01T00:15:00.000000+00:00", "2026-01-01T02:00:00.000000+00:00"])
+                         ["2026-01-01T00:15:00.000000Z", "2026-01-01T02:00:00.000000Z"])
         self.assertTrue(self.rows()[0]["cooldown"])
         revoke = ("ledger", "decide", "--action", "revoke", "--reason", "ended", "--decision-id")
         for key, actor, remaining in ((grant, "tech-lead", [cooldown]), (cooldown, "owner", [])):
             result = self.call(*revoke, key, "--actor", actor)
             self.assertEqual(result["revoked_decision_id"], key)
-            self.assertEqual([d["id"] for d in self.call("ledger", "open")["decisions"]], remaining)
+            self.assertEqual([d["decision_id"] for d in self.call("ledger", "open")["decisions"]], remaining)
             self.assertEqual(self.call("doctor")["ledger"]["active_decisions"], len(remaining))
             self.assertEqual(self.rows()[0]["cooldown"], bool(remaining))
             self.call(*revoke, key, code=1)
@@ -248,15 +250,15 @@ class LedgerTests(HostCase):
         self.clock.return_value += timedelta(days=1)
         self.call(*revoke, stale, code=1)
         with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
-            actions = [r[0] for r in db.execute("SELECT action FROM decisions ORDER BY id")]
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            actions = [r[0] for r in db.execute("SELECT action FROM decisions ORDER BY event_id")]
             self.assertEqual(actions, ["cooldown", "approve-grant", "revoke", "revoke", "cooldown"])
 
     def test_revoking_one_cooldown_keeps_an_overlapping_cooldown(self):
         self.assign("task")
         ids = [self.decide("cooldown", "--expires-in", duration)["decision_id"] for duration in ("1d", "2h")]
         self.call("ledger", "decide", "--action", "revoke", "--decision-id", ids[0], "--reason", "duplicate")
-        self.assertEqual([d["id"] for d in self.call("ledger", "open")["decisions"]], ids[1:])
+        self.assertEqual([d["decision_id"] for d in self.call("ledger", "open")["decisions"]], ids[1:])
         self.assertTrue(self.rows()[0]["cooldown"])
         self.clock.return_value += timedelta(hours=2)
         self.assertFalse(self.rows()[0]["cooldown"])
@@ -279,7 +281,7 @@ class LedgerTests(HostCase):
             invalid.extend((*timed, "--expires-at", v) for v in ("bad", "2025-01-01", "2026-01-01T01:00:00+01:00"))
         for args in invalid:
             with self.subTest(args=args):
-                self.assertTrue(self.call("ledger", *args, code=2)["error"])
+                self.assertTrue(self.call("ledger", *args, code=2)["error"]["message"])
                 self.assertFalse(self.local.exists())
 
     def test_read_only_inspection_and_explicit_refresh(self):
@@ -298,7 +300,7 @@ class LedgerTests(HostCase):
             self.call("ledger", "open")
             read.assert_called_once_with(self.path)
             read.reset_mock()
-            self.assertEqual(self.call("ledger", "matrix", "--role", "review")["rows"][0]["state"], "trial")
+            self.assertEqual(self.call("ledger", "matrix", "--role", "code-review")["rows"][0]["state"], "trial")
             read.assert_called_once_with(self.path)
             lock.assert_not_called()
         self.assertEqual(self.matrix.read_bytes(), b"previous snapshot")
@@ -310,7 +312,7 @@ class LedgerTests(HostCase):
         for command, flags, code in (
             ("assign", (), 2), ("assess", ("--attempt-id", "absent", "--outcome", "pass"), 1),
             ("decide", (), 2), ("matrix", (), 0), ("open", (), 0),
-            ("assign", (*self.key, "--task-id", "task", "--attempt-id", "one", "--trust-level", "trusted"), 0),
+            ("assign", (*self.key, "--task-id", "task", "--attempt-id", "one", "--trust-level", "trusted", "--effort", "default"), 0),
             ("assess", ("--attempt-id", "one", "--outcome", "pass"), 0),
             ("decide", (*self.key, "--action", "retire", "--reason", "fixture"), 0),
         ):
@@ -319,14 +321,14 @@ class LedgerTests(HostCase):
 
     def test_assignment_idempotency_metadata_open_and_wal(self):
         first = self.assign("work", "--route", "batch", "--effort", "high", "--harness-version", "v1",
-                            "--complexity", "high", "--mode", "shadow-trial", "--trust-level", "untrusted-external",
-                            "--terminal-id", "t1", "--worktree", "work", "--capabilities", "read,test", "--brief", "brief.md")
+                            "--mode", "shadow-trial", "--trust-level", "untrusted-external",
+                            "--terminal-id", "t1", "--worktree", "work", "--brief", "brief.md")
         self.assertEqual(uuid.UUID(hex=first["attempt_id"]).version, 4)
         replay = self.call("ledger", "assign", *self.key, "--task-id", "work", "--attempt-id", first["attempt_id"])
         self.assertEqual(replay["assignment"], first)
         opened = self.call("ledger", "open")["assignments"]
         self.assertEqual(len(opened), 1)
-        self.assertEqual(opened[0], dict(attempt_id=first["attempt_id"], task_id="work", role="review",
+        self.assertEqual(opened[0], dict(attempt_id=first["attempt_id"], task_id="work", role="code-review",
             agent=dict(harness="codex", route="batch", effort="high", model="example"), mode="shadow-trial",
             trust_level="untrusted-external", terminal_id="t1", worktree="work", created_at=first["created_at"]))
         self.assertEqual(self.call("doctor")["ledger"]["open_attempts"], 1)
@@ -343,12 +345,13 @@ class LedgerTests(HostCase):
                            "--mode", "co-review", "--trust-level", "untrusted-external", "--brief", "new.md")
         self.assertEqual(same, first)
         changed = self.call("ledger", "assign", "--attempt-id", "stable", "--task-id", "other", "--role", "lead",
-                            "--harness", "claude", "--model", "other", "--route", "default", "--effort", "",
+                            "--harness", "claude", "--model", "other", "--route", "default", "--effort", "default",
                             "--mode", "primary", "--trust-level", "trusted", code=1)
-        self.assertIn("identity conflicts", changed["error"])
+        self.assertIn("identity conflicts", changed["error"]["message"])
         for flag in ("--task-id", "--role", "--harness", "--model", "--route", "--effort", "--mode", "--trust-level"):
-            self.assertIn(flag, changed["error"])
-        self.assertEqual(self.assign("work", "--attempt-id", "stable", "--trust-level", "untrusted-external"), first)
+            self.assertIn(flag, changed["error"]["message"])
+        self.assertEqual(self.call("ledger", "assign", *self.key, "--task-id", "work", "--attempt-id", "stable",
+                                   "--trust-level", "untrusted-external")["assignment"], first)
 
     def test_assessment_replay_uses_latest_effective_receipt(self):
         attempt = self.assign("work")["attempt_id"]
@@ -372,18 +375,18 @@ class LedgerTests(HostCase):
         first = self.assign("work")["attempt_id"]
         breach = self.assess(first, "pass", "--guardrail-breach")
         retry = self.assign("work")["attempt_id"]
-        self.assess(retry, "pass", "--supersedes", breach["assessment_id"])
+        self.assess(retry, "pass", "--supersedes", breach["assessment_id"], code=1)
         self.assertEqual(self.assess(first, "pass", "--guardrail-breach"), breach)
         self.assertEqual(self.rows()[0]["state"], "retired")
 
     def test_unknown_attempt_errors_include_id_and_recovery_sources(self):
         for report in (self.assess("missing-attempt", "pass", code=1),
                        self.decide("retire", "--attempt-id", "missing-attempt", code=1)):
-            self.assertIn("missing-attempt", report["error"])
-            self.assertIn("gongyu ledger open -v", report["error"])
-            self.assertIn("--json", report["error"])
-            self.assertIn("--home", report["error"])
-            self.assertIn("original assign receipt", report["error"])
+            self.assertIn("missing-attempt", report["error"]["message"])
+            self.assertIn("gongyu ledger open -v", report["error"]["message"])
+            self.assertIn("--json", report["error"]["message"])
+            self.assertIn("--home", report["error"]["message"])
+            self.assertIn("original assign receipt", report["error"]["message"])
 
     def test_ledger_usage_errors_redact_credentials_before_rendering(self):
         token = "sk-" + "x" * 16
@@ -393,7 +396,7 @@ class LedgerTests(HostCase):
         for command, flag, secret in examples:
             with self.subTest(command=command, flag=flag):
                 report = self.call("ledger", command, flag, secret, code=2)
-                self.assertIn(flag, report["error"])
+                self.assertIn(flag, report["error"]["message"])
                 self.assertNotIn(secret.lower(), str(report).lower())
                 with redirect_stderr(io.StringIO()) as err:
                     self.assertEqual(main(["ledger", command, "--home", str(self.home), flag, secret]), 2)
@@ -405,7 +408,8 @@ class LedgerTests(HostCase):
                       ("decide", "--action", "retire", *self.key),
                       ("decide", "--action", "revoke", "--decision-id", "1"),
                       ("decide", "--action", "retire", "--attempt-id", "unknown", "--actor", "owner"),
-                      ("decide", "--action", "promote-primary", *self.key, "--actor", "owner", "--evidence-ids", "1")):
+                      ("decide", "--action", "promote-primary", *self.key, "--actor", "owner",
+                       "--route", "default", "--effort", "default", "--evidence-ids", "1")):
             with self.subTest(flags=flags):
                 reason = ("--reason", "fixture") if flags[0] == "decide" else ()
                 self.call("ledger", *flags, *reason, code=1)
@@ -427,7 +431,7 @@ class LedgerTests(HostCase):
         for command in commands:
             with self.subTest(command=command):
                 report = self.call(*command, code=1)
-                reason = report["error"] if command[0] == "ledger" else " ".join(report["issues"])
+                reason = report["error"]["message"] if command[0] == "ledger" else " ".join(report["issues"])
                 self.assertIn("routing history may be lost", reason)
                 self.assertIn("Restore", reason)
                 self.assertIn("back up", reason)
@@ -469,7 +473,7 @@ class LedgerTests(HostCase):
     def test_concurrent_first_assignments_replay_once_per_attempt(self):
         def replay(attempt):
             args = make_parser().parse_args(["ledger", "assign", *self.key, "--home", str(self.home),
-                                             "--task-id", "task", "--attempt-id", attempt, "--trust-level", "trusted"])
+                                             "--task-id", "task", "--attempt-id", attempt, "--trust-level", "trusted", "--effort", "default"])
             return run(args)[1]["assignment"]["attempt_id"]
 
         attempts = ["one", "two"] * 3
@@ -494,9 +498,9 @@ class LedgerTests(HostCase):
         self.assertEqual(self.score("i", "material_failure"), "retired")
         self.assertEqual(self.score("j"), "retired")
         with closing(sqlite3.connect(self.path)) as db:
-            transitions = db.execute("SELECT reason FROM decisions WHERE actor='automatic' ORDER BY id").fetchall()
-        self.assertEqual(transitions, [("untested -> trial",), ("trial -> qualified",),
-                                       ("qualified -> trial",), ("trial -> retired",)])
+            transitions = db.execute("SELECT from_state,to_state FROM transitions ORDER BY event_id").fetchall()
+        self.assertEqual(transitions, [("untested", "trial"), ("trial", "qualified"),
+                                       ("qualified", "trial"), ("trial", "retired",)])
 
     def test_supersession_recomputes_state_and_preserves_audit(self):
         self.score("a")
@@ -530,7 +534,8 @@ class LedgerTests(HostCase):
         corrected = self.assess(retry, "inconclusive", "--supersedes", prior["assessment_id"])
         self.assertEqual(corrected["state"], "untested")
         breach = self.assess(retry, "material_failure", "--guardrail-breach")
-        self.assertEqual(self.assess(retry, "pass", "--supersedes", breach["assessment_id"])["state"], "retired")
+        self.assess(retry, "pass", "--supersedes", breach["assessment_id"], code=1)
+        self.assertEqual(self.rows()[0]["state"], "retired")
 
     def test_reverify_ttl_and_version_change_clear_or_demote(self):
         for task in ("a", "b", "c"):
@@ -552,7 +557,7 @@ class LedgerTests(HostCase):
         self.assertEqual(self.score("f", "material_failure", "v3"), "trial")
         self.assertFalse(self.rows()[0]["is_primary"])
         with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute("SELECT version_changed FROM role_states").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT version_changed FROM bindings").fetchone(), (0,))
 
     def test_first_observed_version_does_not_invalidate_unversioned_verification(self):
         for task in ("a", "b", "c"):
@@ -578,7 +583,7 @@ class LedgerTests(HostCase):
         self.assertTrue(self.rows()[0]["reverify"])
         self.decide("retire")
         with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute("SELECT version_changed FROM role_states").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT version_changed FROM bindings").fetchone(), (0,))
         self.clock.return_value += timedelta(days=30)
         self.decide("promote-primary", "--actor", "owner")
         row = self.rows()[0]
@@ -593,19 +598,19 @@ class LedgerTests(HostCase):
     def test_retirement_retest_and_primary_exclusivity(self):
         self.assign("first")
         self.decide("retest")
-        self.assertIn("owner", self.decide("promote-primary", code=1)["error"])
+        self.assertIn("owner", self.decide("promote-primary", code=1)["error"]["message"])
         self.decide("promote-primary", "--actor", "owner")
         self.assertEqual(self.rows()[0]["last_verified_at"], ledger.timestamp(self.clock.return_value))
         self.decide("clear-primary")
         self.assertFalse(self.rows()[0]["is_primary"])
         self.decide("promote-primary")
-        self.decide("promote-primary", "--actor", "owner", "--model", "other")
-        self.decide("promote-primary", "--actor", "owner", "--role", "implement")
+        self.decide("promote-primary", "--actor", "owner", "--model", "other", "--route", "default", "--effort", "default")
+        self.decide("promote-primary", "--actor", "owner", "--role", "implementation", "--route", "default", "--effort", "default")
         primaries = {(r["model"], r["role"]) for r in self.rows() if r["is_primary"]}
-        self.assertEqual(primaries, {("other", "review"), ("example", "implement")})
+        self.assertEqual(primaries, {("other", "code-review"), ("example", "implementation")})
         self.assertEqual(self.score("clean"), "qualified")
         self.decide("retire", "--actor", "owner")
-        self.assertIn("owner-excluded", self.decide("retest", code=1)["error"])
+        self.assertIn("owner-excluded", self.decide("retest", code=1)["error"]["message"])
         self.assertTrue(next(r for r in self.rows() if r["owner_excluded"])["state"] == "retired")
         self.decide("retest", "--actor", "owner")
         attempt = self.assign("scope")["attempt_id"]
@@ -618,15 +623,15 @@ class LedgerTests(HostCase):
         flags = ("--attempt-id", attempt, "--reason", "reviewed scope")
         self.call("ledger", "decide", "--action", "promote-primary", "--actor", "owner", *flags)
         expiry = "2026-01-02T03:00:00+03:00"
-        self.assertIn("--expires-at", self.call("ledger", "decide", "--action", "cooldown", *flags, code=2)["error"])
+        self.assertIn("--expires-at", self.call("ledger", "decide", "--action", "cooldown", *flags, code=2)["error"]["message"])
         self.call("ledger", "decide", "--action", "cooldown", "--expires-at", expiry, *flags)
         grant = ("ledger", "decide", "--action", "approve-grant", "--reason", "approved")
         for actor in ((), ("--actor", "tech-lead")):
             with self.subTest(actor=actor):
                 result = self.call(*grant, "--target", "read:fixture", "--expires-at", expiry, *actor, code=2)
-                self.assertIn("owner", result["error"])
-        self.assertIn("--expires-at", self.call(*grant, "--actor", "owner", "--target", "read:fixture", code=2)["error"])
-        self.assertIn("--target", self.call(*grant, "--actor", "owner", "--expires-at", expiry, code=2)["error"])
+                self.assertIn("owner", result["error"]["message"])
+        self.assertIn("--expires-at", self.call(*grant, "--actor", "owner", "--target", "read:fixture", code=2)["error"]["message"])
+        self.assertIn("--target", self.call(*grant, "--actor", "owner", "--expires-at", expiry, code=2)["error"]["message"])
         self.call(*grant, "--actor", "owner", "--target", "read:fixture", "--expires-at", expiry, "--evidence-ids", assessment)
         self.assertEqual([(d["action"], d["actor"]) for d in self.call("ledger", "open")["decisions"]],
                          [("cooldown", "tech-lead"), ("approve-grant", "owner")])
@@ -656,9 +661,11 @@ class LedgerTests(HostCase):
     def test_matrix_limits_utf8_prioritizes_active_rows_and_keeps_global_snapshot(self):
         self.call("ledger", "matrix", "--refresh")
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.executemany("INSERT INTO role_states(harness,route,model,effort,role) VALUES ('agy','default',?,'','other')",
-                           [(f"{n}-" + "\u03a9" * 150,) for n in range(250)])
-        self.decide("promote-primary", "--actor", "owner")
+            for n in range(250):
+                agent = db.execute("INSERT INTO agents(harness,route,model,effort) VALUES ('agy','default',?,'default')",
+                                   (f"{n}-" + "\u03a9" * 150,)).lastrowid
+                db.execute("INSERT INTO bindings(agent_id,role) VALUES (?,'investigation')", (agent,))
+        self.decide("promote-primary", "--actor", "owner", "--route", "default", "--effort", "default")
         self.score("first")
         self.score("unrelated")
         self.assign("open", "--model", "active")
@@ -671,7 +678,7 @@ class LedgerTests(HostCase):
         for marker in (b"example", b"active", b"trial", b"Additional rows:"):
             self.assertIn(marker, full)
         self.assertEqual(len(all_rows), 253)
-        filtered = self.call("ledger", "matrix", "--role", "review")
+        filtered = self.call("ledger", "matrix", "--role", "code-review")
         self.assertEqual(len(filtered["rows"]), 3)
         self.assertNotIn("other", filtered["markdown"])
         self.assertEqual(self.matrix.read_bytes(), full)
@@ -686,7 +693,7 @@ class LedgerTests(HostCase):
         previous = self.matrix.read_bytes()
         with patch("os.replace", side_effect=PermissionError("busy matrix")):
             self.assess(attempt, "pass", code=1)
-            self.assertIn("busy matrix", self.decide("promote-primary", "--actor", "owner", code=1)["error"])
+            self.assertIn("busy matrix", self.decide("promote-primary", "--actor", "owner", code=1)["error"]["message"])
         self.assertEqual(len(self.call("ledger", "open")["assignments"]), 1)
         self.assertEqual(self.matrix.read_bytes(), previous)
         self.assertEqual(self.rows()[0]["state"], "untested")
@@ -704,7 +711,7 @@ class LedgerTests(HostCase):
         connect = sqlite3.connect
         with patch.object(sqlite3, "connect", side_effect=lambda *a, **kw: connect(*a, factory=FailingCommit, **kw)), \
                 patch.object(ledger.paths, "atomic_file", wraps=ledger.paths.atomic_file) as write:
-            self.assertIn("fixture commit failure", self.assess(attempt, "pass", code=1)["error"])
+            self.assertIn("fixture commit failure", self.assess(attempt, "pass", code=1)["error"]["message"])
         self.assertEqual(write.call_args.args[:3], (self.matrix, previous, mode))
         self.assertEqual(self.matrix.read_bytes(), previous)
         self.assertEqual(stat.S_IMODE(self.matrix.stat().st_mode), mode)

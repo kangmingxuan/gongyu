@@ -1,6 +1,7 @@
 """Local assignment evidence, lifecycle decisions, and the derived routing snapshot."""
 
 import math
+import os
 import re
 import shutil
 import sqlite3
@@ -9,13 +10,15 @@ import tempfile
 import uuid
 from collections import Counter
 from contextlib import closing, contextmanager, nullcontext
+from copy import copy
 from datetime import datetime, timedelta, timezone
+from difflib import get_close_matches
 from itertools import islice
 from pathlib import Path
 
 from . import paths
 from .guidance import follow
-from .scope import UsageError
+from .scope import HARNESSES, UsageError
 from .text import printable
 
 
@@ -27,43 +30,91 @@ ACTIONS = ("promote-primary", "clear-primary", "retire", "retest", "approve-gran
 MIN_PREFIX = 8
 MAX_BYTES = 6000
 HEADER = "# Routing Matrix\n\n| Role | Harness | Route | Model | Effort | State | Flags |\n|---|---|---|---|---|---|---|\n"
-SCHEMA = """
-CREATE TABLE role_states (
-    id INTEGER PRIMARY KEY, harness TEXT NOT NULL, route TEXT NOT NULL, model TEXT NOT NULL,
-    effort TEXT NOT NULL, role TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'untested'
-        CHECK (state IN ('untested','trial','qualified','retired')),
-    is_primary INTEGER NOT NULL DEFAULT 0 CHECK (NOT is_primary OR state = 'qualified'),
-    owner_excluded INTEGER NOT NULL DEFAULT 0, last_verified_at TEXT,
-    verified_version TEXT NOT NULL DEFAULT '', version_changed INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(harness, route, model, effort, role)
-);
-CREATE UNIQUE INDEX one_primary ON role_states(role) WHERE is_primary;
-CREATE TABLE events (
-    id INTEGER PRIMARY KEY, role_id INTEGER REFERENCES role_states, created_at TEXT NOT NULL
-);
-CREATE INDEX role_events ON events(role_id, id);
-CREATE TABLE assignments (
-    event_id INTEGER UNIQUE NOT NULL REFERENCES events, attempt_id TEXT PRIMARY KEY NOT NULL,
-    task_id TEXT NOT NULL, harness_version TEXT NOT NULL, complexity TEXT NOT NULL, mode TEXT NOT NULL,
-    trust_level TEXT NOT NULL, capabilities TEXT NOT NULL, brief TEXT NOT NULL, reason TEXT NOT NULL,
-    terminal_id TEXT NOT NULL, worktree TEXT NOT NULL
-);
-CREATE TABLE assessments (
-    id INTEGER PRIMARY KEY REFERENCES events, attempt_id TEXT NOT NULL REFERENCES assignments,
-    outcome TEXT NOT NULL, assessor TEXT NOT NULL, reason TEXT NOT NULL, evidence TEXT NOT NULL,
-    target_rev TEXT NOT NULL, true_catches INTEGER NOT NULL, false_positives INTEGER NOT NULL,
-    rework INTEGER NOT NULL, scope_clean INTEGER, elapsed_s REAL, supersedes INTEGER UNIQUE REFERENCES assessments,
-    guardrail_breach INTEGER NOT NULL, lesson TEXT NOT NULL
-);
-CREATE INDEX assessed_attempt ON assessments(attempt_id);
-CREATE TABLE decisions (
-    id INTEGER PRIMARY KEY REFERENCES events, action TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
-    attempt_id TEXT REFERENCES assignments, target TEXT, expires_at TEXT, evidence_ids TEXT NOT NULL
-);
-CREATE INDEX decision_expiry ON decisions(action, expires_at);
-PRAGMA user_version=1;
-PRAGMA application_id=0x474f4e47;
-"""
+SCHEMA = Path(__file__).with_name("schema-v2.sql").read_text(encoding="utf-8")
+AGENT_KEY = KEY[:-1]
+BUILTIN_ROLES = {
+    "lead": ("Coordinate and accept delegated work.", "Check dispatch, approvals, and final verification."),
+    "design-consultation": ("Evaluate design choices against requirements.", "Check the trade-offs against primary evidence."),
+    "implementation": ("Implement a scoped change.", "Check the diff and run the relevant tests."),
+    "code-review": ("Find defects and regressions in code.", "Verify each finding against the code or a reproducer."),
+    "doc-authoring": ("Write or revise documentation.", "Check instructions against the actual workflow."),
+    "doc-fact-check": ("Verify claims in documentation.", "Check each claim against a primary source."),
+    "investigation": ("Determine a cause or establish the current state.", "Trace the conclusion to direct evidence."),
+    "live-ops": ("Execute an approved change on a live system.", "Check the target state before and after the change."),
+}
+BUILTIN_CAPABILITIES = {
+    "web-search": ("Find public web pages by query.",),
+    "web-fetch": ("Read a web page from a URL.",),
+    "browser": ("Navigate and interact with websites.",),
+    "computer-use": ("Inspect and operate a desktop interface.",),
+    "image-input": ("Interpret images supplied as input.",),
+}
+
+
+class LedgerError(ValueError):
+    def __init__(self, code, message, hint=None):
+        super().__init__(message)
+        self.code = code
+        self.hint = hint
+
+
+def catalog_spec(table):
+    if table == "roles":
+        return ("definition", "verification"), BUILTIN_ROLES, "bindings", "role"
+    return ("description",), BUILTIN_CAPABILITIES, "harness_capabilities", "capability"
+
+
+def catalog(db, table):
+    columns, packaged, _, _ = catalog_spec(table)
+    if db is None:
+        return [dict(name=name, builtin=True, **dict(zip(columns, values)))
+                for name, values in sorted(packaged.items())]
+    rows = []
+    for row in db.execute(f"SELECT * FROM {table} ORDER BY name"):
+        item = dict(row, builtin=bool(row["builtin"]))
+        if not item["builtin"] and item["name"] in packaged:
+            item["collision"] = True
+        rows.append(item)
+    return rows
+
+
+def sync_catalogs(db):
+    for table in ("roles", "capabilities"):
+        rows = {row["name"]: row for row in catalog(db, table)}
+        columns, packaged, references, foreign_key = catalog_spec(table)
+        for name, values in packaged.items():
+            if name not in rows:
+                insert(db, table, dict(name=name, builtin=1, **dict(zip(columns, values))))
+            elif rows[name]["builtin"] and tuple(rows[name][col] for col in columns) != values:
+                fields = ", ".join(f"{col}=?" for col in columns)
+                db.execute(f"UPDATE {table} SET {fields} WHERE name=?", (*values, name))
+        for name in rows.keys() - packaged.keys():
+            if not rows[name]["builtin"]:
+                continue
+            if db.execute(f"SELECT 1 FROM {references} WHERE {foreign_key}=? LIMIT 1", (name,)).fetchone():
+                db.execute(f"UPDATE {table} SET builtin=0 WHERE name=?", (name,))
+            else:
+                db.execute(f"DELETE FROM {table} WHERE name=?", (name,))
+
+
+def require_catalog_name(db, table, name):
+    rows = {row["name"]: row for row in catalog(db, table)}
+    if name in rows:
+        return rows[name]
+    is_role = table == "roles"
+    kind = "role" if is_role else "capability"
+    matches = get_close_matches(name, rows, n=1, cutoff=0 if is_role else 0.6)
+    query = "ledger role list" if is_role else "config capability list"
+    suggestion = f"Did you mean {matches[0]!r}? " if matches else ""
+    raise LedgerError("unknown_role" if is_role else "unknown_capability", f"Unknown {kind}: {name!r}.",
+                      f"{suggestion}Run 'gongyu {query}'.")
+
+
+def require_new_catalog_use(row, table):
+    if row.get("collision"):
+        query = "ledger role list" if table == "roles" else "config capability list"
+        raise LedgerError("catalog_collision", f"Local catalog name {row['name']!r} conflicts with a packaged name.",
+                          f"Choose a different name with 'gongyu {query}'.")
 
 
 def now():
@@ -71,7 +122,7 @@ def now():
 
 
 def timestamp(value):
-    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def redact(text):
@@ -85,13 +136,25 @@ def redact(text):
     return text
 
 
+def require_writer_sqlite():
+    if sqlite3.sqlite_version_info < (3, 27):
+        version = ".".join(map(str, sqlite3.sqlite_version_info))
+        raise LedgerError("unsupported_sqlite", f"Ledger writes require SQLite 3.27 or newer. Found {version}.",
+                          "Use a Python installation linked to SQLite 3.27 or newer.")
+
+
 def initial_database():
+    require_writer_sqlite()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "ledger.db"
         with closing(sqlite3.connect(path)) as db:
             if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
                 raise ValueError("SQLite WAL mode is unavailable")
+            db.row_factory = sqlite3.Row
             db.executescript(SCHEMA)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                sync_catalogs(db)
         return path.read_bytes()
 
 
@@ -145,24 +208,29 @@ def read_database(path):
             uri = path.as_uri() + "?mode=ro&immutable=1"
         with closing(sqlite3.connect(uri, uri=True)) as db:
             db.row_factory = sqlite3.Row
-            validate_database(db)
+            validate_database(db, path)
             yield db
         if before != signature():
             raise ValueError("Ledger changed during inspection. Retry the command.")
 
 
-def validate_database(db):
+def validate_database(db, path):
     application = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if application != 0x474F4E47 or version != 1:
-        raise ValueError("Unknown ledger schema")
-    for table in ("events", "role_states", "assignments", "assessments", "decisions"):
+    if application != 0x474F4E47 or version != 2:
+        raise LedgerError("unsupported_schema", f"Ledger {path} has an unsupported schema. Convert it to keep using its history.",
+                          "See 'Upgrade from 0.12' in 'gongyu show docs/usage.md'.")
+    for table in ("roles", "agents", "bindings", "events", "assignments", "assessments", "transitions",
+                  "decisions", "decision_evidence", "harness_settings", "capabilities", "harness_capabilities",
+                  "primary_lead", "acceptances"):
         db.execute(f"SELECT 1 FROM {table} LIMIT 0")
 
 
-# A revoke event stores the original decision ID in target. Keep the original row intact.
-ACTIVE_DECISIONS = """d.action IN ('approve-grant','cooldown') AND (d.expires_at IS NULL OR d.expires_at>?)
-    AND CAST(d.id AS TEXT) NOT IN (SELECT target FROM decisions WHERE action='revoke' AND target IS NOT NULL)"""
+ACTIVE_DECISIONS = """d.action IN ('approve-grant','cooldown') AND d.expires_at>:at AND e.created_at<=:at
+    AND NOT EXISTS (SELECT 1 FROM decisions revoke WHERE revoke.revokes=d.event_id)"""
+BINDINGS = """SELECT b.*, g.harness, g.route, g.model, g.effort FROM bindings b JOIN agents g ON g.id=b.agent_id"""
+PENDING = "NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)"
+EVENTS = {"assignment": "assignments", "assessment": "assessments", "transition": "transitions", "decision": "decisions"}
 
 
 def diagnostics(local):
@@ -177,7 +245,8 @@ def diagnostics(local):
                 result["open_attempts"] = db.execute("SELECT COUNT(*) FROM assignments a WHERE NOT EXISTS "
                     "(SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)").fetchone()[0]
                 result["active_decisions"] = db.execute(
-                    f"SELECT COUNT(*) FROM decisions d WHERE {ACTIVE_DECISIONS}", (timestamp(now()),)).fetchone()[0]
+                    f"SELECT COUNT(*) FROM decisions d JOIN events e ON e.id=d.event_id WHERE {ACTIVE_DECISIONS}",
+                    {"at": timestamp(now())}).fetchone()[0]
                 check = db.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":
                     raise ValueError(check)
@@ -187,36 +256,67 @@ def diagnostics(local):
     return result
 
 
-def event(db, role_id, at):
-    return db.execute("INSERT INTO events(role_id,created_at) VALUES (?,?)", (role_id, at)).lastrowid
-
-
 def insert(db, table, values):
     columns = ",".join(values)
     placeholders = ",".join("?" for _ in values)
-    db.execute(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(values.values()))
+    return db.execute(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(values.values())).lastrowid
 
 
-def role_for(db, args, *, create):
-    key = tuple(getattr(args, name) for name in KEY)
-    columns = ",".join(KEY)
-    query = f"SELECT * FROM role_states WHERE ({columns})=(?,?,?,?,?)"
-    role = db.execute(query, key).fetchone()
-    if role:
-        return role, False
-    if not create:
-        matches = db.execute(f"""SELECT {columns} FROM role_states WHERE role=? OR (harness=? AND model=?)
-            ORDER BY role, harness, route, model, effort""", (args.role, args.harness, args.model))
-        options = ", ".join(repr(tuple(row)) for row in matches) or "none"
-        raise ValueError(f"Unknown binding {key!r}. Existing bindings ({', '.join(KEY)}): {options}")
-    db.execute(f"INSERT INTO role_states({columns}) VALUES (?,?,?,?,?)", key)
-    return db.execute(query, key).fetchone(), True
+def record(db, kind, binding_id, at, **payload):
+    event_id = insert(db, "events", dict(kind=kind, binding_id=binding_id, created_at=at))
+    insert(db, EVENTS[kind], dict(event_id=event_id, **payload))
+    return event_id
+
+
+def high_water(db):
+    row = db.execute("SELECT seq FROM sqlite_sequence WHERE name='events'").fetchone()
+    return row[0] if row else 0
+
+
+def check_payloads(db, after):
+    joins = " ".join(f"LEFT JOIN {table} ON {table}.event_id=e.id" for table in EVENTS.values())
+    count = " + ".join(f"({table}.event_id IS NOT NULL)" for table in EVENTS.values())
+    row = db.execute(f"SELECT e.id FROM events e {joins} WHERE e.id>? AND ({count})<>1 LIMIT 1",
+                     (after,)).fetchone()
+    if row:
+        raise LedgerError("invalid_ledger", f"Event {row[0]} must have exactly one payload.")
+
+
+def agent_for(db, args, *, create=False):
+    key = tuple(getattr(args, name) for name in AGENT_KEY)
+    row = db.execute("SELECT * FROM agents WHERE (harness, route, model, effort)=(?,?,?,?)", key).fetchone()
+    if row is None and create:
+        agent_id = insert(db, "agents", dict(zip(AGENT_KEY, key)))
+        row = db.execute("SELECT * FROM agents WHERE id=?", (agent_id,)).fetchone()
+    return row
+
+
+def binding_for(db, args, *, create, new_attempt=False):
+    role = require_catalog_name(db, "roles", args.role)
+    route = args.route or default_route(db, args.harness)
+    key = (args.harness, route, args.model, args.effort or "default", args.role)
+    row = db.execute(BINDINGS + " WHERE (g.harness,g.route,g.model,g.effort,b.role)=(?,?,?,?,?)", key).fetchone()
+    if new_attempt or (create and row is None):
+        require_new_catalog_use(role, "roles")
+    if row:
+        return row, False
+    if create:
+        missing = [f"--{name}" for name in ("route", "effort") if getattr(args, name) is None]
+        if missing:
+            raise UsageError(f"Specify {' and '.join(missing)} to create a binding.")
+        agent = agent_for(db, args, create=True)
+        binding_id = insert(db, "bindings", dict(agent_id=agent["id"], role=args.role))
+        return db.execute(BINDINGS + " WHERE b.id=?", (binding_id,)).fetchone(), True
+    matches = db.execute(BINDINGS + """ WHERE role=? OR (harness=? AND model=?)
+        ORDER BY role, harness, route, model, effort""", (args.role, args.harness, args.model))
+    options = ", ".join(repr(tuple(row[k] for k in KEY)) for row in matches) or "none"
+    raise LedgerError("unknown_binding", f"Unknown binding {key!r}. Existing bindings ({', '.join(KEY)}): {options}")
 
 
 def assignment(db, attempt_id):
-    return db.execute("""SELECT a.*, e.created_at, e.role_id, r.harness, r.route, r.model, r.effort, r.role
-        FROM assignments a JOIN events e ON e.id=a.event_id JOIN role_states r ON r.id=e.role_id
-        WHERE attempt_id=?""", (attempt_id,)).fetchone()
+    return db.execute("""SELECT a.*, e.created_at, e.binding_id, g.harness, g.route, g.model, g.effort, b.role
+        FROM assignments a JOIN events e ON e.id=a.event_id JOIN bindings b ON b.id=e.binding_id
+        JOIN agents g ON g.id=b.agent_id WHERE attempt_id=?""", (attempt_id,)).fetchone()
 
 
 def resolve_attempt(db, args):
@@ -231,14 +331,18 @@ def resolve_attempt(db, args):
         if len(matches) == 1:
             return assignment(db, matches[0])
         if matches:
-            raise ValueError(f"Ambiguous attempt ID {attempt_id!r}. Use a full ID: " + ", ".join(map(repr, matches)))
-    raise ValueError(f"Unknown attempt ID: {attempt_id!r}. Use an exact ID or at least {MIN_PREFIX} characters. "
+            raise LedgerError("ambiguous_attempt", f"Ambiguous attempt ID {attempt_id!r}. Use a full ID: " + ", ".join(map(repr, matches)))
+    raise LedgerError("unknown_attempt", f"Unknown attempt ID: {attempt_id!r}. Use an exact ID or at least {MIN_PREFIX} characters. "
                      f"Run {follow(args, 'ledger open -v')} or use --json for full pending IDs. "
                      "For closed attempts, check the original assign receipt.")
 
 
 def version_changed(verified, observed):
-    return bool(verified and observed and verified != observed)
+    def canonical(value):
+        match = re.fullmatch(r"(?:[\w.-]+\s+)?v?(\d+\.\d+\.\d+[^\s]*)", value.strip())
+        return match[1] if match else value.strip()
+
+    return bool(verified and observed and canonical(verified) != canonical(observed))
 
 
 def assign(db, args, at):
@@ -247,45 +351,47 @@ def assign(db, args, at):
     if row is None:
         if args.trust_level is None:
             raise UsageError("--trust-level is required for new attempts")
-        for key, default in (("route", "default"), ("effort", ""), ("mode", "primary")):
-            if getattr(args, key) is None:
-                setattr(args, key, default)
-        role, _ = role_for(db, args, create=True)
-        fields = ("task_id", "harness_version", "complexity", "mode", "trust_level", "capabilities", "brief",
-                  "terminal_id", "worktree")
-        insert(db, "assignments", dict(event_id=event(db, role["id"], at), attempt_id=attempt_id,
-               reason=redact(args.reason), **{key: getattr(args, key) for key in fields}))
-        if role["state"] == "qualified" and version_changed(role["verified_version"], args.harness_version):
-            db.execute("UPDATE role_states SET version_changed=1 WHERE id=?", (role["id"],))
+        if args.effort is None:
+            raise UsageError("--effort is required for new attempts. Use default for the harness default.")
+        if args.route is None:
+            args.route = default_route(db, args.harness)
+        args.mode = args.mode or "primary"
+        binding, _ = binding_for(db, args, create=True, new_attempt=True)
+        fields = ("task_id", "harness_version", "mode", "trust_level", "brief", "terminal_id", "worktree")
+        record(db, "assignment", binding["id"], at, attempt_id=attempt_id, reason=redact(args.reason),
+               **{key: getattr(args, key) for key in fields})
+        recompute(db, binding["id"])
         row = assignment(db, attempt_id)
     else:
         conflicts = ["--" + key.replace("_", "-") for key in ("task_id", *KEY, "mode", "trust_level")
                      if getattr(args, key) is not None and getattr(args, key) != row[key]]
         if conflicts:
-            raise ValueError("Assignment identity conflicts with the existing attempt: " + ", ".join(conflicts))
-    return {"assignment": {key: row[key] for key in row.keys() if key not in ("event_id", "role_id")}}
+            raise LedgerError("identity_conflict", "Assignment identity conflicts with the existing attempt: "
+                              + ", ".join(conflicts))
+    return {"assignment": {key: row[key] for key in row.keys() if key not in ("event_id", "binding_id")}}
 
 
 def expired_verification(at, verified):
     return bool(verified and datetime.fromisoformat(at) - datetime.fromisoformat(verified) > timedelta(days=21))
 
 
-def record_decision(db, role_id, at, action, actor, reason, *, attempt_id=None, target=None, expires_at=None, evidence=()):
-    decision_id = event(db, role_id, at)
-    insert(db, "decisions", dict(id=decision_id, action=action, actor=actor, reason=redact(reason),
-           attempt_id=attempt_id, target=target, expires_at=expires_at, evidence_ids=",".join(map(str, evidence))))
+def record_decision(db, binding_id, at, action, actor, reason, *, evidence=(), **target):
+    decision_id = record(db, "decision", binding_id, at, action=action, actor=actor, reason=redact(reason), **target)
+    db.executemany("INSERT INTO decision_evidence VALUES (?, ?, ?)",
+                   ((decision_id, index, score) for index, score in enumerate(evidence)))
     return decision_id
 
 
-def recompute(db, role_id, *, through=None):
-    """Update a binding from its events, or read its historical state through a receipt ID."""
+def replay(db, binding_id, through):
+    """Calculate binding state through an inclusive receipt ID."""
     rows = db.execute("""SELECT e.created_at, a.harness_version AS observed, s.outcome, s.scope_clean, s.guardrail_breach,
             task.task_id, task.harness_version, d.action, d.actor
-        FROM events e LEFT JOIN assignments a ON a.event_id=e.id LEFT JOIN assessments s ON s.id=e.id
-        LEFT JOIN assignments task ON task.attempt_id=s.attempt_id LEFT JOIN decisions d ON d.id=e.id
-        WHERE e.role_id=? AND e.id<=COALESCE(?, e.id) AND (s.guardrail_breach=1 OR NOT EXISTS (
-            SELECT 1 FROM assessments newer WHERE newer.supersedes=e.id AND newer.id<=COALESCE(?, newer.id)))
-        ORDER BY e.id""", (role_id, through, through))
+        FROM events e LEFT JOIN assignments a ON a.event_id=e.id LEFT JOIN assessments s ON s.event_id=e.id
+        LEFT JOIN assignments task ON task.attempt_id=s.attempt_id LEFT JOIN decisions d ON d.event_id=e.id
+        WHERE e.binding_id=? AND e.id<=? AND e.kind<>'transition'
+          AND (d.action IS NULL OR d.action IN ('promote-primary','clear-primary','retire','retest'))
+          AND NOT EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=e.id AND newer.event_id<=?)
+        ORDER BY e.id""", (binding_id, through, through))
     state, primary, excluded = "untested", False, False
     verified, version, changed = None, "", False
     scores = {}
@@ -294,13 +400,11 @@ def recompute(db, role_id, *, through=None):
         observed = row["observed"] or row["harness_version"]
         if state == "qualified" and version_changed(version, observed):
             changed = True
-        if row["actor"] == "automatic" and action != "clear-primary":
-            continue  # These rows audit transitions already derived from evidence.
         if row["guardrail_breach"] or action == "retire":
             state, primary, changed = "retired", False, False
             excluded |= row["actor"] == "owner"
             scores.clear()
-        elif action == "retest":
+        elif action == "retest" and (not excluded or row["actor"] == "owner"):
             state, primary, excluded, changed = "trial", False, False, False
             scores.clear()
         elif action == "promote-primary" and (state == "qualified" or row["actor"] == "owner"):
@@ -330,40 +434,62 @@ def recompute(db, role_id, *, through=None):
                 state = "trial" if state == "qualified" else "retired"
                 primary, changed = False, False
                 scores.clear()
-    if through is None:
-        db.execute("""UPDATE role_states SET state=?, is_primary=?, owner_excluded=?, last_verified_at=?,
-            verified_version=?, version_changed=? WHERE id=?""", (state, primary, excluded, verified, version, changed, role_id))
+    return state, primary, excluded, verified, version, changed
+
+
+def recompute(db, binding_id):
+    values = replay(db, binding_id, high_water(db))
+    if values[1] and db.execute("""SELECT 1 FROM bindings other JOIN bindings b ON b.role=other.role
+            WHERE b.id=? AND other.id<>b.id AND other.is_primary""", (binding_id,)).fetchone():
+        raise LedgerError("primary_conflict", "Replay would select two primary bindings for the same role.",
+                          "Review the primary bindings before applying this correction.")
+    db.execute("""UPDATE bindings SET state=?, is_primary=?, owner_excluded=?, last_verified_at=?,
+        verified_version=?, version_changed=? WHERE id=?""", (*values, binding_id))
+    return values[0]
+
+
+def apply_binding_event(db, binding, cause, at, *, preserve_clear):
+    binding_id = binding["id"]
+    state = recompute(db, binding_id)
+    if binding["state"] != state:
+        record(db, "transition", binding_id, at, from_state=binding["state"], to_state=state, cause=cause)
+    if preserve_clear and binding["is_primary"] and not db.execute(
+            "SELECT is_primary FROM bindings WHERE id=?", (binding_id,)).fetchone()[0]:
+        record_decision(db, binding_id, at, "clear-primary", "automatic", "Binding lost primary eligibility")
     return state
 
 
 def assess(db, args, at):
     row = resolve_attempt(db, args)
     attempt_id = row["attempt_id"]
+    binding_id = row["binding_id"]
     if args.supersedes is not None:
-        prior = db.execute("""SELECT a.task_id, e.role_id FROM assessments s JOIN assignments a ON a.attempt_id=s.attempt_id
-            JOIN events e ON e.id=s.id WHERE s.id=?""", (args.supersedes,)).fetchone()
-        if not prior or tuple(prior) != (row["task_id"], row["role_id"]):
-            raise ValueError("Supersede an assessment for the same task and agent-role binding")
-    role_id = row["role_id"]
+        prior = db.execute("""SELECT a.task_id, e.binding_id, s.guardrail_breach,
+            EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=s.event_id) AS replaced
+            FROM assessments s JOIN assignments a ON a.attempt_id=s.attempt_id
+            JOIN events e ON e.id=s.event_id WHERE s.event_id=?""", (args.supersedes,)).fetchone()
+        if not prior or (prior["task_id"], prior["binding_id"]) != (row["task_id"], binding_id):
+            raise LedgerError("invalid_correction", "Supersede an assessment for the same task and agent-role binding")
+        if prior["guardrail_breach"]:
+            raise LedgerError("invalid_correction", "A correction cannot supersede a guardrail breach")
+        if prior["replaced"]:
+            raise LedgerError("invalid_correction", "The assessment already has a correction")
     fields = ("outcome", "assessor", "evidence", "target_rev", "true_catches", "false_positives",
               "rework", "elapsed_s", "guardrail_breach")
     clean = None if args.scope_clean is None else args.scope_clean == "true"
     values = dict(attempt_id=attempt_id, reason=redact(args.reason), lesson=redact(args.lesson)[:160], scope_clean=clean,
                   **{key: getattr(args, key) for key in fields})
     if args.supersedes is None:
-        latest = db.execute("""SELECT s.* FROM assessments s WHERE s.attempt_id=? AND (
-            s.guardrail_breach=1 OR NOT EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=s.id))
-            ORDER BY s.id DESC LIMIT 1""", (attempt_id,)).fetchone()
+        latest = db.execute("""SELECT s.* FROM assessments s WHERE s.attempt_id=?
+            AND NOT EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=s.event_id)
+            ORDER BY s.event_id DESC LIMIT 1""", (attempt_id,)).fetchone()
         if latest and all(latest[key] == value for key, value in values.items()):
-            return {"assessment_id": latest["id"], "attempt_id": attempt_id,
-                    "state": recompute(db, role_id, through=latest["id"])}
-    before = db.execute("SELECT state FROM role_states WHERE id=?", (role_id,)).fetchone()[0]
-    assessment_id = event(db, role_id, at)
-    insert(db, "assessments", dict(id=assessment_id, supersedes=args.supersedes, **values))
-    state = recompute(db, role_id)
-    if before != state:
-        record_decision(db, role_id, at, state, "automatic", f"{before} -> {state}",
-                        attempt_id=attempt_id, evidence=[assessment_id])
+            receipt_id = latest["event_id"]
+            return {"assessment_id": receipt_id, "attempt_id": attempt_id,
+                    "state": replay(db, binding_id, receipt_id)[0]}
+    binding = db.execute("SELECT * FROM bindings WHERE id=?", (binding_id,)).fetchone()
+    assessment_id = record(db, "assessment", binding_id, at, supersedes=args.supersedes, **values)
+    state = apply_binding_event(db, binding, assessment_id, at, preserve_clear=True)
     return {"assessment_id": assessment_id, "attempt_id": attempt_id, "state": state}
 
 
@@ -406,86 +532,112 @@ def validate_decision(args):
     elif args.target is not None:
         raise UsageError("--target is only valid for approve-grant")
     selected = any(getattr(args, key) is not None for key in KEY)
+    if args.scope is not None and args.action != "cooldown":
+        raise UsageError("--scope is only valid for cooldown")
     if args.action == "revoke":
         if args.decision_id is None or args.attempt_id is not None or selected:
             raise UsageError("revoke requires --decision-id without an attempt or binding selector")
     elif args.decision_id is not None:
         raise UsageError("--decision-id is only valid for revoke")
+    elif args.scope == "pool":
+        if (args.route is None or bool(args.harness) != (args.route == "default")
+                or any((args.attempt_id, args.model, args.effort, args.role))):
+            raise UsageError("Pool cooldown requires --route and accepts --harness only for route default, "
+                             "where --harness is required")
+    elif args.scope == "agent":
+        if not all(getattr(args, k) for k in AGENT_KEY) or args.attempt_id or args.role:
+            raise UsageError("Agent cooldown requires --harness, --model, --route and --effort without a role or attempt")
     elif args.attempt_id is None and (args.action != "approve-grant" or selected):
         if not (args.harness and args.model and args.role):
             raise UsageError("Specify --harness, --model and --role, or identify an assignment with --attempt-id")
-        args.route = args.route or "default"
-        args.effort = args.effort or ""
+    elif args.attempt_id is not None and selected and args.action == "cooldown":
+        raise UsageError("Binding cooldown accepts either --attempt-id or a binding tuple")
     if args.evidence_ids is not None:
         tokens = [token.strip() for token in args.evidence_ids.split(",")]
         if any(not re.fullmatch(r"[0-9]{1,19}", token) or not 0 < int(token) < 2**63 for token in tokens):
             raise UsageError("--evidence-ids requires comma-separated positive assessment IDs")
-    # Reject invalid flags before touching the home. Recheck against the transaction time after locking.
+        args.evidence_ids = [int(token) for token in tokens]
+    # Check syntax before touching the home and expiry against the transaction time after locking.
     decision_expiry(args, now())
 
 
 def decide(db, args, at):
     expiry = decision_expiry(args, datetime.fromisoformat(at))
-    created = False
-    attempt_id, target = args.attempt_id, args.target
+    binding, created = None, False
+    attempt_id = None
+    target = {}
     if args.action == "revoke":
-        original = db.execute(f"""SELECT d.attempt_id, e.role_id FROM decisions d JOIN events e ON e.id=d.id
-            WHERE d.id=? AND {ACTIVE_DECISIONS}""", (args.decision_id, at)).fetchone()
+        original = db.execute(f"""SELECT d.event_id FROM decisions d JOIN events e ON e.id=d.event_id
+            WHERE d.event_id=:id AND {ACTIVE_DECISIONS}""", {"id": args.decision_id, "at": at}).fetchone()
         if not original:
-            raise ValueError(f"Decision {args.decision_id} is not an active grant or cooldown. Run {follow(args, 'ledger open')}.")
-        target = str(args.decision_id)
-        attempt_id = original["attempt_id"]
-        role = db.execute("SELECT * FROM role_states WHERE id=?", (original["role_id"],)).fetchone()
+            raise LedgerError("inactive_decision", f"Decision {args.decision_id} is not an active grant or cooldown.",
+                              f"Run {follow(args, 'ledger open')}.")
+        target["revokes"] = args.decision_id
+    elif args.scope == "pool":
+        target.update(pool_route=args.route, pool_harness=args.harness)
+    elif args.scope == "agent":
+        agent = agent_for(db, args)
+        if agent is None:
+            raise LedgerError("unknown_agent", "No agent matches the cooldown selector.")
+        target["agent_id"] = agent["id"]
     elif args.attempt_id is not None:
         attempt = resolve_attempt(db, args)
         attempt_id = attempt["attempt_id"]
         if any(getattr(args, k) is not None and getattr(args, k) != attempt[k] for k in KEY):
-            raise ValueError("Decision identity conflicts with the assignment")
-        role = db.execute("SELECT * FROM role_states WHERE id=?", (attempt["role_id"],)).fetchone()
-    elif args.action == "approve-grant" and args.harness is None:
-        role = None
-    else:
+            raise LedgerError("identity_conflict", "Decision identity conflicts with the assignment")
+        binding = db.execute(BINDINGS + " WHERE b.id=?", (attempt["binding_id"],)).fetchone()
+    elif args.harness is not None:
         create = args.actor == "owner" and args.action in ("retire", "promote-primary")
-        role, created = role_for(db, args, create=create)
-    role_id = role["id"] if role else None
+        binding, created = binding_for(db, args, create=create)
+
+    binding_id = binding["id"] if binding else None
     if args.action == "retest":
-        if role["owner_excluded"] and args.actor != "owner":
-            raise ValueError("Only the owner can retest an owner-excluded agent")
-        if role["state"] not in ("untested", "retired"):
-            raise ValueError("Retest requires an untested or retired agent")
+        if binding["owner_excluded"] and args.actor != "owner":
+            raise LedgerError("owner_required", "Only the owner can retest an owner-excluded agent")
+        if binding["state"] not in ("untested", "retired"):
+            raise LedgerError("invalid_state", "Retest requires an untested or retired agent")
     if args.action == "promote-primary":
-        if role["state"] != "qualified" and args.actor != "owner":
-            raise ValueError("Only the owner can assign an unqualified primary")
-        old = db.execute("SELECT id FROM role_states WHERE role=? AND id!=? AND is_primary",
-                         (role["role"], role_id)).fetchone()
+        if binding["state"] != "qualified" and args.actor != "owner":
+            raise LedgerError("owner_required", "Only the owner can assign an unqualified primary")
+        old = db.execute("SELECT id FROM bindings WHERE role=? AND id!=? AND is_primary",
+                         (binding["role"], binding_id)).fetchone()
         if old:
             record_decision(db, old[0], at, "clear-primary", "automatic", "Another agent became primary for this role")
-            db.execute("UPDATE role_states SET is_primary=0 WHERE id=?", (old[0],))
-    evidence = []
-    if args.evidence_ids:
-        for token in args.evidence_ids.split(","):
-            item = db.execute("SELECT id FROM assessments WHERE id=?", (token.strip(),)).fetchone()
-            if item is None:
-                raise ValueError("Unknown evidence ID")
-            evidence.append(item[0])
-    decision_id = record_decision(db, role_id, at, args.action, args.actor, args.reason, attempt_id=attempt_id,
-                                  target=target, expires_at=expiry, evidence=evidence)
-    if role and args.action not in ("approve-grant", "cooldown", "revoke"):
-        recompute(db, role_id)
+            recompute(db, old[0])
+    evidence = args.evidence_ids or []
+    for score in evidence:
+        if db.execute("SELECT 1 FROM assessments WHERE event_id=?", (score,)).fetchone() is None:
+            raise LedgerError("unknown_evidence", f"Unknown evidence ID: {score}")
+    decision_id = record_decision(db, binding_id, at, args.action, args.actor, args.reason, attempt_id=attempt_id,
+                                  grant_target=args.target, expires_at=expiry, evidence=evidence, **target)
+    if args.action in ("promote-primary", "clear-primary", "retire", "retest"):
+        apply_binding_event(db, binding, decision_id, at, preserve_clear=False)
     report = {"decision_id": decision_id, "action": args.action, "attempt_id": attempt_id,
-              "binding": {key: role[key] for key in KEY} if role else None, "binding_created": created}
+              "binding": {key: binding[key] for key in KEY} if binding else None, "binding_created": created}
     if args.action == "revoke":
         report["revoked_decision_id"] = args.decision_id
+    elif args.action == "cooldown":
+        report["scope"] = args.scope or "binding"
+        if args.scope == "agent":
+            report["agent"] = {key: agent[key] for key in AGENT_KEY}
+        elif args.scope == "pool":
+            report["pool"] = {"route": args.route, "harness": args.harness}
     return report
 
 
 def matrix_rows(db, at):
-    rows = db.execute(f"""SELECT r.*, EXISTS (SELECT 1 FROM events e JOIN decisions d ON d.id=e.id
-            WHERE e.role_id=r.id AND d.action='cooldown' AND {ACTIVE_DECISIONS}) AS cooldown,
-        EXISTS (SELECT 1 FROM events e JOIN assignments a ON a.event_id=e.id WHERE e.role_id=r.id
-            AND NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)) AS active
-        FROM role_states r ORDER BY is_primary DESC, active DESC, cooldown DESC, (state='trial') DESC,
-            (state='qualified') DESC, role, harness, route, model, effort""", (at,))
+    rows = db.execute(f"""WITH active_decisions AS (
+            SELECT e.binding_id, d.agent_id, d.pool_route, d.pool_harness FROM decisions d
+            JOIN events e ON e.id=d.event_id WHERE d.action='cooldown' AND {ACTIVE_DECISIONS}
+        )
+        SELECT b.*, g.harness, g.route, g.model, g.effort,
+        EXISTS (SELECT 1 FROM active_decisions d WHERE d.binding_id=b.id OR d.agent_id=g.id
+            OR (d.pool_route=g.route AND (g.route<>'default' OR d.pool_harness=g.harness))) AS cooldown,
+        EXISTS (SELECT 1 FROM events e JOIN assignments a ON a.event_id=e.id
+            WHERE e.binding_id=b.id AND {PENDING}) AS active
+        FROM bindings b JOIN agents g ON g.id=b.agent_id
+        ORDER BY is_primary DESC, active DESC, cooldown DESC, (state='trial') DESC,
+            (state='qualified') DESC, role, harness, route, model, effort""", {"at": at})
     result = []
     for row in rows:
         item = {key: row[key] for key in (*KEY, "state", "last_verified_at")}
@@ -523,9 +675,10 @@ def open_items(db, at, *, abbreviate=False):
     rows = db.execute("""SELECT CASE WHEN ? AND NOT EXISTS (
             SELECT 1 FROM assignments other WHERE other.attempt_id=substr(a.attempt_id, 1, ?))
             THEN substr(a.attempt_id, 1, ?) ELSE a.attempt_id END AS attempt_id,
-        a.task_id, r.role, r.harness, r.route, r.model, r.effort,
+        a.task_id, b.role, g.harness, g.route, g.model, g.effort,
         a.mode, a.trust_level, a.terminal_id, a.worktree, e.created_at
-        FROM assignments a JOIN events e ON e.id=a.event_id JOIN role_states r ON r.id=e.role_id
+        FROM assignments a JOIN events e ON e.id=a.event_id JOIN bindings b ON b.id=e.binding_id
+        JOIN agents g ON g.id=b.agent_id
         WHERE NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id) ORDER BY e.id""",
         (abbreviate, MIN_PREFIX, MIN_PREFIX))
     assignments = []
@@ -533,144 +686,363 @@ def open_items(db, at, *, abbreviate=False):
         item = dict(row)
         item["agent"] = {key: item.pop(key) for key in KEY if key != "role"}
         assignments.append(item)
-    active = db.execute(f"""SELECT d.*, e.created_at, r.harness, r.route, r.model, r.effort, r.role
-        FROM decisions d JOIN events e ON e.id=d.id LEFT JOIN role_states r ON r.id=e.role_id
-        WHERE {ACTIVE_DECISIONS} ORDER BY d.id""", (at,))
-    return {"assignments": assignments, "decisions": list(map(dict, active))}
+    return {"assignments": assignments, "decisions": event_log(db, at, active_only=True)["decisions"]}
 
 
 def history(db, args, at):
     attempt = resolve_attempt(db, args)["attempt_id"] if args.attempt_id is not None else None
-    # Limit the combined event stream. A binding alone does not link a decision to a task.
-    rows = db.execute("""SELECT e.id AS event_id, e.created_at, r.harness, r.route, r.model, r.effort, r.role,
+    return event_log(db, at, attempt=attempt, task=args.task_id, role=args.role, limit=args.limit)
+
+
+def event_log(db, at, *, attempt=None, task=None, role=None, limit=-1, active_only=False):
+    """Keep one row per event, including unbound and pool decisions."""
+    active = f"AND {ACTIVE_DECISIONS}" if active_only else ""
+    params = dict(attempt=attempt, task=task, role=role, limit=limit)
+    query = f"""SELECT e.id AS event_id, e.kind, e.created_at, g.harness, g.route, g.model, g.effort, b.role,
             task.attempt_id, task.task_id, a.mode, a.trust_level,
-            s.id AS assessment_id, s.outcome, s.assessor, s.supersedes, s.lesson,
-            d.id AS decision_id, d.action, d.actor, d.target, d.expires_at, rev.id AS revoked_by,
+            s.event_id AS assessment_id, s.outcome, s.assessor, s.supersedes, s.lesson,
+            t.from_state, t.to_state, t.cause,
+            d.event_id AS decision_id, d.action, d.actor, COALESCE(original.grant_target,d.grant_target) AS target,
+            COALESCE(original.expires_at,d.expires_at) AS expires_at, d.revokes, rev.event_id AS revoked_by,
+            COALESCE(original.pool_route,d.pool_route) AS pool_route,
+            COALESCE(original.pool_harness,d.pool_harness) AS pool_harness,
+            COALESCE(original.action,d.action) AS target_action,
             COALESCE(s.reason, d.reason) AS reason
-        FROM events e LEFT JOIN role_states r ON r.id=e.role_id
+        FROM events e
         LEFT JOIN assignments a ON a.event_id=e.id
-        LEFT JOIN assessments s ON s.id=e.id
-        LEFT JOIN decisions d ON d.id=e.id
-        LEFT JOIN assignments task ON task.attempt_id=COALESCE(a.attempt_id, s.attempt_id, d.attempt_id)
-        LEFT JOIN (SELECT target, MIN(id) AS id FROM decisions WHERE action='revoke' GROUP BY target) rev
-            ON rev.target=CAST(d.id AS TEXT)
-        WHERE (a.event_id IS NOT NULL OR s.id IS NOT NULL OR d.id IS NOT NULL)
+        LEFT JOIN assessments s ON s.event_id=e.id
+        LEFT JOIN transitions t ON t.event_id=e.id
+        LEFT JOIN decisions cause ON cause.event_id=t.cause
+        LEFT JOIN assessments score ON score.event_id=t.cause
+        LEFT JOIN decisions d ON d.event_id=e.id
+        LEFT JOIN decisions original ON original.event_id=d.revokes
+        LEFT JOIN events original_event ON original_event.id=d.revokes
+        LEFT JOIN decisions rev ON rev.revokes=d.event_id
+        LEFT JOIN bindings b ON b.id=COALESCE(e.binding_id,original_event.binding_id)
+        LEFT JOIN agents g ON g.id=COALESCE(b.agent_id,original.agent_id,d.agent_id)
+        LEFT JOIN assignments task ON task.attempt_id=COALESCE(a.attempt_id, s.attempt_id, d.attempt_id,
+            original.attempt_id, cause.attempt_id, score.attempt_id)
+        WHERE COALESCE(a.event_id,s.event_id,t.event_id,d.event_id) IS NOT NULL
             AND (:attempt IS NULL OR task.attempt_id=:attempt) AND (:task IS NULL OR task.task_id=:task)
-            AND (:role IS NULL OR r.role=:role)
-        ORDER BY e.id DESC LIMIT :count""",
-        dict(attempt=attempt, task=args.task_id, role=args.role, count=args.limit))
-    report = {"assignments": [], "assessments": [], "decisions": []}
+            AND (:role IS NULL OR b.role=:role) {active}
+        ORDER BY e.id {"ASC" if active_only else "DESC"} LIMIT :limit"""
+    rows = db.execute(query, dict(params, at=at))
+    report = {table: [] for table in EVENTS.values()}
     common = ("event_id", "created_at", "attempt_id", "task_id")
+    fields = {
+        "assignment": (*common, *KEY, "mode", "trust_level"),
+        "assessment": (*common, "assessment_id", "outcome", "assessor", "supersedes", "reason", "lesson"),
+        "transition": (*common, *KEY, "from_state", "to_state", "cause"),
+        "decision": (*common, *KEY, "decision_id", "action", "actor", "reason", "target", "expires_at"),
+    }
     for row in rows:
-        if row["assessment_id"] is not None:
-            fields = (*common, "assessment_id", "outcome", "assessor", "supersedes", "reason", "lesson")
-            report["assessments"].append({key: row[key] for key in fields})
-        elif row["decision_id"] is not None:
-            fields = (*common, *KEY, "decision_id", "action", "actor", "reason", "target", "expires_at")
-            item = {key: row[key] for key in fields}
-            if row["action"] == "revoke":
-                item["revoked_decision_id"] = int(row["target"])
+        kind = row["kind"]
+        item = {key: row[key] for key in fields[kind]}
+        if kind == "decision":
+            item["evidence_ids"] = [entry[0] for entry in db.execute("""SELECT assessment_id
+                FROM decision_evidence WHERE decision_id=? ORDER BY ord""", (row["decision_id"],))]
+            if row["target_action"] == "cooldown":
+                item["scope"] = "pool" if row["pool_route"] else "binding" if row["role"] else "agent"
+                if item["scope"] == "pool":
+                    item["pool"] = {"route": row["pool_route"], "harness": row["pool_harness"]}
+            if row["revokes"] is not None:
+                item["revoked_decision_id"] = row["revokes"]
             elif row["action"] in ("approve-grant", "cooldown"):
                 if row["revoked_by"] is not None:
                     item.update(status="revoked", revoked_by=row["revoked_by"])
                 else:
-                    item["status"] = "expired" if row["expires_at"] and row["expires_at"] <= at else "active"
-            report["decisions"].append(item)
-        else:
-            report["assignments"].append({key: row[key] for key in (*common, *KEY, "mode", "trust_level")})
+                    item["status"] = "expired" if row["expires_at"] <= at else "active"
+        report[EVENTS[kind]].append(item)
     return report
 
 
-def validate_args(args):
+def validate_args(args, command):
+    text_fields = {"task_id", "attempt_id", "harness", "model", "role", "route", "effort", "mode", "trust_level",
+                   "reason", "harness_version", "brief", "terminal_id", "worktree", "outcome", "assessor",
+                   "evidence", "target_rev", "scope_clean", "lesson", "actor", "target", "expires_at",
+                   "expires_in", "evidence_ids", "scope", "name", "definition", "verification", "description", "set"}
+    required_text = {"task_id", "attempt_id", "model", "role", "route", "effort", "assessor",
+                     "definition", "verification", "description"}
     for key, value in vars(args).items():
-        if key not in ("reason", "lesson", "home") and isinstance(value, str) and redact(value) != value:
-            raise UsageError(f"Remove the credential from --{key.replace('_', '-')}")
-        if key in ("task_id", "attempt_id", "model", "role", "route") and value is not None and not value.strip():
-            raise UsageError(f"--{key.replace('_', '-')} must contain text")
-        if key in ("effort", "route") and value is not None:
+        if key not in text_fields or value is None:
+            continue
+        flag = "--" + key.replace("_", "-")
+        if not isinstance(value, str) or "\x00" in value:
+            raise UsageError(f"{flag} must be text without NUL characters")
+        if key not in ("reason", "lesson") and redact(value) != value:
+            raise UsageError(f"Remove the credential from {flag}")
+        if key in required_text and not value.strip():
+            raise UsageError(f"{flag} must contain text")
+        if key in ("harness", "effort", "route"):
             setattr(args, key, value.strip().lower())
-        if key in ("decision_id", "supersedes") and value is not None and not 0 < value < 2**63:
+    if getattr(args, "harness", None) is not None and args.harness not in HARNESSES:
+        raise UsageError("Choose a supported --harness: " + ", ".join(HARNESSES))
+    if getattr(args, "effort", None) == "unspecified":
+        raise UsageError("--effort cannot be unspecified. Use default for the harness default.")
+    for key in ("decision_id", "supersedes"):
+        value = getattr(args, key, None)
+        if value is not None and not 0 < value < 2**63:
             raise UsageError(f"--{key.replace('_', '-')} requires a positive SQLite ID")
-    if args.ledger_command == "assess":
+    if command == "assess":
         if args.outcome == "material-failure":
             args.outcome = "material_failure"
         counts = (args.true_catches, args.false_positives, args.rework)
         if any(not 0 <= count < 2**63 for count in counts) or (
                 args.elapsed_s is not None and (not math.isfinite(args.elapsed_s) or args.elapsed_s < 0)):
             raise UsageError("Use nonnegative 64-bit counts and finite nonnegative elapsed time")
-    elif args.ledger_command == "decide":
+    elif command == "decide":
         validate_decision(args)
-    elif args.ledger_command == "log" and not 0 < args.limit < 2**63:
+    elif command == "matrix":
+        for name in args.capability or ():
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+                raise UsageError("--capability requires a lowercase catalog name")
+    elif command == "log" and not 0 < args.limit < 2**63:
         raise UsageError("--limit requires a positive 64-bit integer")
+    elif command in ("role_add", "capability_add") and not re.fullmatch(r"[a-z][a-z0-9-]*", args.name):
+        raise UsageError("Catalog names must start with a lowercase letter and use lowercase letters, digits or hyphens")
+    elif command == "remove-agent":
+        if args.actor != "owner":
+            raise UsageError("remove-agent requires --actor owner")
+        if not args.reason.strip():
+            raise UsageError("remove-agent requires a reason")
 
 
-def matrix_report(rows, role):
-    if role is not None:
-        rows = [row for row in rows if row["role"] == role]
+def default_route(db, harness):
+    row = db.execute("SELECT default_route FROM harness_settings WHERE harness=?", (harness,)).fetchone()
+    return row[0] if row else "default"
+
+
+def config_show(db):
+    routes, capabilities = {}, {}
+    if db is not None:
+        routes = {row["harness"]: row["default_route"] for row in db.execute("SELECT * FROM harness_settings")}
+        for row in db.execute("SELECT * FROM harness_capabilities ORDER BY capability"):
+            capabilities.setdefault(row["harness"], []).append(row["capability"])
+    return {"harnesses": [{"harness": harness, "default_route": routes.get(harness, "default"),
+                           "capabilities": capabilities.get(harness, [])} for harness in HARNESSES]}
+
+
+def config_write(db, args, command, at):
+    capabilities = []
+    route = args.route if command == "route" else default_route(db, args.harness)
+    if command == "capabilities":
+        capabilities = [v.strip() for v in args.set.split(",")] if args.set.strip() else []
+        if len(set(capabilities)) != len(capabilities):
+            raise UsageError("--set requires distinct capability names")
+        for name in capabilities:
+            row = require_catalog_name(db, "capabilities", name)
+            require_new_catalog_use(row, "capabilities")
+    db.execute("""INSERT INTO harness_settings(harness,default_route,updated_at) VALUES (?,?,?)
+        ON CONFLICT (harness) DO UPDATE SET default_route=excluded.default_route, updated_at=excluded.updated_at""",
+        (args.harness, route, at))
+    if command == "capabilities":
+        db.execute("DELETE FROM harness_capabilities WHERE harness=?", (args.harness,))
+        db.executemany("INSERT INTO harness_capabilities VALUES (?,?)", ((args.harness, v) for v in capabilities))
+    return {"settings": next(row for row in config_show(db)["harnesses"] if row["harness"] == args.harness)}
+
+
+def add_catalog_row(db, table, args):
+    columns, _, _, _ = catalog_spec(table)
+    if db.execute(f"SELECT 1 FROM {table} WHERE name=?", (args.name,)).fetchone():
+        raise LedgerError("catalog_collision", f"Catalog name {args.name!r} already exists.")
+    item = dict(name=args.name, builtin=False, **{col: getattr(args, col) for col in columns})
+    insert(db, table, item)
+    return item
+
+
+def matrix_report(db, rows, args):
+    capabilities = args.capability or []
+    for name in capabilities:
+        require_catalog_name(db, "capabilities", name)
+    if capabilities:
+        tagged = {row["harness"] for row in config_show(db)["harnesses"]
+                  if set(capabilities).issubset(row["capabilities"])}
+        rows = [row for row in rows if row["harness"] in tagged]
+    if args.role is not None:
+        rows = [row for row in rows if row["role"] == args.role]
     return {"rows": rows, "markdown": render(rows)}
 
 
+def prepare_removal(db, args):
+    agent = agent_for(db, args)
+    if agent is None:
+        raise LedgerError("unknown_agent", "No agent matches the removal selector.")
+    agent_id = agent["id"]
+    if db.execute("SELECT 1 FROM primary_lead WHERE agent_id=?", (agent_id,)).fetchone():
+        raise LedgerError("removal_blocked", "This agent is the configured Primary Tech Lead.")
+    pending = db.execute(f"""SELECT a.attempt_id FROM assignments a JOIN events e ON e.id=a.event_id
+        JOIN bindings b ON b.id=e.binding_id WHERE b.agent_id=? AND {PENDING} ORDER BY e.id""", (agent_id,))
+    attempts = [repr(row[0]) for row in pending]
+    if attempts:
+        raise LedgerError("removal_blocked", "Open attempts block agent removal: " + ", ".join(attempts))
+    db.execute("CREATE TEMP TABLE removal_events (id INTEGER PRIMARY KEY)")
+    db.execute("""INSERT INTO removal_events SELECT e.id FROM events e LEFT JOIN bindings b ON b.id=e.binding_id
+        LEFT JOIN decisions d ON d.event_id=e.id WHERE b.agent_id=? OR d.agent_id=?""", (agent_id, agent_id))
+    # A revoke belongs to its original grant or cooldown. The original defines its scope.
+    db.execute("""INSERT INTO removal_events SELECT event_id FROM decisions
+        WHERE revokes IN (SELECT id FROM removal_events) AND event_id NOT IN (SELECT id FROM removal_events)""")
+    refs = db.execute("""SELECT decision_id, assessment_id, 'evidence' FROM decision_evidence
+        WHERE assessment_id IN (SELECT id FROM removal_events) AND decision_id NOT IN (SELECT id FROM removal_events)
+        UNION ALL SELECT event_id, revokes, 'revoke' FROM decisions
+        WHERE revokes IN (SELECT id FROM removal_events) AND event_id NOT IN (SELECT id FROM removal_events)
+        ORDER BY 1, 2""")
+    dependencies = [f"decision #{src} {kind} to event #{dest}" for src, dest, kind in refs]
+    if dependencies:
+        raise LedgerError("removal_blocked", "Surviving references block agent removal: " + ", ".join(dependencies))
+    return agent_id
+
+
+def archive_database(path, at):
+    directory = path.parent / "archive"
+    if not paths.directory(directory):
+        directory.mkdir(mode=0o700)
+    stamp = datetime.fromisoformat(at).strftime("%Y%m%dT%H%M%S%fZ")
+    fd, name = tempfile.mkstemp(dir=directory, prefix=f"ledger-{stamp}-", suffix=".db")
+    os.close(fd)
+    archive = Path(name)
+    try:
+        # The caller holds the home lock and an IMMEDIATE transaction on the source.
+        # VACUUM must run on a separate connection outside that connection's transaction.
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
+            validate_database(source, path)
+            source.execute("VACUUM INTO ?", (str(archive),))
+        with read_database(archive) as snapshot:
+            if [row[0] for row in snapshot.execute("PRAGMA integrity_check")] != ["ok"]:
+                raise LedgerError("archive_failed", f"Integrity check failed for ledger archive {archive}.")
+        with archive.open("r+b") as stream:
+            os.fsync(stream.fileno())
+    except (ValueError, OSError, sqlite3.Error):
+        archive.unlink(missing_ok=True)
+        raise
+    return archive
+
+
+def delete_agent(db, agent_id):
+    db.execute("UPDATE bindings SET is_primary=0 WHERE agent_id=?", (agent_id,))
+    db.execute("DELETE FROM decision_evidence WHERE decision_id IN (SELECT id FROM removal_events)")
+    for table in ("decisions", "transitions", "assessments", "assignments"):
+        db.execute(f"DELETE FROM {table} WHERE event_id IN (SELECT id FROM removal_events)")
+    db.execute("DELETE FROM events WHERE id IN (SELECT id FROM removal_events)")
+    db.execute("DELETE FROM bindings WHERE agent_id=?", (agent_id,))
+    db.execute("DELETE FROM agents WHERE id=?", (agent_id,))
+    if db.execute("PRAGMA foreign_key_check").fetchone():
+        raise LedgerError("invalid_ledger", "Foreign key check failed during agent removal.")
+    through = high_water(db)
+    for row in db.execute("""SELECT id,state,is_primary,owner_excluded,last_verified_at,verified_version,version_changed
+                              FROM bindings ORDER BY id"""):
+        if tuple(row)[1:] != replay(db, row["id"], through):
+            raise LedgerError("invalid_ledger", f"Surviving binding #{row['id']} does not match its replayed history.")
+
+
+def read_report(db, args, command):
+    if command == "show":
+        return config_show(db)
+    if command in ("role_list", "capability_list"):
+        table = "roles" if command == "role_list" else "capabilities"
+        return {table: catalog(db, table)}
+    at = timestamp(now())
+    if command == "matrix":
+        return matrix_report(db, matrix_rows(db, at) if db is not None else [], args)
+    if db is None:
+        report = {"assignments": [], "decisions": [], "missing": True}
+        if command == "log":
+            report.update(assessments=[], transitions=[])
+        return report
+    if command == "open":
+        return open_items(db, at, abbreviate=not (args.json or args.verbose))
+    return history(db, args, at)
+
+
+def publish_matrix(db, matrix, info, rows):
+    previous = matrix.read_bytes() if info else None
+    paths.atomic_file(matrix, render(rows).encode(), 0o600, info)
+    try:
+        db.commit()
+    except sqlite3.Error:
+        if previous is None:
+            matrix.unlink()
+        else:
+            paths.atomic_file(matrix, previous, stat.S_IMODE(info.st_mode), paths.regular(matrix))
+        raise
+
+
+def remove_agent(db, args, at, path, matrix, info):
+    agent_id = prepare_removal(db, args)
+    archive = archive_database(path, at)
+    try:
+        delete_agent(db, agent_id)
+        publish_matrix(db, matrix, info, matrix_rows(db, at))
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        exc.add_note(f"Verified archive: {archive}")
+        raise
+    return {"agent": {k: getattr(args, k) for k in AGENT_KEY}, "archive": str(archive),
+            "reason": redact(args.reason), "actor": args.actor}
+
+
+def write_report(db, args, command, at):
+    if command == "assign":
+        return assign(db, args, at)
+    if command == "assess":
+        return assess(db, args, at)
+    if command == "decide":
+        return decide(db, args, at)
+    if command in ("route", "capabilities"):
+        return config_write(db, args, command, at)
+    if command in ("role_add", "capability_add"):
+        table = "roles" if command == "role_add" else "capabilities"
+        key = "role" if command == "role_add" else "capability"
+        return {key: add_catalog_row(db, table, args)}
+    return {}
+
+
 def run(home, args):
-    validate_args(args)
-    command = args.ledger_command
+    command = getattr(args, "catalog_command", None) or getattr(args, "config_command", None) or args.ledger_command
+    validate_args(args, command)
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
-    if command in ("open", "log") or (command == "matrix" and not args.refresh):
+    if command in ("open", "log", "show", "role_list", "capability_list") or (command == "matrix" and not args.refresh):
         if database_info(path) is None:
-            if command == "log":
-                return {"assignments": [], "assessments": [], "decisions": [], "missing": True}
-            if command == "open":
-                return {"assignments": [], "decisions": [], "missing": True}
-            return matrix_report([], args.role)
+            return read_report(None, args, command)
         with read_database(path) as db:
-            at = timestamp(now())
-            if command == "log":
-                return history(db, args, at)
-            if command == "open":
-                return open_items(db, at, abbreviate=not (args.json or args.verbose))
-            return matrix_report(matrix_rows(db, at), args.role)
+            return read_report(db, args, command)
 
-    if command == "assign" and args.trust_level is None and (args.attempt_id is None or database_info(path) is None):
-        raise UsageError("--trust-level is required for new attempts")
+    require_writer_sqlite()
     with paths.installation_lock(home, timeout=5):
         if not check_database_creation(path):
-            if command in ("assess", "decide"):
-                # Check state against an empty ledger before creating any files in the home.
-                with closing(sqlite3.connect(":memory:")) as empty:
-                    empty.row_factory = sqlite3.Row
-                    empty.executescript(SCHEMA)
-                    operation = assess if command == "assess" else decide
-                    operation(empty, args, timestamp(now()))
+            # Validate against the same fresh schema before publishing a ledger or matrix.
+            with closing(sqlite3.connect(":memory:")) as empty:
+                empty.row_factory = sqlite3.Row
+                empty.executescript(SCHEMA)
+                sync_catalogs(empty)
+                if command == "matrix":
+                    matrix_report(empty, [], args)
+                elif command == "remove-agent":
+                    prepare_removal(empty, args)
+                else:
+                    write_report(empty, copy(args), command, timestamp(now()))
             local.mkdir(parents=True, exist_ok=True)
             paths.atomic_file(path, initial_database(), 0o600, None)
         with closing(sqlite3.connect(path, isolation_level=None)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
-            validate_database(db)
+            validate_database(db, path)
             db.execute("BEGIN IMMEDIATE")
             at = timestamp(now())
-            if command == "assign":
-                return assign(db, args, at)
-            info = paths.regular(matrix)
+            after = high_water(db)
+            sync_catalogs(db)
+            rebuild = command in ("assess", "decide", "matrix", "remove-agent")
+            info = paths.regular(matrix) if rebuild else None
             if info and info.st_nlink != 1:
                 raise ValueError("Expected an independent matrix file")
-            report = {}
-            if command == "assess":
-                report = assess(db, args, at)
-            elif command == "decide":
-                report = decide(db, args, at)
-            rows = matrix_rows(db, at)
-            text = render(rows)
-            previous = matrix.read_bytes() if info else None
-            paths.atomic_file(matrix, text.encode(), 0o600, info)
-            try:
+            if command == "remove-agent":
+                return remove_agent(db, args, at, path, matrix, info)
+            report = write_report(db, args, command, at)
+            check_payloads(db, after)
+            if not rebuild:
                 db.commit()
-            except sqlite3.Error:
-                if previous is None:
-                    matrix.unlink()
-                else:
-                    paths.atomic_file(matrix, previous, stat.S_IMODE(info.st_mode), paths.regular(matrix))
-                raise
+                return report
+            rows = matrix_rows(db, at)
             if command == "matrix":
-                return matrix_report(rows, args.role)
+                report = matrix_report(db, rows, args)
+            publish_matrix(db, matrix, info, rows)
             return report

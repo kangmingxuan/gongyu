@@ -1,0 +1,441 @@
+import io
+import sqlite3
+from contextlib import closing, redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+from gongyu import ledger
+from gongyu.cli import main
+from tests import HostCase
+
+
+class LedgerV2Tests(HostCase):
+    def setUp(self):
+        super().setUp()
+        self.local = self.home / ".agents/local"
+        self.db_path = self.local / "ledger.db"
+
+    def assign(self, task, *flags, code=0):
+        return self.call("ledger", "assign", "--task-id", task, "--attempt-id", task,
+                         "--role", "implementation", "--harness", "codex", "--model", "worker",
+                         "--effort", "default", "--trust-level", "trusted", *flags, code=code)
+
+    def decide(self, action, *flags, code=0):
+        return self.call("ledger", "decide", "--action", action, "--reason", "test decision",
+                         *flags, code=code)
+
+    def assess(self, task, *flags, code=0):
+        return self.call("ledger", "assess", "--attempt-id", task, "--outcome", "pass",
+                         *flags, code=code)
+
+    def remove(self, *flags, code=0):
+        return self.call("ledger", "remove-agent", "--harness", "codex", "--route", "default",
+                         "--model", "worker", "--effort", "default", "--reason", "retired",
+                         *flags, code=code)
+
+    def test_missing_reads_leave_home_untouched(self):
+        before = list(self.home.iterdir())
+        self.assertEqual(len(self.call("ledger", "role", "list")["roles"]), 8)
+        self.assertEqual(len(self.call("config", "capability", "list")["capabilities"]), 5)
+        self.call("config", "show")
+        self.call("ledger", "matrix", "--capability", "browser")
+        self.call("ledger", "open")
+        self.call("ledger", "log")
+        self.assertEqual(list(self.home.iterdir()), before)
+
+    def test_schema_guard_including_apply_with_existing_matrix(self):
+        matrix = self.put(".agents/local/matrix.md", "keep the existing matrix\n")
+        for application, version in ((0x474F4E47, 1), (42, 2), (0x474F4E47, 3)):
+            with self.subTest(application=application, version=version):
+                with closing(sqlite3.connect(self.db_path)) as db:
+                    db.executescript(f"PRAGMA application_id={application}; PRAGMA user_version={version};")
+                before = self.db_path.read_bytes()
+                for flags in (("ledger", "open"), ("config", "show"), ("ledger", "matrix", "--refresh"),
+                              ("config", "route", "--harness", "codex", "--route", "edge")):
+                    error = self.call(*flags, code=1)["error"]
+                    self.assertEqual(error["code"], "unsupported_schema")
+                    self.assertIn(str(self.db_path), error["message"])
+                    self.assertIn("convert", error["message"].lower())
+                    self.assertIn("Upgrade from 0.12", error["hint"])
+                for flags in (("--check",), ()):
+                    issues = self.call("apply", *flags, code=1)["issues"]
+                    self.assertIn("unsupported schema", " ".join(issues))
+                self.assertEqual(self.db_path.read_bytes(), before)
+                self.assertEqual(matrix.read_bytes(), b"keep the existing matrix\n")
+                self.assertFalse((self.home / ".agents/gongyu.json").exists())
+
+    def test_writer_sqlite_floor_keeps_reads_and_refuses_mutations(self):
+        with patch.object(sqlite3, "sqlite_version_info", (3, 26, 0)):
+            self.call("ledger", "role", "list")
+            error = self.assign("one", code=1)["error"]
+            self.assertEqual(error["code"], "unsupported_sqlite")
+            self.assertIn("3.27", error["message"])
+            self.assertIn("3.27", " ".join(self.call("apply", code=1)["issues"]))
+            self.assertEqual(list(self.home.iterdir()), [])
+        self.assign("one")
+        with patch.object(sqlite3, "sqlite_version_info", (3, 26, 0)):
+            self.assertEqual(self.call("ledger", "open")["assignments"][0]["attempt_id"], "one")
+            self.assertEqual(self.assess("one", code=1)["error"]["code"], "unsupported_sqlite")
+        self.assertEqual(self.call("ledger", "open")["assignments"][0]["attempt_id"], "one")
+
+    def test_owner_decision_uses_configured_route_and_requires_effort_to_create(self):
+        self.call("config", "route", "--harness", "codex", "--route", "shared")
+        self.assign("high", "--effort", "high")
+        key = ("--harness", "codex", "--model", "worker", "--role", "implementation", "--actor", "owner")
+        for action in ("retire", "promote-primary"):
+            error = self.decide(action, *key, code=2)["error"]
+            self.assertEqual(error["code"], "invalid_usage")
+            self.assertIn("--effort", error["message"])
+        self.assertEqual(len(self.call("ledger", "matrix")["rows"]), 1)
+        receipt = self.decide("retire", *key, "--effort", "high")
+        self.assertEqual(receipt["binding"]["route"], "shared")
+        self.assertFalse(receipt["binding_created"])
+        self.assertTrue(self.call("ledger", "matrix")["rows"][0]["owner_excluded"])
+        self.assign("default")
+        default = self.decide("retire", *key)
+        self.assertEqual(default["binding"]["effort"], "default")
+        self.assertEqual(default["binding"]["route"], "shared")
+        self.assertFalse(default["binding_created"])
+        created = self.decide("promote-primary", *key, "--model", "new", "--route", "shared", "--effort", "default")
+        self.assertEqual(created["binding"]["route"], "shared")
+        self.assertTrue(created["binding_created"])
+
+    def test_owner_decision_requires_route_to_create_after_default_changes(self):
+        self.call("config", "route", "--harness", "codex", "--route", "old")
+        self.assign("high", "--effort", "high")
+        self.call("config", "route", "--harness", "codex", "--route", "new")
+        key = ("--harness", "codex", "--model", "worker", "--role", "implementation",
+               "--actor", "owner", "--effort", "high")
+        before = self.call("ledger", "matrix")["rows"]
+        error = self.decide("promote-primary", *key, code=2)["error"]
+        self.assertEqual(error["code"], "invalid_usage")
+        self.assertIn("--route", error["message"])
+        self.assertEqual(self.call("ledger", "matrix")["rows"], before)
+        result = self.decide("promote-primary", *key, "--route", "old")
+        self.assertFalse(result["binding_created"])
+        self.assertEqual(result["binding"]["route"], "old")
+        created = self.decide("promote-primary", *key, "--route", "new")
+        self.assertTrue(created["binding_created"])
+        self.assertEqual(created["binding"]["route"], "new")
+
+    def test_failed_new_identity_leaves_no_files_and_normalizes_route(self):
+        flags = ("ledger", "assign", "--task-id", "task", "--role", "implementation", "--trust-level", "trusted",
+                 "--harness", "codex", "--model", "worker")
+        for extra in ((), ("--effort", ""), ("--effort", "unspecified"),
+                      ("--effort", "default", "--role", "implementatio")):
+            self.call(*flags, *extra, code=2)
+            self.assertEqual(list(self.home.iterdir()), [])
+        receipt = self.assign("explicit", "--route", " Shared ")["assignment"]
+        self.assertEqual(receipt["route"], "shared")
+        self.call("config", "route", "--harness", "codex", "--route", " Configured ")
+        self.assertEqual(self.assign("configured")["assignment"]["route"], "configured")
+        self.assertEqual(self.assign("explicit")["assignment"], receipt)
+
+    def test_config_default_exact_replay_and_capability_intersection(self):
+        self.call("config", "route", "--harness", "codex", "--route", "edge")
+        first = self.assign("first")["assignment"]
+        self.assertEqual(first["route"], "edge")
+        self.call("config", "route", "--harness", "codex", "--route", "other")
+        self.assertEqual(self.assign("first")["assignment"], first)
+        self.assertEqual(self.assign("second")["assignment"]["route"], "other")
+        self.call("config", "capabilities", "--harness", "codex", "--set", "browser,image-input")
+        self.assertEqual(len(self.call("ledger", "matrix", "--capability", "browser",
+                                       "--capability", "image-input")["rows"]), 2)
+        self.call("config", "capabilities", "--harness", "codex", "--set", "browser,missing", code=2)
+        self.assertEqual(len(self.call("ledger", "matrix", "--capability", "web-search")["rows"]), 0)
+        self.assertEqual(len(self.call("ledger", "matrix", "--capability", "image-input")["rows"]), 2)
+        self.assertEqual(self.assign("bad", "--role", "implementatio", code=2)["error"]["code"], "unknown_role")
+        self.assign("bad", "--effort", "unspecified", code=2)
+        self.call("ledger", "assign", "--task-id", "bad", "--role", "implementation",
+                  "--harness", "codex", "--model", "worker", "--trust-level", "trusted", code=2)
+
+    def test_pool_and_agent_cooldowns_apply_once_by_scope(self):
+        pool = ("--scope", "pool", "--expires-in", "2h")
+        self.decide("cooldown", *pool, "--route", "default", code=2)
+        self.decide("cooldown", *pool, "--route", "edge", "--harness", "codex", code=2)
+        agent_scope = ("--scope", "agent", "--expires-in", "2h")
+        agent_key = ("--harness", "agy", "--model", "worker", "--route", "default", "--effort", "default")
+        for args in ((*pool, *agent_key), (*pool, "--route", "edge", "--attempt-id", "bad"),
+                     (*agent_scope, *agent_key, "--role", "lead"), (*agent_scope, *agent_key[:-2])):
+            self.decide("cooldown", *args, code=2)
+        default = self.decide("cooldown", *pool, "--route", "default", "--harness", "codex")
+        self.decide("cooldown", *pool, "--route", "edge")
+        for task, harness, route in (("a", "codex", "default"), ("b", "agy", "default"),
+                                     ("c", "codex", "edge"), ("d", "agy", "edge")):
+            self.assign(task, "--harness", harness, "--route", route)
+        agent = self.decide("cooldown", *agent_scope, *agent_key)
+        self.assign("new-role", "--harness", "agy", "--role", "lead")
+        self.assertTrue(all(row["cooldown"] for row in self.call("ledger", "matrix")["rows"]))
+        for subcommand in ("open", "log"):
+            self.assertCountEqual([row["scope"] for row in self.call("ledger", subcommand)["decisions"]],
+                                  ["agent", "pool", "pool"])
+        for record in (default, agent):
+            self.decide("revoke", "--decision-id", record["decision_id"])
+            self.decide("revoke", "--decision-id", record["decision_id"], code=1)
+        self.assertEqual({(r["harness"], r["route"]): r["cooldown"]
+                          for r in self.call("ledger", "matrix")["rows"]},
+                         {(h, r): r == "edge" for h in ("codex", "agy") for r in ("default", "edge")})
+
+    def test_corrections_and_authority(self):
+        self.assign("one")
+        score = self.assess("one", "--assessor", "Independent reviewer")["assessment_id"]
+        self.assign("two")
+        self.assess("two", "--supersedes", score, code=1)
+        self.call("ledger", "assign", "--task-id", "one", "--attempt-id", "different",
+                  "--harness", "codex", "--model", "other", "--effort", "default",
+                  "--role", "implementation", "--trust-level", "trusted")
+        self.assess("different", "--supersedes", score, code=1)
+        retry = ("ledger", "assign", "--task-id", "one", "--harness", "codex", "--model", "worker",
+                 "--effort", "default", "--trust-level", "trusted")
+        self.call(*retry, "--attempt-id", "cross-role", "--role", "lead")
+        self.assess("cross-role", "--supersedes", score, code=1)
+        self.call(*retry, "--attempt-id", "same-binding", "--role", "implementation")
+        replacement = self.assess("same-binding", "--supersedes", score)["assessment_id"]
+        breach = self.assess("one", "--guardrail-breach")["assessment_id"]
+        self.assess("one", "--supersedes", breach, code=1)
+        self.assess("one", "--assessor", " ", code=2)
+        self.decide("approve-grant", "--target", "exact", "--expires-in", "1h", code=2)
+        self.decide("approve-grant", "--actor", "owner", "--target", "*", "--expires-in", "1h", code=2)
+        grant = self.decide("approve-grant", "--actor", "owner", "--target", "exact", "--expires-in", "1h",
+                            "--evidence-ids", f"{breach},{replacement},{breach}")
+        for subcommand in ("open", "log"):
+            self.assertEqual(self.call("ledger", subcommand)["decisions"][0]["evidence_ids"],
+                             [breach, replacement, breach])
+        self.decide("revoke", "--decision-id", breach, code=1)
+        self.decide("revoke", "--decision-id", grant["decision_id"])
+
+    def test_remove_refusals_archive_and_monotonic_event_ids(self):
+        self.assign("one")
+        self.remove(code=2)
+        self.remove("--actor", "owner", code=1)
+        score = self.assess("one")["assessment_id"]
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("INSERT INTO primary_lead VALUES (1,1,'now')")
+        self.remove("--actor", "owner", code=1)
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("DELETE FROM primary_lead")
+        self.decide("promote-primary", "--attempt-id", "one", "--actor", "owner")
+        before = max(row["event_id"] for row in self.call("ledger", "log")["transitions"])
+        archived = self.remove("--actor", "owner")
+        self.assertEqual(self.call("ledger", "matrix")["rows"], [])
+        with closing(sqlite3.connect(archived["archive"])) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("SELECT count(*) FROM assessments WHERE event_id=?", (score,)).fetchone(), (1,))
+        self.assign("new")
+        self.assertGreater(self.call("ledger", "log")["assignments"][0]["event_id"], before)
+
+    def test_removal_lists_surviving_evidence(self):
+        self.assign("one")
+        score = self.assess("one")["assessment_id"]
+        grant = self.decide("approve-grant", "--actor", "owner", "--target", "exact", "--expires-in", "1h",
+                            "--evidence-ids", str(score))
+        error = self.remove("--actor", "owner", code=1)["error"]
+        self.assertIn(str(grant["decision_id"]), error["message"])
+        self.assertIn(str(score), error["message"])
+        self.assertFalse((self.local / "archive").exists())
+
+    def test_schema_constraints_and_payload_totality(self):
+        self.assign("one")
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertEqual(len(tables - {"sqlite_sequence"}), 14)
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO bindings(agent_id,role) VALUES (1,'missing')")
+            db.execute("INSERT INTO harness_settings(harness,updated_at) VALUES ('codex','now')")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO harness_capabilities VALUES ('codex','missing')")
+        write = ledger.write_report
+
+        def orphan(db, *args):
+            report = write(db, *args)
+            db.execute("INSERT INTO events(kind,created_at) VALUES ('decision','now')")
+            return report
+
+        with patch.object(ledger, "write_report", side_effect=orphan):
+            error = self.assign("two", code=1)["error"]
+        self.assertEqual(error["code"], "invalid_ledger")
+        self.assertEqual([a["attempt_id"] for a in self.call("ledger", "open")["assignments"]], ["one"])
+        self.assign("two", "--complexity", "high", code=2)
+        self.assign("two", "--capabilities", "browser", code=2)
+
+    def test_removal_captures_wal_and_keeps_shared_pool(self):
+        self.assign("one")
+        self.assess("one")
+        with closing(sqlite3.connect(self.db_path)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM events").fetchall()
+            binding = self.decide("cooldown", "--attempt-id", "one", "--expires-in", "1h")["decision_id"]
+            revoke = self.decide("revoke", "--decision-id", binding)["decision_id"]
+            pool = self.decide("cooldown", "--scope", "pool", "--route", "default", "--harness", "codex",
+                               "--expires-in", "1h")["decision_id"]
+            report = self.remove("--actor", "owner")
+        with closing(sqlite3.connect(report["archive"])) as snapshot:
+            self.assertEqual([row[0] for row in snapshot.execute("SELECT event_id FROM decisions ORDER BY event_id")],
+                             [binding, revoke, pool])
+        self.assertEqual([row["decision_id"] for row in self.call("ledger", "log")["decisions"]], [pool])
+        self.assign("later")
+        self.assertTrue(self.call("ledger", "matrix")["rows"][0]["cooldown"])
+
+    def test_correction_demotes_without_reviving_primary(self):
+        for attempt in ("one", "two", "three"):
+            self.assign(attempt)
+            score = self.assess(attempt)["assessment_id"]
+        self.decide("promote-primary", "--attempt-id", "three")
+        corrected = self.assess("three", "--outcome", "material_failure", "--supersedes", score)
+        self.assertEqual(corrected["state"], "trial")
+        controls = self.call("ledger", "log")["decisions"]
+        self.assertEqual((controls[0]["action"], controls[0]["actor"]), ("clear-primary", "automatic"))
+        repaired = self.assess("three", "--supersedes", corrected["assessment_id"])
+        self.assertEqual(repaired["state"], "qualified")
+        self.assertFalse(self.call("ledger", "matrix")["rows"][0]["is_primary"])
+
+    def test_canonical_harness_versions_and_sticky_drift(self):
+        for attempt in ("one", "two", "three"):
+            self.assign(attempt, "--harness-version", "codex-cli 0.177.4")
+            self.assess(attempt)
+        self.assign("same", "--harness-version", "0.177.4")
+        self.assertFalse(self.call("ledger", "matrix")["rows"][0]["reverify"])
+        self.assign("drift", "--harness-version", "0.178.0")
+        self.assign("reverted", "--harness-version", "0.177.4")
+        self.assertTrue(self.call("ledger", "matrix")["rows"][0]["reverify"])
+
+    def test_archive_verification_failure_refuses_removal(self):
+        self.assign("one")
+        self.assess("one")
+        before = self.db_path.read_bytes()
+        with patch.object(ledger, "read_database", side_effect=ValueError("snapshot verification failed")):
+            error = self.remove("--actor", "owner", code=1)["error"]
+        self.assertIn("snapshot verification failed", error["message"])
+        self.assertFalse(list((self.local / "archive").glob("*")))
+        self.assertEqual(self.db_path.read_bytes(), before)
+        self.assertEqual(len(self.call("ledger", "matrix")["rows"]), 1)
+
+    def test_failed_removal_publication_reports_verified_archive_and_rolls_back(self):
+        self.assign("one")
+        self.assess("one")
+        matrix = self.local / "matrix.md"
+        before = matrix.read_bytes()
+        with patch("os.replace", side_effect=PermissionError("busy matrix")):
+            error = self.remove("--actor", "owner", code=1)["error"]
+        archive, = (self.local / "archive").glob("*.db")
+        self.assertEqual(error["code"], "io_error")
+        self.assertEqual(error["message"], f"busy matrix\nVerified archive: {archive}")
+        self.assertEqual(matrix.read_bytes(), before)
+        self.assertEqual(len(self.call("ledger", "matrix")["rows"]), 1)
+        with ledger.read_database(archive) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(db.execute("SELECT count(*) FROM agents").fetchone()[0], 1)
+
+    def test_failed_removal_publication_displays_archive_on_separate_terminal_line(self):
+        self.assign("one")
+        self.assess("one")
+        with patch("os.replace", side_effect=PermissionError("busy matrix\nuntrusted detail")), \
+                redirect_stderr(io.StringIO()) as err:
+            code = main(["ledger", "remove-agent", "--home", str(self.home), "--harness", "codex",
+                         "--route", "default", "--model", "worker", "--effort", "default",
+                         "--reason", "retired", "--actor", "owner"])
+        self.assertEqual(code, 1)
+        archive, = (self.local / "archive").glob("*.db")
+        lines = err.getvalue().splitlines()
+        self.assertEqual(lines[0], r"error: busy matrix\nuntrusted detail")
+        self.assertEqual(lines[1], f"Verified archive: {archive}")
+        self.assertTrue(lines[2].startswith("hint: "))
+
+    def test_owner_only_and_active_target_guards(self):
+        grant = ("--target", "exact", "--expires-in", "1h")
+        for extra in ((), ("--actor", "owner", "--target", "*"), ("--actor", "automatic")):
+            self.decide("approve-grant", *grant, *extra, code=2)
+            self.assertEqual(list(self.home.iterdir()), [])
+        self.assign("one")
+        retirement = self.decide("retire", "--attempt-id", "one")["decision_id"]
+        self.assertEqual(self.decide("revoke", "--decision-id", retirement, code=1)["error"]["code"], "inactive_decision")
+        self.decide("cooldown", "--scope", "binding", "--attempt-id", "one", "--expires-in", "1h",
+                    "--role", "implementation", code=2)
+        self.assertFalse(self.call("ledger", "open")["decisions"])
+
+    def test_local_catalog_config_and_filters(self):
+        role_flags = ("--definition", "Local", "--verification", "Review")
+        cap_flags = ("--description", "Read evidence")
+        for cmd, name, builtin, flags in ((("ledger", "role", "add"), "research", "lead", role_flags),
+                                          (("config", "capability", "add"), "evidence", "browser", cap_flags)):
+            self.call(*cmd, name, *flags)
+            for duplicate in (name, builtin):
+                self.assertEqual(self.call(*cmd, duplicate, *flags, code=1)["error"]["code"], "catalog_collision")
+            self.call(*cmd, "invalid name", *flags, code=2)
+            self.call(*cmd, "bad", *flags[:-1], " ", code=2)
+        self.assign("research", "--role", "research")
+        self.assign("other", "--harness", "agy")
+        filters = ("ledger", "matrix", "--capability", "browser", "--capability", "evidence")
+        self.assertFalse(self.call(*filters)["rows"])
+        settings = ("config", "capabilities", "--harness", "codex", "--set")
+        self.call(*settings, "browser,evidence")
+        self.call(*settings, "unknown", code=2)
+        self.assertEqual([row["role"] for row in self.call(*filters, "--refresh")["rows"]], ["research"])
+        matrix = (self.local / "matrix.md").read_text(encoding="utf-8")
+        self.assertIn("agy", matrix)
+        self.assertIn("research", matrix)
+        self.call(*settings, "browser")
+        self.assertFalse(self.call(*filters)["rows"])
+        self.assertEqual(self.call(*settings, "")["settings"]["capabilities"], [])
+        self.call("config", "route", "--harness", "unsupported", "--route", "shared", code=2)
+
+    def test_catalog_collisions_block_new_use_but_keep_open_attempts_closable(self):
+        role_flags = ("--definition", "Local", "--verification", "Review")
+        cap_flags = ("--description", "Local evidence")
+        self.call("ledger", "role", "add", "local-role", *role_flags)
+        self.call("config", "capability", "add", "evidence", *cap_flags)
+        assignment = self.assign("one", "--role", "local-role")["assignment"]
+        self.call("config", "capabilities", "--harness", "codex", "--set", "evidence")
+        roles = dict(ledger.BUILTIN_ROLES, **{"local-role": ("New", "Verify"), "added": ("Added", "Verify")})
+        caps = dict(ledger.BUILTIN_CAPABILITIES, evidence=("Packaged evidence",), newcap=("New capability",))
+        with patch.object(ledger, "BUILTIN_ROLES", roles), patch.object(ledger, "BUILTIN_CAPABILITIES", caps):
+            before = {p.name: p.read_bytes() for p in self.local.iterdir()}
+            existing = {row["name"]: row for row in self.call("ledger", "role", "list")["roles"]}
+            capabilities = {row["name"]: row for row in self.call("config", "capability", "list")["capabilities"]}
+            self.assertEqual({p.name: p.read_bytes() for p in self.local.iterdir()}, before)
+            self.assertTrue(existing["local-role"]["collision"])
+            self.assertEqual(existing["local-role"]["definition"], "Local")
+            self.assertTrue(capabilities["evidence"]["collision"])
+            self.assertEqual(capabilities["evidence"]["description"], "Local evidence")
+            self.assertNotIn("added", existing)
+            self.assertNotIn("newcap", capabilities)
+            for command, name in ((("ledger", "role", "list"), "local-role"),
+                                  (("config", "capability", "list"), "evidence")):
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main([*command, "--home", str(self.home), "--color=never"]), 0)
+                self.assertIn(f"{name} (local, packaged name collision)", out.getvalue())
+            self.assertEqual(self.assign("one", "--role", "local-role")["assignment"], assignment)
+            self.assertEqual(self.assess("one")["state"], "trial")
+            self.assertFalse(self.call("ledger", "open")["assignments"])
+            self.assertEqual(len(self.call("ledger", "matrix", "--refresh", "--capability", "evidence")["rows"]), 1)
+            self.decide("promote-primary", "--actor", "owner", "--harness", "codex",
+                        "--model", "worker", "--role", "local-role")
+            errors = [
+                self.assign("new", "--role", "local-role", code=1)["error"],
+                self.decide("retire", "--actor", "owner", "--harness", "codex", "--model", "other",
+                            "--role", "local-role", "--route", "default", "--effort", "default", code=1)["error"],
+                self.call("config", "capabilities", "--harness", "codex", "--set", "browser,evidence", code=1)["error"],
+                self.call("ledger", "role", "add", "local-role", *role_flags, code=1)["error"],
+                self.call("config", "capability", "add", "evidence", *cap_flags, code=1)["error"],
+            ]
+            self.assertTrue(all(error["code"] == "catalog_collision" for error in errors))
+            self.assertEqual(len(self.call("ledger", "matrix")["rows"]), 1)
+            codex = next(row for row in self.call("config", "show")["harnesses"] if row["harness"] == "codex")
+            self.assertEqual(codex["capabilities"], ["evidence"])
+            self.assertIn("added", {row["name"] for row in self.call("ledger", "role", "list")["roles"]})
+            self.assertIn("newcap", {row["name"] for row in self.call("config", "capability", "list")["capabilities"]})
+
+    def test_catalog_sync_adds_updates_demotes_and_deletes(self):
+        self.assign("one")
+        self.call("config", "capabilities", "--harness", "codex", "--set", "browser")
+        with patch.object(ledger, "BUILTIN_ROLES", {"added": ("Added", "Verify"), "lead": ("Updated", "Review")}), \
+                patch.object(ledger, "BUILTIN_CAPABILITIES", {"added": ("Added",)}):
+            self.call("ledger", "matrix", "--refresh")
+        roles = {row["name"]: row for row in self.call("ledger", "role", "list")["roles"]}
+        self.assertTrue(roles["added"]["builtin"])
+        self.assertEqual(roles["lead"]["definition"], "Updated")
+        self.assertFalse(roles["implementation"]["builtin"])
+        self.assertNotIn("live-ops", roles)
+        capabilities = {row["name"]: row for row in self.call("config", "capability", "list")["capabilities"]}
+        self.assertFalse(capabilities["browser"]["builtin"])
+        self.assertNotIn("web-search", capabilities)

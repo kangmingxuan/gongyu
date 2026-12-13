@@ -58,7 +58,8 @@ class Plan:
             yield
         except ERRORS as exc:
             self.actions.append(Action(group, path, "conflict"))
-            self.issues.append(f"{path}: {exc}")
+            detail = f"{exc} {exc.hint}" if isinstance(exc, ledger.LedgerError) and exc.hint else str(exc)
+            self.issues.append(f"{path}: {detail}")
 
     def file(self, group, path, data, *, preserve=False, role=None, overwrite=True):
         info = paths.regular(path)
@@ -234,7 +235,11 @@ def build(homes, scope, *, update=False, inspect=False):
             database = log.with_name("ledger.db")
             matrix = log.with_name("matrix.md")
             with plan.checking("ledger", database):
-                ledger.check_database_creation(database)
+                if ledger.check_database_creation(database):
+                    with ledger.read_database(database):
+                        pass
+                else:
+                    ledger.require_writer_sqlite()
                 plan.file("ledger", database, None, preserve=True)
             with plan.checking("matrix", matrix):
                 snapshot = ledger.HEADER

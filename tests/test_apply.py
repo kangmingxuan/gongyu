@@ -24,8 +24,9 @@ class ApplyTests(HostCase):
         self.assertIn(overlay.read_bytes().decode().strip(), tomllib.loads(
             (self.home / ".codex/tech-lead.config.toml").read_text(encoding="utf-8"))["developer_instructions"])
         self.put(overlay, OVERLAY)
-        self.call("ledger", "decide", "--role", "review", "--harness", "agy", "--model", "example",
-                  "--action", "promote-primary", "--actor", "owner", "--reason", "owner choice")
+        self.call("ledger", "decide", "--role", "code-review", "--harness", "agy", "--model", "example",
+                  "--action", "promote-primary", "--actor", "owner", "--route", "default", "--effort", "default",
+                  "--reason", "owner choice")
         matrix = local / "matrix.md"
         expected = matrix.read_bytes()
         self.assertIn(b"primary", expected)

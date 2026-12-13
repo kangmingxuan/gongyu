@@ -51,11 +51,53 @@ def output_options(parser, *, verbose=False):
         parser.add_argument("-v", "--verbose", action="store_true", help="Show full paths and individual records.")
 
 
+def ledger_options(parser, *, verbose=False):
+    parser.add_argument("--home", metavar="DIR", help="Use the ledger under DIR/.agents/local (default: user home).")
+    output_options(parser, verbose=verbose)
+
+
+def harness_option(parser, *, required=False):
+    # Redact before normalization so invalid choices retain no case-sensitive credential markers.
+    parser.add_argument("--harness", type=lambda value: ledger.redact(value).strip().lower(),
+                        choices=HARNESSES, required=required, help="Supported agent CLI.")
+
+
+def catalog_parser(subs, prefix, name, fields):
+    group = command(subs, name, f"List or add a {name}.", f"{prefix} {name} list")
+    ops = group.add_subparsers(dest="catalog_command", required=True)
+    listing = command(ops, "list", f"List the {name} catalog.", f"{prefix} {name} list")
+    example = " ".join(f"--{field} 'Example {field}'" for field in fields)
+    add = command(ops, "add", f"Add a local {name}.", f"{prefix} {name} add custom {example}")
+    add.add_argument("name", metavar="NAME", help=f"Local {name} name.")
+    for field in fields:
+        add.add_argument("--" + field, required=True, metavar="TEXT", help=f"Required {field}.")
+    for sub in (listing, add):
+        ledger_options(sub)
+    listing.set_defaults(catalog_command=f"{name}_list")
+    add.set_defaults(catalog_command=f"{name}_add")
+
+
+def config_parser(commands):
+    root = command(commands, "config", "Inspect and edit local harness settings.", "config show")
+    subs = root.add_subparsers(dest="config_command", required=True)
+    show = command(subs, "show", "Show current default routes and capability sets.", "config show")
+    route = command(subs, "route", "Set a default route for new attempts and decision tuples.", "config route --harness codex --route default")
+    caps = command(subs, "capabilities", "Replace a harness capability set.",
+                   "config capabilities --harness codex --set browser,image-input")
+    for sub in (show, route, caps):
+        ledger_options(sub)
+    for sub in (route, caps):
+        harness_option(sub, required=True)
+    route.add_argument("--route", required=True, metavar="ROUTE", help="Route for new attempts.")
+    caps.add_argument("--set", required=True, metavar="LIST", help="Comma-separated capability names. Pass an empty string to clear the set.")
+    catalog_parser(subs, "config", "capability", ("description",))
+
+
 def ledger_parser(commands):
     root = command(commands, "ledger", "Record assignments and manage the local routing matrix.", "ledger matrix")
     subs = root.add_subparsers(dest="ledger_command", required=True)
     assign = command(subs, "assign", "Record an assignment or replay its attempt ID.",
-                     "ledger assign --task-id docs-1 --role reviewer --harness codex --model example --trust-level trusted")
+                     "ledger assign --task-id docs-1 --role code-review --harness codex --model example --effort default --trust-level trusted")
     assess = command(subs, "assess", "Record assessment evidence for an assignment.",
                      "ledger assess --attempt-id ATTEMPT --outcome pass")
     decide = command(subs, "decide", "Select a binding by attempt ID or by harness, model and role with matching route and effort. "
@@ -63,31 +105,29 @@ def ledger_parser(commands):
                      "Grants and cooldowns require exactly one expiry. Revoke by decision ID.",
                      "ledger decide --attempt-id ATTEMPT --action retire --reason 'Repeated failures'",
                      summary="Record a routing decision, grant, or revocation.")
-    matrix = command(subs, "matrix", "Show the routing matrix without writing by default.", "ledger matrix --role reviewer")
+    matrix = command(subs, "matrix", "Show the routing matrix without writing by default.", "ledger matrix --role code-review")
     opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns.", "ledger open -v",
                      summary="Show open attempts, grants, and cooldowns.")
-    log = command(subs, "log", "Read recent assignments, assessments, and decisions.", "ledger log --task-id docs-1")
+    log = command(subs, "log", "Read recent assignments, assessments, decisions, and state transitions.", "ledger log --task-id docs-1")
     for sub in (assign, assess, decide, matrix, opened, log):
-        sub.add_argument("--home", metavar="DIR", help="Use the ledger under DIR/.agents/local (default: user home).")
-        output_options(sub, verbose=sub in (matrix, opened, log))
+        ledger_options(sub, verbose=sub in (matrix, opened, log))
     attempt_help = f"Exact attempt ID or a unique prefix of at least {ledger.MIN_PREFIX} characters."
     for sub in (assign, decide):
         sub.add_argument("--attempt-id", help="Create or replay this ID (default: generate one)." if sub is assign
                          else attempt_help)
         sub.add_argument("--role", required=sub is assign, help="Role in the agent binding.")
-        # Redact before normalization so invalid choices retain no case-sensitive credential markers.
-        sub.add_argument("--harness", type=lambda value: ledger.redact(value).strip().lower(), choices=HARNESSES,
-                         required=sub is assign, help="CLI in the agent binding.")
+        harness_option(sub, required=sub is assign)
         sub.add_argument("--model", required=sub is assign, help="Exact model ID in the agent binding.")
-        sub.add_argument("--route", help="Provider route (default: default or the attempt's route).")
-        sub.add_argument("--effort", help="Reasoning effort (default: empty or the attempt's effort).")
+        sub.add_argument("--route", help="Provider route. New attempts use the configured route if omitted. Exact replays keep the recorded route." if sub is assign
+                         else "Provider route. Required to create a binding. Omit to look up a binding on the configured route.")
+        sub.add_argument("--effort", help="Required for a new attempt. Use default for the harness default." if sub is assign
+                         else "Reasoning effort. Required to create a binding. Omit to match an existing default-effort binding.")
     assign.add_argument("--task-id", required=True, help="Required task identifier, shared across retries.")
-    assign.add_argument("--complexity", choices=("low", "med", "high"), default="med", help="Task complexity (default: med).")
     assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"),
                         help="Assignment mode (default: primary).")
     assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"),
                         help="Required for new attempts. Omit on exact replay to keep the stored level.")
-    for name, help_text in (("harness-version", "Observed CLI version."), ("capabilities", "Required capabilities."),
+    for name, help_text in (("harness-version", "Observed CLI version."),
                             ("brief", "Assignment brief reference."), ("reason", "Reason for this assignment."),
                             ("terminal-id", "Worker terminal ID."), ("worktree", "Worker checkout path.")):
         assign.add_argument("--" + name, default="", help=help_text)
@@ -115,11 +155,25 @@ def ledger_parser(commands):
                         help="Positive whole minutes, hours or days for a grant or cooldown (30m, 2h, 7d).")
     decide.add_argument("--evidence-ids", help="Comma-separated assessment IDs supporting the decision.")
     matrix.add_argument("--role", help="Filter output to one role (default: all roles).")
+    matrix.add_argument("--capability", action="append", metavar="NAME",
+                        help="Require a harness capability. Repeat to require all listed capabilities.")
     matrix.add_argument("--refresh", action="store_true", help="Rewrite the full matrix.md before filtering output.")
     log.add_argument("--task-id", help="Filter events by exact task ID.")
     log.add_argument("--attempt-id", help=attempt_help)
     log.add_argument("--role", help="Filter events by role.")
     log.add_argument("--limit", type=int, default=20, metavar="N", help="Show the latest N events (positive, default: 20).")
+
+    decide.add_argument("--scope", choices=("binding", "agent", "pool"), help="Cooldown scope (default: binding).")
+    catalog_parser(subs, "ledger", "role", ("definition", "verification"))
+    remove = command(subs, "remove-agent", "Archive and delete an agent and its owned routing history.",
+                     "ledger remove-agent --harness codex --route default --model example --effort default "
+                     "--actor owner --reason 'Model withdrawn'")
+    ledger_options(remove)
+    harness_option(remove, required=True)
+    for name in ("route", "model", "effort"):
+        remove.add_argument("--" + name, required=True, help=f"Exact agent {name}.")
+    remove.add_argument("--actor", required=True, choices=("owner",), help="Removal requires owner authorization.")
+    remove.add_argument("--reason", required=True, help="Reason for removal.")
 
 
 def make_parser():
@@ -154,11 +208,12 @@ def make_parser():
     show.add_argument("asset", metavar="ASSET", nargs="?", help="Exact asset ID or unique short name (omit to list assets).")
     show.add_argument("--raw", action="store_true", help="Write the original asset bytes even on a terminal.")
     ledger_parser(commands)
+    config_parser(commands)
     return parser
 
 
 def run(args):
-    if args.command == "ledger":
+    if args.command in ("ledger", "config"):
         raw = str(Path.home()) if args.home is None else args.home
         try:
             home = absolute(raw, tilde=Path.home() if Path(raw).parts[:1] == ("~",) else None)
@@ -215,6 +270,15 @@ def run(args):
                   "overlay": {"path": str(homes.overlay), "status": overlay_status}}
 
 
+def exception_details(exc, command, *, json_output):
+    parts = (str(exc), *getattr(exc, "__notes__", ()))
+    if json_output:
+        parts = ("\n".join(parts),)
+    if command in ("ledger", "config"):
+        parts = tuple(map(ledger.redact, parts))
+    return parts[0], parts[1:]
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     for stream in (sys.stdout, sys.stderr):
@@ -230,20 +294,27 @@ def main(argv=None):
         return 0
     cmd = argv[0] if argv[0] in parser.commands else None
     selected = parser.commands.get(cmd, parser)
-    if argv == ["ledger"]:
+    topic = []
+    if cmd is not None:
+        for token in argv[1:]:
+            if token not in selected.commands:
+                break
+            topic.append(token)
+            selected = selected.commands[token]
+    if cmd in ("ledger", "config") and selected.commands and len(argv) == len(topic) + 1:
         selected.print_help()
         return 0
-    subcommand = argv[1] if cmd == "ledger" and argv[1] in selected.commands else None
-    if subcommand:
-        selected = selected.commands[subcommand]
+    subcommand = " ".join(topic)
     suggestions = []
     json_output = False
     fallback_dry_run = False
     args = None
+    error_hint = None
+    error_notes = ()
     try:
         args = parser.parse_args(argv)
         if args.command is None:
-            raise UsageError("Select doctor, apply, uninstall, show, or ledger")
+            raise UsageError("Select doctor, apply, uninstall, show, ledger, or config")
         json_output = args.json
         cmd = args.command
         code, data = run(args)
@@ -271,11 +342,25 @@ def main(argv=None):
         elif isinstance(exc, assets.UnknownAsset):
             suggestions = exc.suggestions
         message = str(exc)
-        if cmd == "ledger":
+        if cmd in ("ledger", "config"):
             message = ledger.redact(message)
+        error_code = "unknown_asset" if isinstance(exc, assets.UnknownAsset) else "invalid_usage"
         code, data = 2, {"error": message}
+    except ledger.LedgerError as exc:
+        code = 2 if exc.code in ("unknown_role", "unknown_capability") else 1
+        error_code = exc.code
+        message, error_notes = exception_details(exc, cmd, json_output=json_output)
+        data = {"error": message}
+        error_hint = exc.hint
     except (OSError, ValueError, RuntimeError, OverflowError, sqlite3.Error) as exc:
-        code, data = 1, {"error": str(exc)}
+        if isinstance(exc, sqlite3.Error):
+            error_code = "database_error"
+        elif isinstance(exc, OSError):
+            error_code = "io_error"
+        else:
+            error_code = "operation_failed"
+        message, error_notes = exception_details(exc, cmd, json_output=json_output)
+        code, data = 1, {"error": message}
     if subcommand:
         data["subcommand"] = subcommand
     advice = guidance(args, data, cmd)
@@ -286,7 +371,11 @@ def main(argv=None):
         data = {**data, "actions": [], "issues": [data["error"]], "summary": {
             "mode": "dry-run" if dry_run else "uninstall", "planned_removals": 0,
         }}
-    report = {"schema_version": 1, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
+    if "error" in data:
+        hint = error_hint or advice["hint"]
+        del advice["hint"]
+        data["error"] = {"code": error_code, "message": data["error"], "hint": hint}
+    report = {"schema_version": 2, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
     if json_output:
         output = json.dumps(report, ensure_ascii=True, indent=2) + "\n"
         if hasattr(sys.stdout, "buffer"):
@@ -296,7 +385,7 @@ def main(argv=None):
     else:
         from . import ui
         if "error" in report:
-            ui.error(report["error"], report["hint"])
+            ui.error(report["error"]["message"], report["error"]["hint"], notes=error_notes)
         else:
             ui.render(args, report, sys.stdout)
     return code

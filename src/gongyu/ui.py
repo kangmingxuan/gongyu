@@ -31,7 +31,7 @@ STATUS_LABELS = {
 }
 OVERLAY_LABELS = {
     "ok": "ok", "missing": "not created yet", "unverified": "unverified",
-    "unresolved-placeholders": "needs edits", "incomplete-bindings": "invalid Primary Tech Lead",
+    "unresolved-placeholders": "needs edits", "invalid-sections": "invalid sections",
 }
 
 
@@ -240,7 +240,7 @@ def overlay_problems(view, args, problems):
     for problem in problems:
         line = problem["line"]
         reason = problem["reason"]
-        if line in placeholders:
+        if reason.startswith(STARTER_PLACEHOLDER_REASON):
             if line in shown:
                 continue
             reason = ", ".join(placeholders[line])
@@ -278,9 +278,8 @@ def doctor(view, args, report):
         grid.append(("Session", session_text))
     grid.append(("Local config", view.text(f"{OVERLAY_LABELS[overlay['status']]}  {overlay_path}",
                                            GREEN if overlay["status"] == "ok" else YELLOW)))
-    if "primary" in overlay:
-        primary = overlay["primary"]
-        grid.append(("Primary Tech Lead", " / ".join((primary["harness"], primary["model"], primary["effort"] or "-"))))
+    primary = report["primary_lead"]
+    grid.append(("Primary Tech Lead", binding(primary) if primary else "unset"))
     grid.extend((("Routing history", view.text(history, RED if invalid_ledger else "")),
                  ("CLIs", f"{ready}/{len(selected)} selected ready ({', '.join(selected) or 'none'})")))
     for name, info in report["clis"].items():
@@ -305,10 +304,23 @@ def doctor(view, args, report):
     if overlay["problems"]:
         blocks.append(view.text("Local config problems", "bold yellow"))
         blocks.extend(overlay_problems(view, args, overlay["problems"]))
+    if "primary_lead_problem" in report:
+        blocks.append(view.text(report["primary_lead_problem"], "bold yellow"))
+    for warning in overlay["warnings"]:
+        blocks.append(view.text("Warning: " + warning, "bold yellow"))
+    if overlay["deviations"]:
+        blocks.append(view.text("Owner-Approved Deviations", "bold cyan"))
+        for entry in overlay["deviations"]:
+            blocks.append(view.text(f"line {entry['line']}: {entry['text']}"))
     table = action_table(view, args, report["actions"], fold_creates=state == "fresh")
     if table is not None:
         blocks.extend((view.text("Static checks", "bold cyan"), table))
-    blocks.extend(legacy_manuals(view, args, report))
+    if report["legacy_suggestions"]:
+        blocks.append(view.text("Legacy artifacts left untouched for owner review and optional cleanup.", "bold cyan"))
+        for item in report["legacy_suggestions"]:
+            suffix = f":{item['line']}" if "line" in item else ""
+            blocks.append(view.text(display_path(item["path"], args) + suffix))
+            blocks.append(view.text("Suggested command: " + item["command"]))
     view.panel(f"gongyu doctor v{__version__}", blocks, STYLES[state])
     if invalid_ledger:
         view.line("Warning: Routing history could not be verified.", "bold yellow")
@@ -596,11 +608,11 @@ def changes(view, args, report):
     warning = False
     if applying:
         overlay = report["overlay"]
-        if overlay["status"] in ("unresolved-placeholders", "incomplete-bindings"):
+        if overlay["status"] in ("unresolved-placeholders", "invalid-sections"):
             warning = True
             path = display_path(overlay["path"], args)
-            detail = ("unresolved bindings" if overlay["status"] == "unresolved-placeholders"
-                      else "an invalid Primary Tech Lead binding")
+            detail = ("unresolved placeholders" if overlay["status"] == "unresolved-placeholders"
+                      else "invalid overlay sections")
             roles_written = not (preview or failed) and any(
                 a["group"] == "role" and a["status"] in ("create", "update") for a in actions)
             lead = "Roles written, but " if roles_written else ""
@@ -664,11 +676,14 @@ def render(args, report, stream):
     elif args.command == "show":
         catalog(view, report)
     elif args.command == "config":
+        if "primary_lead" in report:
+            primary = report["primary_lead"]
+            view.line("Primary Tech Lead: " + (binding(primary) if primary else "unset"))
         if "capabilities" in report:
             catalog_rows(view, report["capabilities"])
         elif "capability" in report:
             catalog_rows(view, [report["capability"]])
-        else:
+        elif "harnesses" in report or "settings" in report:
             harness_rows(view, report["harnesses"] if "harnesses" in report else [report["settings"]])
     elif args.ledger_command == "role":
         catalog_rows(view, report["roles"] if "roles" in report else [report["role"]])

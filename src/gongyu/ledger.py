@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import paths
 from .guidance import follow
-from .scope import HARNESSES, UsageError
+from .scope import HARNESSES, UsageError, saved_record
 from .text import printable
 
 
@@ -236,6 +236,7 @@ EVENTS = {"assignment": "assignments", "assessment": "assessments", "transition"
 def diagnostics(local):
     path = local / "ledger.db"
     result = dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0, active_decisions=0)
+    lead = None
     try:
         result["exists"] = paths.regular(path) is not None
         matrix = paths.regular(local / "matrix.md")
@@ -250,10 +251,12 @@ def diagnostics(local):
                 check = db.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":
                     raise ValueError(check)
+                lead = primary_lead(db)
                 result["valid"] = True
     except (OSError, sqlite3.Error, ValueError) as exc:
         result.update(valid=False, open_attempts=0, active_decisions=0, error=str(exc).split("\n", 1)[0][:256])
-    return result
+        lead = None
+    return result, lead
 
 
 def insert(db, table, values):
@@ -800,6 +803,20 @@ def validate_args(args, command):
         raise UsageError("--limit requires a positive 64-bit integer")
     elif command in ("role_add", "capability_add") and not re.fullmatch(r"[a-z][a-z0-9-]*", args.name):
         raise UsageError("Catalog names must start with a lowercase letter and use lowercase letters, digits or hyphens")
+    elif command == "lead":
+        if args.actor != "owner":
+            raise UsageError("config lead requires --actor owner")
+        present = [getattr(args, field) is not None for field in AGENT_KEY]
+        if args.clear and any(present):
+            raise UsageError("--clear cannot be combined with --harness, --route, --model, or --effort")
+        if not args.clear:
+            if not all(present):
+                raise UsageError("Set the lead with --harness, --route, --model, and --effort")
+            if not launchable_lead(args.model, args.effort):
+                raise UsageError("Use a launchable model and effort without shell metacharacters or a leading hyphen")
+            if not lead_identifier(args.route):
+                raise UsageError("--route must use the same identifier format as --model without shell metacharacters "
+                                 "or a leading hyphen")
     elif command == "remove-agent":
         if args.actor != "owner":
             raise UsageError("remove-agent requires --actor owner")
@@ -812,13 +829,42 @@ def default_route(db, harness):
     return row[0] if row else "default"
 
 
+def lead_identifier(value):
+    return not value.startswith("-") and re.fullmatch(r"[\w./:@+-]+(?: [\w./:@+-]+)*", value) is not None
+
+
+def launchable_lead(model, effort):
+    return (lead_identifier(model) and not effort.startswith("-")
+            and re.fullmatch(r"[A-Za-z0-9_.-]+", effort) is not None)
+
+
+def primary_lead(db):
+    if db is None:
+        return None
+    row = db.execute("""SELECT a.harness, a.route, a.model, a.effort
+                        FROM primary_lead p JOIN agents a ON a.id=p.agent_id WHERE p.id=1""").fetchone()
+    return dict(row) if row else None
+
+
+def write_lead(db, args, at):
+    if args.clear:
+        db.execute("DELETE FROM primary_lead WHERE id=1")
+    else:
+        agent = agent_for(db, args, create=True)
+        db.execute("""INSERT INTO primary_lead (id, agent_id, updated_at) VALUES (1, ?, ?)
+                      ON CONFLICT (id) DO UPDATE SET agent_id=excluded.agent_id, updated_at=excluded.updated_at""",
+                   (agent["id"], at))
+    return {"primary_lead": primary_lead(db)}
+
+
 def config_show(db):
     routes, capabilities = {}, {}
     if db is not None:
         routes = {row["harness"]: row["default_route"] for row in db.execute("SELECT * FROM harness_settings")}
         for row in db.execute("SELECT * FROM harness_capabilities ORDER BY capability"):
             capabilities.setdefault(row["harness"], []).append(row["capability"])
-    return {"harnesses": [{"harness": harness, "default_route": routes.get(harness, "default"),
+    return {"primary_lead": primary_lead(db),
+            "harnesses": [{"harness": harness, "default_route": routes.get(harness, "default"),
                            "capabilities": capabilities.get(harness, [])} for harness in HARNESSES]}
 
 
@@ -986,6 +1032,8 @@ def write_report(db, args, command, at):
         return assess(db, args, at)
     if command == "decide":
         return decide(db, args, at)
+    if command == "lead":
+        return write_lead(db, args, at)
     if command in ("route", "capabilities"):
         return config_write(db, args, command, at)
     if command in ("role_add", "capability_add"):
@@ -1006,8 +1054,16 @@ def run(home, args):
         with read_database(path) as db:
             return read_report(db, args, command)
 
-    require_writer_sqlite()
     with paths.installation_lock(home, timeout=5):
+        if command == "lead":
+            if args.clear and database_info(path) is None:
+                return {"primary_lead": None}
+            if not args.clear:
+                receipt = saved_record(home / ".agents/gongyu.json")
+                if receipt is None or args.harness not in receipt["harnesses"]:
+                    raise LedgerError("invalid_state", f"Primary Tech Lead harness {args.harness} is not selected in the installation receipt.",
+                                      "Run gongyu apply to select the harness, then retry gongyu config lead.")
+        require_writer_sqlite()
         if not check_database_creation(path):
             # Validate against the same fresh schema before publishing a ledger or matrix.
             with closing(sqlite3.connect(":memory:")) as empty:

@@ -1,6 +1,6 @@
 {
   "doctor": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 0,
@@ -15,11 +15,16 @@
       }
     },
     "legacy_manuals": [],
+    "legacy_suggestions": [],
     "overlay": {
-      "path": "<home>/.agents/local/tech-lead.md",
       "status": "missing",
-      "problems": []
+      "problems": [],
+      "warnings": [],
+      "deviations": [],
+      "path": "<home>/.agents/local/tech-lead.md"
     },
+    "primary_lead": null,
+    "primary_lead_problem": "Primary Tech Lead is unset.",
     "ledger": {
       "exists": false,
       "valid": false,
@@ -36,7 +41,7 @@
     }
   },
   "doctor strict": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 1,
@@ -51,11 +56,16 @@
       }
     },
     "legacy_manuals": [],
+    "legacy_suggestions": [],
     "overlay": {
-      "path": "<home>/.agents/local/tech-lead.md",
       "status": "missing",
-      "problems": []
+      "problems": [],
+      "warnings": [],
+      "deviations": [],
+      "path": "<home>/.agents/local/tech-lead.md"
     },
+    "primary_lead": null,
+    "primary_lead_problem": "Primary Tech Lead is unset.",
     "ledger": {
       "exists": false,
       "valid": false,
@@ -72,7 +82,7 @@
     }
   },
   "apply check": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "apply",
     "version": "<release>",
     "exit_code": 1,
@@ -89,7 +99,7 @@
     "issues": [],
     "summary": {
       "mode": "check",
-      "planned_writes": 9
+      "planned_writes": 8
     },
     "legacy_manuals": [],
     "overlay": {
@@ -98,7 +108,7 @@
     }
   },
   "show list": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "show",
     "version": "<release>",
     "exit_code": 0,
@@ -137,7 +147,7 @@
       },
       {
         "id": "roles/local-tech-lead.md.template",
-        "description": "Starter for machine-local bindings."
+        "description": "Starter for machine-local Tech Lead prose."
       },
       {
         "id": "skills/dispatch-brief/SKILL.md",
@@ -171,14 +181,14 @@
     "next": "gongyu show docs/setup.md"
   },
   "show asset": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "show",
     "version": "<release>",
     "exit_code": 0,
     "id": "docs/json.md"
   },
   "show error": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "show",
     "version": "<release>",
     "exit_code": 2,
@@ -189,7 +199,7 @@
     }
   },
   "uninstall": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "uninstall",
     "version": "<release>",
     "exit_code": 0,
@@ -200,7 +210,7 @@
     }
   },
   "uninstall error": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "uninstall",
     "version": "<release>",
     "exit_code": 2,
@@ -219,7 +229,7 @@
     }
   },
   "ledger open missing": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -230,7 +240,7 @@
     "next": "No ledger exists yet. Run gongyu ledger assign --help --home <home>"
   },
   "ledger log missing": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -243,7 +253,7 @@
     "next": "No ledger exists yet. Run gongyu ledger assign --help --home <home>"
   },
   "ledger role list": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -301,7 +311,7 @@
     "next": "gongyu ledger matrix --home <home>"
   },
   "config capability list": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
@@ -336,10 +346,11 @@
     "next": "gongyu config show --home <home>"
   },
   "config show": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
+    "primary_lead": null,
     "harnesses": [
       {
         "harness": "claude",
@@ -366,7 +377,7 @@
     "next": "gongyu config show --home <home>"
   },
   "apply": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -383,7 +394,7 @@
     "issues": [],
     "summary": {
       "mode": "apply",
-      "planned_writes": 9
+      "planned_writes": 8
     },
     "legacy_manuals": [],
     "overlay": {
@@ -391,8 +402,293 @@
       "status": "unresolved-placeholders"
     }
   },
+  "config lead refusal": {
+    "schema_version": 3,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 2,
+    "error": {
+      "code": "invalid_usage",
+      "message": "config lead requires --actor owner",
+      "hint": "Run 'gongyu config lead --help'."
+    },
+    "subcommand": "lead"
+  },
+  "config lead set": {
+    "schema_version": 3,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 0,
+    "primary_lead": {
+      "harness": "codex",
+      "route": "default",
+      "model": "example",
+      "effort": "high"
+    },
+    "subcommand": "lead",
+    "next": "gongyu config show --home <home>"
+  },
+  "config show with lead": {
+    "schema_version": 3,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 0,
+    "primary_lead": {
+      "harness": "codex",
+      "route": "default",
+      "model": "example",
+      "effort": "high"
+    },
+    "harnesses": [
+      {
+        "harness": "claude",
+        "default_route": "default",
+        "capabilities": []
+      },
+      {
+        "harness": "agy",
+        "default_route": "default",
+        "capabilities": []
+      },
+      {
+        "harness": "codex",
+        "default_route": "default",
+        "capabilities": []
+      },
+      {
+        "harness": "copilot",
+        "default_route": "default",
+        "capabilities": []
+      }
+    ],
+    "subcommand": "show",
+    "next": "gongyu config show --home <home>"
+  },
+  "doctor strict legacy overlay": {
+    "schema_version": 3,
+    "command": "doctor",
+    "version": "<release>",
+    "exit_code": 1,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "persisted",
+        "runtime": "persisted"
+      }
+    },
+    "legacy_manuals": [],
+    "legacy_suggestions": [
+      {
+        "path": "<home>/.agents/local/tech-lead.md",
+        "line": 1,
+        "command": "gongyu config lead --help"
+      }
+    ],
+    "overlay": {
+      "status": "invalid-sections",
+      "problems": [
+        {
+          "line": 1,
+          "text": "## Active Matrix",
+          "reason": "Legacy H2 section 'Active Matrix'. Set the Primary Tech Lead with gongyu config lead. Query qualification with gongyu ledger matrix. Keep narrowing prose. Move widenings into Owner-Approved Deviations.",
+          "migration_command": "gongyu config lead --help"
+        }
+      ],
+      "warnings": [],
+      "deviations": [],
+      "path": "<home>/.agents/local/tech-lead.md"
+    },
+    "primary_lead": {
+      "harness": "codex",
+      "route": "default",
+      "model": "example",
+      "effort": "high"
+    },
+    "ledger": {
+      "exists": true,
+      "valid": true,
+      "open_attempts": 0,
+      "matrix_bytes": 108,
+      "active_decisions": 0
+    },
+    "shadows": [],
+    "herdr": null,
+    "issues": [],
+    "summary": {
+      "state": "needs-onboarding",
+      "converged": false
+    }
+  },
+  "doctor strict ready": {
+    "schema_version": 3,
+    "command": "doctor",
+    "version": "<release>",
+    "exit_code": 0,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "persisted",
+        "runtime": "persisted"
+      }
+    },
+    "legacy_manuals": [],
+    "legacy_suggestions": [],
+    "overlay": {
+      "status": "ok",
+      "problems": [],
+      "warnings": [],
+      "deviations": [
+        {
+          "line": 2,
+          "text": "### Decision"
+        },
+        {
+          "line": 3,
+          "text": "- Scope and date."
+        }
+      ],
+      "path": "<home>/.agents/local/tech-lead.md"
+    },
+    "primary_lead": {
+      "harness": "codex",
+      "route": "default",
+      "model": "example",
+      "effort": "high"
+    },
+    "ledger": {
+      "exists": true,
+      "valid": true,
+      "open_attempts": 0,
+      "matrix_bytes": 108,
+      "active_decisions": 0
+    },
+    "shadows": [],
+    "herdr": null,
+    "issues": [],
+    "summary": {
+      "state": "converged",
+      "converged": true
+    }
+  },
+  "doctor strict overlay warnings": {
+    "schema_version": 3,
+    "command": "doctor",
+    "version": "<release>",
+    "exit_code": 0,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "persisted",
+        "runtime": "persisted"
+      }
+    },
+    "legacy_manuals": [],
+    "legacy_suggestions": [],
+    "overlay": {
+      "status": "ok",
+      "problems": [],
+      "warnings": [
+        "Owner-Approved Deviations line 7 is outside an H3 or bullet entry. Record each approved deviation with its date and scope.",
+        "Restate the legacy Delegation override as an explicit sentence under Herdr Templates & Delegation."
+      ],
+      "deviations": [
+        {
+          "line": 5,
+          "text": "- 2026-01-01 scope A."
+        }
+      ],
+      "path": "<home>/.agents/local/tech-lead.md"
+    },
+    "primary_lead": {
+      "harness": "codex",
+      "route": "default",
+      "model": "example",
+      "effort": "high"
+    },
+    "ledger": {
+      "exists": true,
+      "valid": true,
+      "open_attempts": 0,
+      "matrix_bytes": 108,
+      "active_decisions": 0
+    },
+    "shadows": [],
+    "herdr": null,
+    "issues": [],
+    "summary": {
+      "state": "converged",
+      "converged": true
+    }
+  },
+  "config lead clear": {
+    "schema_version": 3,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 0,
+    "primary_lead": null,
+    "subcommand": "lead",
+    "next": "gongyu config show --home <home>"
+  },
+  "doctor strict unset lead": {
+    "schema_version": 3,
+    "command": "doctor",
+    "version": "<release>",
+    "exit_code": 1,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "persisted",
+        "runtime": "persisted"
+      }
+    },
+    "legacy_manuals": [],
+    "legacy_suggestions": [],
+    "overlay": {
+      "status": "ok",
+      "problems": [],
+      "warnings": [
+        "Owner-Approved Deviations line 7 is outside an H3 or bullet entry. Record each approved deviation with its date and scope.",
+        "Restate the legacy Delegation override as an explicit sentence under Herdr Templates & Delegation."
+      ],
+      "deviations": [
+        {
+          "line": 5,
+          "text": "- 2026-01-01 scope A."
+        }
+      ],
+      "path": "<home>/.agents/local/tech-lead.md"
+    },
+    "primary_lead": null,
+    "primary_lead_problem": "Primary Tech Lead is unset.",
+    "ledger": {
+      "exists": true,
+      "valid": true,
+      "open_attempts": 0,
+      "matrix_bytes": 108,
+      "active_decisions": 0
+    },
+    "shadows": [],
+    "herdr": null,
+    "issues": [],
+    "summary": {
+      "state": "needs-onboarding",
+      "converged": false
+    }
+  },
   "ledger role add": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -406,7 +702,7 @@
     "next": "gongyu ledger role list --home <home>"
   },
   "config capability add": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
@@ -419,7 +715,7 @@
     "next": "gongyu config capability list --home <home>"
   },
   "config route": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
@@ -432,7 +728,7 @@
     "next": "gongyu config show --home <home>"
   },
   "config capabilities": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
@@ -447,7 +743,7 @@
     "next": "gongyu config show --home <home>"
   },
   "ledger assign": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -472,7 +768,7 @@
     "next": "gongyu ledger assess --attempt-id attempt --outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home <home>"
   },
   "ledger assign error": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 2,
@@ -484,7 +780,7 @@
     "subcommand": "assign"
   },
   "ledger open": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -511,7 +807,7 @@
     "next": "gongyu ledger assess --help --home <home>"
   },
   "ledger remove-agent error": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 1,
@@ -523,7 +819,7 @@
     "subcommand": "remove-agent"
   },
   "ledger assess": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -534,7 +830,7 @@
     "next": "gongyu ledger matrix --home <home>"
   },
   "ledger decide": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -554,7 +850,7 @@
     "next": "gongyu ledger open --home <home>"
   },
   "ledger matrix": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -579,7 +875,7 @@
     "next": "gongyu ledger open --home <home>"
   },
   "ledger log": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -654,7 +950,7 @@
     "next": "gongyu ledger open --home <home>"
   },
   "ledger remove-agent": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -671,7 +967,7 @@
     "next": "gongyu ledger matrix --home <home>"
   },
   "config nested error": {
-    "schema_version": 2,
+    "schema_version": 3,
     "command": "config",
     "version": "<release>",
     "exit_code": 2,

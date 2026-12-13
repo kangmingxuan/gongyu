@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import sqlite3
 import stat
 import subprocess
@@ -96,6 +95,7 @@ class Plan:
     def boundaries(self):
         homes = self.homes
         protected = homes.globals() + homes.shadows(self.scope.harnesses)
+        protected.append(homes.agents / "local/dispatch-log.md")
         if not any(a.group == "overlay" and a.pending for a in self.actions):
             protected.append(homes.overlay)
         protected.extend(p for key, p in homes.roles().items() if key not in self.scope.harnesses)
@@ -122,20 +122,6 @@ class Plan:
                 raise ValueError("Cannot create a skill directory symlink")
 
 
-def starter_overlay(harnesses):
-    lines = assets.read("roles/local-tech-lead.md.template").decode().splitlines(keepends=True)
-    result = []
-    filter_harness_rows = False
-    for line in lines:
-        if re.match(r"^#{1,2}\s", line):
-            filter_harness_rows = line.strip() in ("## Harnesses & Capabilities", "## Active Matrix")
-        if filter_harness_rows and (row := re.match(r"^\s*\|\s*`?([a-z]+)`?\s*[|·]", line)):
-            if row[1] in HARNESSES and row[1] not in harnesses:
-                continue
-        result.append(line)
-    return "".join(result)
-
-
 def load_overlay(homes):
     path = homes.overlay
     paths.ancestors(path)
@@ -155,7 +141,7 @@ def load_overlay(homes):
     managed = [homes.agents / rel for rel in CORE] + list(homes.roles().values())
     if paths.identity(path) in {paths.identity(p) for p in managed}:
         raise ValueError("The local overlay references a managed file")
-    text = data.decode("utf-8").replace("\r\n", "\n")
+    text = data.decode("utf-8")
     if text.startswith("\ufeff"):
         raise ValueError("Save the local overlay as UTF-8 without a BOM")
     return text
@@ -219,21 +205,19 @@ def build(homes, scope, *, update=False, inspect=False):
             data = policy if asset == "roles/tech-lead.md" else assets.read(asset)
             with plan.checking("core", homes.agents / rel):
                 plan.file("core", homes.agents / rel, data, overwrite=update or inspect)
-        runs = homes.agents / "local/runs"
+        local = homes.overlay.parent
+        runs = local / "runs"
         with plan.checking("directory", runs):
             plan.actions.append(Action("directory", runs, "ok" if paths.directory(runs) else "create"))
-        log = homes.agents / "local/dispatch-log.md"
-        with plan.checking("scaffold", log):
-            plan.file("scaffold", log, b"# Local Dispatch Log\n", preserve=True)
         with plan.checking("overlay", homes.overlay):
             plan.overlay = load_overlay(homes)
             plan.overlay_checked = True
             if plan.overlay is None and not inspect:
-                plan.overlay = starter_overlay(scope.harnesses)
+                plan.overlay = assets.read("roles/local-tech-lead.md.template").decode("utf-8")
                 plan.file("overlay", homes.overlay, plan.overlay.encode(), preserve=True)
         if not inspect:
-            database = log.with_name("ledger.db")
-            matrix = log.with_name("matrix.md")
+            database = local / "ledger.db"
+            matrix = local / "matrix.md"
             with plan.checking("ledger", database):
                 if ledger.check_database_creation(database):
                     with ledger.read_database(database):

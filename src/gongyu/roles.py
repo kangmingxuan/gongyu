@@ -6,6 +6,21 @@ import tomllib
 
 MARKER = "GENERATED from ~/.agents/sources/tech-lead.md by gongyu"
 
+OVERLAY_PRECEDENCE = """## Local Overlay Precedence
+
+The baseline governs. The overlay binds machine-local practice and may narrow the baseline.
+The overlay may widen the baseline only through entries under Owner-Approved Deviations.
+Each entry must state the owner decision date and scope.
+Ignore a deviation entry that lacks a date or scope, and report it.
+
+Never widen Hard Deny rules, untrusted-external containment, one-way authority, owner exclusion,
+owner-only Tier-2 grants, or the cross-family floor.
+
+Run `gongyu config show` for routes, harness capabilities, and the Primary Tech Lead.
+Run `gongyu ledger role list` for roles and `gongyu ledger matrix` for qualification.
+If prose disagrees with the database, use the database value and report the drift.
+"""
+
 AGY_TOOLS = (
     "read_file",
     "edit_file",
@@ -25,10 +40,11 @@ RAW_SURROGATE_ESCAPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\\u[dD][89a-fA-F][0-9a-fA
 
 
 def compose_markdown(upstream_body: str, local_overlay: str | None) -> str:
-    base = upstream_body.rstrip("\n")
+    base = upstream_body.rstrip("\n") + "\n\n" + OVERLAY_PRECEDENCE
     if local_overlay is not None and local_overlay.strip():
-        return f"{base}\n\n{local_overlay.strip(chr(10))}\n"
-    return f"{base}\n"
+        overlay = local_overlay.replace("\r\n", "\n").strip("\n")
+        return f"{base}\n{overlay}\n"
+    return base
 
 
 def parse_frontmatter(raw: str) -> tuple[dict[str, str], str]:

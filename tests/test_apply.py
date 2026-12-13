@@ -8,19 +8,38 @@ from gongyu import assets, paths
 
 
 class ApplyTests(HostCase):
-    def test_create_selected_overlay_and_preserve_local_files_on_reapply(self):
+    def test_crlf_overlay_compiles_to_lf_only_roles(self):
+        self.which.side_effect = lambda name: name if name in ("claude", "codex") else None
+        source = self.put(".agents/local/tech-lead.md", OVERLAY.replace("\n", "\r\n").encode())
+        self.call("apply", "--harnesses", "claude,codex", "--runtime", "none")
+        for rel in (".claude/agents/tech-lead.md", ".codex/tech-lead.config.toml"):
+            with self.subTest(role=rel):
+                generated = (self.home / rel).read_bytes()
+                self.assertNotIn(b"\r", generated)
+                self.assertIn(b"\n", generated)
+                if rel.endswith(".toml"):
+                    body = tomllib.loads(generated.decode())["developer_instructions"]
+                    self.assertNotIn("\r", body)
+                    self.assertIn(OVERLAY, body)
+                else:
+                    self.assertIn(OVERLAY.encode(), generated)
+        self.assertIn(b"\r\n", source.read_bytes())
+
+    def test_generated_overlay_precedence_appears_once(self):
+        self.put(".agents/local/tech-lead.md", "## Harness Notes\n\nCheck the local CLI.\n")
+        for _ in range(2):
+            self.call("apply")
+        role = self.home / ".codex/tech-lead.config.toml"
+        body = tomllib.loads(role.read_text(encoding="utf-8"))["developer_instructions"]
+        self.assertEqual(body.count("## Local Overlay Precedence"), 1)
+        self.assertLess(body.index("## Local Overlay Precedence"), body.index("## Harness Notes"))
+
+    def test_create_prose_overlay_and_preserve_local_files_on_reapply(self):
         self.call("apply", "--harnesses", "codex,copilot", "--runtime", "none")
         local = self.home / ".agents/local"
         overlay = local / "tech-lead.md"
         starter = assets.read("roles/local-tech-lead.md.template").decode()
-        head, rest = overlay.read_bytes().decode().split("## Harnesses & Capabilities\n")
-        capabilities, rest = rest.split("## Active Matrix\n")
-        matrix_rows, tail = rest.split("## Local Herdr Templates & Delegation\n")
-        for harness in ("claude", "agy", "codex", "copilot"):
-            selected = harness in ("codex", "copilot")
-            self.assertEqual(f"| `{harness}` |" in capabilities, selected)
-            self.assertEqual(f"| `{harness}` ·" in matrix_rows, selected)
-        self.assertTrue(starter.startswith(head) and starter.endswith(tail))
+        self.assertEqual(overlay.read_bytes().decode(), starter)
         self.assertIn(overlay.read_bytes().decode().strip(), tomllib.loads(
             (self.home / ".codex/tech-lead.config.toml").read_text(encoding="utf-8"))["developer_instructions"])
         self.put(overlay, OVERLAY)
@@ -59,6 +78,7 @@ class ApplyTests(HostCase):
         self.assertEqual(policy.read_bytes(), assets.read("roles/tech-lead.md"))
         self.assertEqual(json.loads(record.read_bytes())["schema_version"], 2)
         self.assertEqual(manual.read_bytes(), b"Owner notes")
+        self.set_lead()
         self.assertEqual(self.call("doctor", "--strict")["summary"]["state"], "converged")
 
     def test_concurrent_apply_stops_before_writing_and_can_retry(self):
@@ -83,6 +103,7 @@ class ApplyTests(HostCase):
         self.call("apply", "--check", code=1)
         self.call("apply")
         self.assertIn(OVERLAY, tomllib.loads(role.read_text(encoding="utf-8"))["developer_instructions"])
+        self.set_lead()
         self.assertEqual(self.call("doctor", "--strict")["summary"]["state"], "converged")
         source = self.put(".agents/sources/tech-lead.md", "local change")
         self.assertIn("--update-core", str(self.call("apply", code=1)["issues"]))

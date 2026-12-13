@@ -6,7 +6,7 @@ Pass `--json` to a command to read its report from stdout. Output is one UTF-8 J
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | Report contract version, currently 2. The installation receipt and ledger schema have their own versions. |
+| `schema_version` | integer | Report contract version, currently 3. The installation receipt and ledger schema have their own versions. |
 | `command` | string or null | Top-level command. Null when the parser cannot identify it. |
 | `subcommand` | string, optional | Recognized ledger or config operation. Nested names include a space, as in `role list`. |
 | `version` | string | Gongyu release that produced the report. |
@@ -43,7 +43,11 @@ Doctor diagnostic objects:
 
 - `host` has string `os`, `arch`, and `python`, boolean `python_ok`, and integer (0 or 1) or null `windows_developer_mode`.
 - `clis` maps tool names to objects with boolean `installed`, string or null `path` and `version`, and optional string `version_error`.
-- `overlay` has string `path` and `status`, an array of `problems` with string `reason` and `text` and integer or null `line`, and optional `primary` with string `harness` and `model` and string or null `effort`. String `primary_launch_command` appears at the report root when converged.
+- `overlay` has string `path` and `status`. The status is `ok`, `missing`, `unverified`, `unresolved-placeholders`, or `invalid-sections`.
+- `overlay.problems` is an array of objects with string `reason` and `text`, and integer `line`. A legacy heading problem also has a string `migration_command`.
+- `overlay.warnings` is a string array. It covers size, tables, legacy delegation wording, and content outside a listed entry under Owner-Approved Deviations. Warnings do not block strict doctor. `overlay.deviations` is an array of objects with integer `line` and string `text`. Line numbers are one-based.
+- `primary_lead` is an agent object from SQLite or null. It replaces `overlay.primary` from report schema 2. String `primary_lead_problem` appears when the lead is unset, unreadable, or cannot launch. String `primary_launch_command` appears when converged.
+- `legacy_suggestions` is an array of objects with string `path` and `command`. A legacy heading suggestion also has integer `line`. Doctor suggests removal only for a dispatch log with the exact old scaffold. It suggests moving other dispatch logs into the runs directory for the owner to preserve.
 - `runtime_session` has boolean `in_herdr_session` and string or null `terminal_id`. `herdr` is null or an object with string array `issues`.
 - `ledger` has boolean `exists` and `valid`, integer `open_attempts`, `active_decisions`, and `matrix_bytes`, and optional string `error`.
 - `summary` has boolean `converged` and string `state` with one of `fresh`, `needs-onboarding`, `needs-apply`, `needs-attention`, or `converged`.
@@ -64,11 +68,12 @@ An **agent** contains string `harness`, `route`, `model`, and `effort`. A **bind
 | `ledger log` | `assignments`, `assessments`, `transitions`, and `decisions` are arrays. Each array is ordered by descending event ID. The limit applies across the arrays. |
 | `ledger role list` / `ledger role add NAME` | Array `roles` or object `role`. Each role has string `name`, `definition`, and `verification`, and boolean `builtin`. |
 | `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
-| `config show` | Array `harnesses` of settings. |
+| `config show` | Array `harnesses` of settings and `primary_lead` as an agent object or null. |
+| `config lead` | `primary_lead` as the selected agent object, or null after `--clear`. Requires `--actor owner`. An unselected harness returns `invalid_state`. |
 | `config route` / `config capabilities` | Object `settings` for the updated harness. |
 | `config capability list` / `config capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
 
-Settings have string `harness` and `default_route`, and a string array `capabilities`. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings. These reads do not create files.
+Settings have string `harness` and `default_route`, and a string array `capabilities`. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with a null lead. These reads do not create files.
 
 ### Event Objects
 

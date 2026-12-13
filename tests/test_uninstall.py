@@ -50,6 +50,7 @@ class UninstallTests(HostCase):
         self.put(f"{core}/config.toml", "# keep\n")
         owner_files = {p: entry for p, entry in snapshot(self.home).items() if p.is_file()}
         self.install_all()
+        self.set_lead()
         self.call("doctor", "--strict")
 
         before = snapshot(self.home)
@@ -186,6 +187,7 @@ class UninstallTests(HostCase):
                 check("apply", pending=True)
                 current = dict(schema_version=2, gongyu_version=__version__, harnesses=["codex"], runtime=runtime)
                 self.assertEqual(json.loads(record.read_bytes()), current)
+                self.set_lead()
                 self.assertEqual(check("doctor", "--strict")["state"], "converged")
                 self.assertEqual(check("apply", "--check")["planned_writes"], 0)
                 self.assertEqual(check("apply", "--update-core")["planned_writes"], 0)
@@ -245,6 +247,7 @@ class UninstallTests(HostCase):
         hc_file = files[0]
         hc_file.unlink()
         hc_file.parent.rmdir()
+        self.set_lead()
         expected = [str(files[1]), *(str(link) for link in links)]
         for command, flags in (("doctor", ("--strict",)), ("apply", ("--check",))):
             report = self.call(command, *flags)
@@ -461,7 +464,7 @@ class UninstallTests(HostCase):
                             (("--copilot-home", "~/home"), 2), (("--codex-home", ""), 2), (("--unknown",), 2)):
             with self.subTest(flags=flags):
                 report = self.call("uninstall", "--dry-run", *flags, code=code)
-                self.assertEqual((report["schema_version"], report["version"]), (2, __version__))
+                self.assertEqual((report["schema_version"], report["version"]), (3, __version__))
                 self.assertEqual(report["summary"], {"mode": "dry-run", "planned_removals": 0})
                 self.assertEqual(report["actions"], [])
                 self.assertTrue(report["issues"])

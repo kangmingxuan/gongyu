@@ -1,13 +1,13 @@
 # Setup
 
-Use this protocol to configure Gongyu on the owner's machine. Obtain owner approval for the installation scope and local bindings. Keep local model names, permissions, and evidence on that machine.
+Use this protocol to configure Gongyu on the owner's machine. Obtain owner approval for the installation scope and Primary Tech Lead. Keep local model names, permissions, and evidence on that machine.
 
 ## Code vs. Prompt Boundary
 
 Gongyu splits one-shot onboarding cleanly between deterministic CLI code and agent-guided confirmation:
 
-- **Enforced in CLI code (`gongyu doctor`, `gongyu apply`, `gongyu uninstall`)**: `PATH` and shadow diagnostics, two-phase (`preflight -> apply`) atomic writes, trimmed initial `~/.agents/local/tech-lead.md` creation (`Harnesses & Capabilities` and `Active Matrix`), `~/.agents/local/ledger.db` and `~/.agents/local/matrix.md` (`<= 6,000 UTF-8 bytes`) initialization, skill symlinks with automatic Windows NTFS Directory Junction (`mklink /J`) fallback, read-only role compilation, placeholder validation, and copy-pasteable `Launch:` command generation.
-- **Handled by the onboarding agent or human**: confirming which harnesses and runtime (`herdr` or `none`) the owner wants, verifying local model catalogs, active OS sandboxes, and effective CLI permissions, and recording verified capabilities and the Primary Tech Lead in `~/.agents/local/tech-lead.md`.
+- **Enforced in CLI code (`gongyu doctor`, `gongyu apply`, `gongyu uninstall`)**: `PATH` and shadow diagnostics, two-phase (`preflight -> apply`) atomic writes, initial prose overlay creation, `~/.agents/local/ledger.db` and `~/.agents/local/matrix.md` (`<= 6,000 UTF-8 bytes`) initialization, skill symlinks with automatic Windows NTFS Directory Junction (`mklink /J`) fallback, read-only role compilation, placeholder validation, and copy-pasteable `Launch:` command generation.
+- **Handled by the onboarding agent or human**: confirming which harnesses and runtime (`herdr` or `none`) the owner wants, verifying local model catalogs, active OS sandboxes, and effective CLI permissions, and recording verified capabilities with `gongyu config capabilities` and the Primary Tech Lead with `gongyu config lead`.
 
 ## 1. Inspect the host
 
@@ -15,13 +15,13 @@ Ledger writes require a Python installation linked to SQLite 3.27 or newer. To c
 
 - Run `gongyu doctor --json` with the intended home and scope flags.
 - Read `next` for the suggested follow-up. On Windows, replace `<...>` placeholders and run commands in PowerShell, not `cmd.exe`; see [docs/advanced.md](advanced.md#cli-output-modes-and-redirection) for escaped paths.
-- Inspect `selection`, `issues`, `overlay.problems`, `ledger`, `runtime_session`, and `summary.state`.
+- Inspect `selection`, `issues`, `overlay.problems`, `primary_lead`, `ledger`, `runtime_session`, and `summary.state`.
 - Pass `--probe-versions` when version strings are needed. Default discovery checks `PATH` without spawning CLIs.
 
 | `summary.state` | Default exit | `--strict` exit | Agent action |
 | --- | --- | --- | --- |
 | `fresh` | 0 | 1 | Confirm scope and preview the installation. |
-| `needs-onboarding` | 0 | 1 | Complete the overlay and recompile the roles. |
+| `needs-onboarding` | 0 | 1 | Complete the overlay or set the Primary Tech Lead as indicated. |
 | `needs-apply` | 0 | 1 | Preview the pending writes. |
 | `needs-attention` | 1 | 1 | Resolve the reported issues with the owner. |
 | `converged` | 0 | 0 | Verify ledger readiness and launch permissions. |
@@ -38,7 +38,7 @@ If doctor reports core asset drift during an upgrade:
 3. Review the differences with the owner.
 4. Include `--update-core` on the apply preview and the approved apply.
 
-`summary.converged` covers managed core files, compiled roles, skill links, Herdr configuration syntax, and resolved overlay bindings. Check ledger readiness and `HC_TERMINAL_ID` separately.
+`summary.converged` covers managed core files, compiled roles, skill links, Herdr configuration syntax, a valid prose overlay, and a configured Primary Tech Lead with a selected CLI on `PATH`. Check `HC_TERMINAL_ID` separately.
 
 ### Upgrade from v0.11.0
 
@@ -50,14 +50,14 @@ Gongyu no longer generates, links, or removes `hc` or `herdr-app` skills. Both `
 
 ## 2. Confirm the scope
 
-- For `fresh` or `needs-onboarding`, verify available harnesses and local model catalogs. Ask the owner which harnesses (`claude`, `agy`, `codex`, `copilot`) to configure and which verified row to set as Primary Tech Lead.
+- For `fresh` or `needs-onboarding`, verify available harnesses and local model catalogs. Ask the owner which harnesses (`claude`, `agy`, `codex`, `copilot`) to configure and which verified agent identity to set as Primary Tech Lead.
 - Choose `--runtime herdr` for worker dispatch inside **Herdr GUI**. Both `hc` and `herdr-app` must be on `PATH`. See [advanced setup](advanced.md).
 - Choose `--runtime none` to skip Herdr checks and worker dispatch. Both runtimes install the same core assets, local scaffolding, selected roles, and `dispatch-brief` skill.
 - Confirm ownership of conflicting files with the owner when doctor reports `needs-attention`.
 - Back up a conflicting file before any owner-approved move.
 - Exclude the affected harness if the owner wants to keep the conflicting file in place.
 
-## 3. Apply and complete static bindings
+## 3. Apply and complete local setup
 
 Run `gongyu apply --dry-run --json` with the same flags you intend to use for apply. This is the write preview for the owner to approve. Require exit code `0` before applying the approved writes. Use the apply command in `next` to keep the reviewed scope, including any automatically detected options.
 
@@ -68,20 +68,22 @@ gongyu apply --dry-run --json --harnesses <approved-harnesses> --runtime <herdr|
 
 Supply any explicit `--home`, `--codex-home`, and `--copilot-home` flags on both commands. On first run, `gongyu apply` automatically:
 
-- creates `~/.agents/local/tech-lead.md` trimmed to the selected `--harnesses` across both `Harnesses & Capabilities` and `Active Matrix` when missing (never overwriting an existing user file),
-- initializes `~/.agents/local/ledger.db` (SQLite WAL) and `~/.agents/local/matrix.md` (`<= 6,000 UTF-8 bytes`) when missing, preserving `~/.agents/local/runs/` and `~/.agents/local/dispatch-log.md` (creating `dispatch-log.md` if absent), and
+- creates `~/.agents/local/tech-lead.md` from the prose starter if it is missing,
+- initializes `~/.agents/local/ledger.db` (SQLite WAL) and `~/.agents/local/matrix.md` (`<= 6,000 UTF-8 bytes`) when missing, and preserves the run directory and any existing legacy dispatch log, and
 - links `dispatch-brief` under `~/.claude/skills/` and `~/.gemini/config/skills/` for the selected harnesses. On Windows, Gongyu uses NTFS directory junctions when symlink privileges are unavailable. See [custom Copilot homes](advanced.md#3-custom-codex_home-and-copilot_home).
 
-Complete the local bindings after installation.
+Complete local setup after installation.
 
-- Edit `~/.agents/local/tech-lead.md` in place.
-- Compare an older overlay with `gongyu show roles/local-tech-lead.md.template`.
-- Replace starter placeholders with verified local values.
-- Remove unused starter rows while preserving verified rows and `Delegation override`.
-- Set the Primary Tech Lead row status to `assigned`, `qualified`, or `primary`.
-- Specify an effort when needed to distinguish rows of the same model.
+1. Set the owner-approved launch identity. Supply its exact route and effort. Use `default` for the harness default effort.
+2. Read it back with `gongyu config show`. Pass the same `--home` used for apply, if any.
+3. Set verified default routes and capability sets with `gongyu config route` and `gongyu config capabilities`.
+4. Edit `~/.agents/local/tech-lead.md`. Replace starter placeholders with local prose and remove unused sections. See [overlay rules](overlays.md#prose-overlay).
+5. Run `gongyu apply` again with the same home flags to compile the edited overlay into the selected roles.
 
-Run `gongyu apply` again (with the same custom home flags) to compile the read-only harness role files from your updated static bindings.
+```sh
+gongyu config lead --harness codex --route default --model "<verified-model>" --effort default --actor owner
+gongyu config show
+```
 
 ## 4. Verify convergence and launch
 

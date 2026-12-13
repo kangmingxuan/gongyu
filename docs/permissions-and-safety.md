@@ -34,7 +34,7 @@ Enforce two distinct mechanical tiers while keeping **worker-only orchestration 
 Authority in Gongyu is strictly monotonic (`Human Owner >= Tech Lead >= Worker`) and **never amplifies across a handoff**:
 
 - **One-Way Authority Invariant**: after inspecting a blocked worker terminal with `hc read <t>`, the Tech Lead may approve a **one-time, in-scope** worker prompt via `hc keys <t> ...` (one-time folder trust, authorized worktree edits, routine in-scope local build/test commands) **if and only if**:
-  1. `Delegation override` in `~/.agents/local/tech-lead.md` is `DEFAULT` (or explicitly covers that scope; `DISABLED` requires human approval on every prompt),
+  1. Any narrower instructions under Herdr Templates & Delegation in the local overlay allow the action,
   2. the run is `trust_level: trusted` (never `untrusted-external`),
   3. the approval is **session-ephemeral** (never saving persistent trust to global config), and
   4. **the Tech Lead itself is currently authorized to perform that exact action in the active task**.

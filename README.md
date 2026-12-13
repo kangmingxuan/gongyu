@@ -29,6 +29,8 @@ You launch the Tech Lead in one of those tools. The Tech Lead plans the work and
 
 Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch. With Herdr, the Tech Lead checks `hc --skill` and `herdr-app --skill` on demand under Gongyu's safety rules. Gongyu manages only the `dispatch-brief` skill.
 
+**Upgrading from 0.13?** Follow the [prose overlay and lead migration](docs/usage.md#upgrade-from-013).
+
 **Upgrading from v0.11.0?** Review the [installation record migration](docs/setup.md#upgrade-from-v0110) before running `gongyu apply`. Older releases cannot read the new record.
 
 Example: preview a Codex-only install without worker dispatch, then confirm it is ready. `example` stands in for a real model ID.
@@ -44,7 +46,6 @@ $ gongyu apply --dry-run --harnesses codex --runtime none
 │  [create]   core        ~/.agents/sources/tech-lead.md                       │
 │  [create]   core        ~/.agents/skills/dispatch-brief/SKILL.md             │
 │  [create]   directory   ~/.agents/local/runs                                 │
-│  [create]   scaffold    ~/.agents/local/dispatch-log.md                      │
 │  [create]   overlay     ~/.agents/local/tech-lead.md                         │
 │  [create]   ledger      ~/.agents/local/ledger.db                            │
 │  [create]   matrix      ~/.agents/local/matrix.md                            │
@@ -52,24 +53,24 @@ $ gongyu apply --dry-run --harnesses codex --runtime none
 │  [create]   scope       ~/.agents/gongyu.json                                │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-Plan: 9 to create, 0 to update, 0 conflicts.
+Plan: 8 to create, 0 to update, 0 conflicts.
 Next: gongyu apply --harnesses codex --runtime none
 ```
 
-After the owner approves the plan, run the exact `Next:` command. Set a verified Primary Tech Lead binding in `~/.agents/local/tech-lead.md`, then run the same command again. See the [setup guide](docs/setup.md#3-apply-and-complete-static-bindings). Then confirm the result:
+After the owner approves the plan, run the exact `Next:` command. Set the verified Primary Tech Lead with `gongyu config lead`. Edit the prose overlay, then run the same apply command again. See the [setup guide](docs/setup.md#3-apply-and-complete-local-setup). Then confirm the result:
 
 ```text
 $ gongyu doctor --strict
-╭─ gongyu doctor v0.10.0 ──────────────────────────────────────────────────────╮
+╭─ gongyu doctor v0.14.0 ──────────────────────────────────────────────────────╮
 │ Status: Ready (converged)                                                    │
 │ Harnesses          codex (saved)                                             │
 │ Runtime            none (no worker dispatch)                                 │
 │ Local config       ok  ~/.agents/local/tech-lead.md                          │
-│ Primary Tech Lead  codex / example / high                                    │
+│ Primary Tech Lead  codex / default / example / high                          │
 │ Routing history    valid  ~/.agents/local/ledger.db | 0 unassessed, 0 active │
 │                    grants/cooldowns                                          │
 │ CLIs               1/1 selected ready (codex)                                │
-│ Files              6 up to date, 0 pending                                   │
+│ Files              5 up to date, 0 pending                                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 Launch: codex --no-daemon -p tech-lead -m "example" -c model_reasoning_effort="high"
 Next: Verify permissions and follow the role-load check in gongyu show docs/usage.md.
@@ -150,7 +151,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | Path / Asset | Purpose |
 | --- | --- |
 | [Tech Lead policy](roles/tech-lead.md) | Upstream orchestration rules installed to `~/.agents/sources/tech-lead.md`. |
-| [Local bindings starter](roles/local-tech-lead.md.template) | Static owner bindings in `~/.agents/local/tech-lead.md` (capabilities, Primary Tech Lead, delegation override). |
+| [Local overlay starter](roles/local-tech-lead.md.template) | Owner-maintained prose in `~/.agents/local/tech-lead.md`. |
 | `local/ledger.db` & `local/matrix.md` | SQLite ledger and routing view capped at 6,000 UTF-8 bytes, managed via `gongyu ledger`. Task artifacts live in `local/runs/`. |
 | [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Pre-dispatch and post-run verification skill (`dispatch-brief`), installed under `~/.agents/skills/` and linked for selected Claude Code and Antigravity harnesses. |
 | [Herdr assets](herdr/) | Optional starter configs for `herdr-core` worker templates and `herdr-app` GUI launcher entries. |

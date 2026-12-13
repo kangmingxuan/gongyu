@@ -96,7 +96,7 @@ class WheelTests(unittest.TestCase):
                 raw = invoke(gongyu, cmd, *args, "--json", expected=expected, runtime=True)
                 data = json.loads(raw)
                 self.assertEqual((data["schema_version"], data["command"], data["version"], data["exit_code"]),
-                                 (2, cmd, __version__, expected))
+                                 (3, cmd, __version__, expected))
                 return data
 
             self.assertEqual(len(report("show")["assets"]), len(CATALOG))
@@ -124,6 +124,9 @@ class WheelTests(unittest.TestCase):
             self.assertEqual(report("doctor")["summary"]["state"], "needs-apply")
             report("apply")
             self.assertEqual(report("apply", "--check")["summary"]["planned_writes"], 0)
+            lead = report("config", "lead", "--actor", "owner", "--harness", "codex",
+                          "--route", "default", "--model", "example", "--effort", "default")["primary_lead"]
+            self.assertEqual(report("config", "show")["primary_lead"], lead)
             self.assertTrue(report("doctor", "--strict")["summary"]["converged"])
             role = home / ".codex/tech-lead.config.toml"
             preview = report("uninstall", "--dry-run")

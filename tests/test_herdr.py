@@ -53,6 +53,7 @@ class HerdrTests(HostCase):
             self.call("apply")
             self.call("apply", "--check")
             self.call("apply", "--update-core")
+            self.set_lead()
             self.call("doctor", "--strict")
             self.call("uninstall")
 
@@ -92,7 +93,9 @@ class HerdrTests(HostCase):
         self.put(".claude/skills", "unsafe ancestor")
         self.put(".agents/local/tech-lead.md", OVERLAY)
         with patch.object(paths, "entry", restricted):
-            for report in (self.call("apply"), self.call("doctor", "--strict"), self.call("apply", "--check")):
+            applied = self.call("apply")
+            self.set_lead()
+            for report in (applied, self.call("doctor", "--strict"), self.call("apply", "--check")):
                 self.assertEqual(report["legacy_manuals"], [str(visible)])
                 self.assertFalse(report["issues"])
 
@@ -113,6 +116,7 @@ class HerdrTests(HostCase):
         (real / "templates/worker.md").symlink_to(template)
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply")
+        self.set_lead()
         self.call("doctor", "--strict")
         template.write_bytes(b"not a template\n")
         self.assertIn("frontmatter", str(self.call("apply", code=1)["issues"]))

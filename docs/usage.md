@@ -9,7 +9,9 @@
 5. Verify that the launch terminal uses the intended harness home. Doctor adds a `CODEX_HOME` or `COPILOT_HOME` assignment only when the selected home differs from the one that doctor's own environment resolves.
 6. Run `primary_launch_command` from that report (shown after `Launch:` in human output). On Windows, run printed commands in PowerShell, not `cmd.exe`; see [docs/advanced.md](advanced.md#cli-output-modes-and-redirection) for placeholders and escaped paths.
 
-The launch arguments depend on the primary harness:
+Run `gongyu config show` to read the Primary Tech Lead. The launch arguments depend on its harness and effort. Doctor omits the effort flag when the configured effort is `default`. The route identifies the agent in SQLite. Configure and verify the corresponding access path in the harness.
+
+For `gongyu config lead`, the route and model use the launch command's identifier format. Use word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`. Use single spaces between words. Avoid a leading hyphen.
 
 - **Claude Code:** `claude --agent tech-lead --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
@@ -25,11 +27,11 @@ Run **Step 1** first inside a fresh Tech Lead session in your workspace, and ver
 ### Step 1: Role Load Check
 
 ```text
-From your already-loaded instructions, quote my Primary Tech Lead declaration and its full Active Matrix row (including the Basis cell). Use no tools or workers. If bindings are unavailable, say "bindings unavailable."
+From your already-loaded instructions, quote the sentence under Local Overlay Precedence that says when the overlay may widen the baseline. Name the command that shows the current Primary Tech Lead. Use no tools or workers.
 ```
 
-- **Pass:** The quoted declaration and full row match your `~/.agents/local/tech-lead.md` with zero file reads.
-- **If Step 1 fails or says `"bindings unavailable"`:** **stop—do not paste Step 2.** Run `gongyu apply --check` (with any custom home flags), verify `CODEX_HOME` / `COPILOT_HOME` and launch flags match `gongyu doctor --strict`, and retry Step 1 in a fresh session.
+- **Pass:** The response quotes “The overlay may widen the baseline only through entries under Owner-Approved Deviations.” It names `gongyu config show`. The session uses zero file reads.
+- **If Step 1 fails:** **stop—do not paste Step 2.** Run `gongyu apply --check` (with any custom home flags), verify `CODEX_HOME` / `COPILOT_HOME` and launch flags match `gongyu doctor --strict`, and retry Step 1 in a fresh session.
 
 ### Step 2: Herdr GUI Worker Handoff
 
@@ -76,8 +78,8 @@ python -c "import hashlib, pathlib; print(hashlib.sha256((pathlib.Path.home() / 
 
 ```text
 ~/.agents/local/
-├── tech-lead.md                             # Launch notes, Primary Tech Lead & delegation policy
-├── ledger.db                                # SQLite routing history, roles, and harness settings
+├── tech-lead.md                             # Machine-local launch and delegation prose
+├── ledger.db                                # SQLite routing history, roles, harness settings, and the Primary Tech Lead
 ├── matrix.md                                # Hot <= 6,000 UTF-8 bytes routing table regenerated from ledger.db
 └── runs/2026/12/2026-12-10-fix-retry/       # Cold per-task briefs, worker results & evidence
     ├── brief-impl.md
@@ -111,6 +113,17 @@ gongyu ledger matrix --role code-review
 # Rewrite the full matrix.md snapshot (up to 6,000 UTF-8 bytes)
 gongyu ledger matrix --refresh
 ```
+
+## Upgrade from 0.13
+
+1. Use `gongyu config lead` to set the owner-approved Primary Tech Lead. Use the exact harness, route, model, and effort. Pass `--actor owner` and the existing `--home` if specified.
+2. Move structured values into SQLite with `gongyu config route` and `gongyu config capabilities`. Read back the result with `gongyu config show`. Use `gongyu ledger role list` for roles and `gongyu ledger matrix` for current qualification.
+3. Rewrite the overlay using only Harness Notes, Dispatch Preferences, Herdr Templates & Delegation, Pending Upstream, and Owner-Approved Deviations. See [overlay rules](overlays.md#prose-overlay).
+   - Restate `Delegation override: DISABLED` and any narrower delegation bounds as explicit sentences under Herdr Templates & Delegation. For example, write “Ask the owner before approving any worker prompt.”
+   - Move every dated widening into Owner-Approved Deviations. Give each entry the owner decision date and scope.
+   - Preserve narrowing prose such as routing restrictions and exclusions. Move it into Dispatch Preferences.
+4. Preview `gongyu apply --dry-run --update-core`. Review the bundled changes with the owner. Run `gongyu apply --update-core` with the approved scope and home flags.
+5. Run `gongyu doctor --strict` with the same home and scope. Verify the lead and launch command. Review any legacy cleanup suggestions before using them.
 
 ## Upgrade from 0.12
 

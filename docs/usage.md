@@ -7,7 +7,7 @@
 3. For worker dispatch, require `selection.runtime: "herdr"` in that report. Open a **Herdr GUI** terminal in your workspace and confirm that `herdr-app ls` lists the terminal's `HC_TERMINAL_ID`.
 4. For ledger-backed work, run the ledger checks in [JSON Preflight Checks](#json-preflight-checks) on the same report.
 5. Verify that the launch terminal uses the intended harness home. Doctor adds a `CODEX_HOME` or `COPILOT_HOME` assignment only when the selected home differs from the one that doctor's own environment resolves.
-6. Run `primary_launch_command` from that report. Human output shows the same command after `Launch:`. On Windows, run printed `Next:` and `Launch:` commands (after replacing any `<...>` placeholders) in PowerShell, not `cmd.exe`; if the terminal escapes characters in a path, use the command from parsed `--json` output.
+6. Run `primary_launch_command` from that report (shown after `Launch:` in human output). On Windows, run printed commands in PowerShell, not `cmd.exe`; see [docs/advanced.md](advanced.md#cli-output-modes-and-redirection) for placeholders and escaped paths.
 
 The launch arguments depend on the primary harness:
 

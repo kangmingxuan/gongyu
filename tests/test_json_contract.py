@@ -1,0 +1,129 @@
+import ast
+import io
+import json
+import re
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+from gongyu import __version__, assets, ledger
+from gongyu.cli import main
+from gongyu.guidance import quote
+from tests import HostCase, ROOT
+
+
+class JsonContractTests(HostCase):
+    def exercise(self):
+        command_reports = {}
+
+        def capture(key, *args, code=0):
+            report = self.call(*args, code=code)
+            if key in ("doctor", "doctor strict", "apply", "apply check", "uninstall", "show asset"):
+                # Host details, file paths and the human plan vary by platform. Their fields and
+                # behavior have dedicated tests. Snapshot the stable parts of these reports.
+                for field in ("host", "clis", "actions", "next", "content", "runtime_session"):
+                    report.pop(field, None)
+            command_reports[key] = report
+            return report
+
+        scope = ("--harnesses", "codex", "--runtime", "none")
+        capture("doctor", "doctor", *scope)
+        capture("doctor strict", "doctor", "--strict", *scope, code=1)
+        capture("apply check", "apply", "--check", *scope, code=1)
+        capture("show list", "show")
+        capture("show asset", "show", "docs/json.md")
+        capture("show error", "show", "invalid-asset", code=2)
+        capture("uninstall", "uninstall", "--dry-run")
+        capture("uninstall error", "uninstall", "--home", "relative", code=2)
+        capture("ledger open missing", "ledger", "open")
+        capture("ledger log missing", "ledger", "log")
+        capture("ledger role list", "ledger", "role", "list")
+        capture("config capability list", "config", "capability", "list")
+        capture("config show", "config", "show")
+
+        capture("apply", "apply", *scope)
+        capture("ledger role add", "ledger", "role", "add", "custom", "--definition", "Review contracts",
+                "--verification", "Run contract checks")
+        capture("config capability add", "config", "capability", "add", "evidence", "--description", "Read evidence")
+        capture("config route", "config", "route", "--harness", "codex", "--route", "edge")
+        capture("config capabilities", "config", "capabilities", "--harness", "codex", "--set", "evidence")
+        assign = ("ledger", "assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "custom",
+                  "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
+        capture("ledger assign", *assign)
+        capture("ledger assign error", *assign, "--role", "implementatio", "--attempt-id", "bad", code=2)
+        capture("ledger open", "ledger", "open")
+        capture("ledger remove-agent error", "ledger", "remove-agent", "--actor", "owner", "--reason", "Withdrawn",
+                "--harness", "codex", "--model", "example", "--route", "edge", "--effort", "default", code=1)
+        capture("ledger assess", "ledger", "assess", "--attempt-id", "attempt", "--outcome", "pass")
+        capture("ledger decide", "ledger", "decide", "--action", "cooldown", "--scope", "agent",
+                "--harness", "codex", "--model", "example", "--route", "edge", "--effort", "default",
+                "--expires-in", "1h", "--reason", "Rate limit")
+        capture("ledger matrix", "ledger", "matrix", "--capability", "evidence")
+        capture("ledger log", "ledger", "log")
+        capture("ledger remove-agent", "ledger", "remove-agent", "--actor", "owner", "--reason", "Withdrawn",
+                "--harness", "codex", "--model", "example", "--route", "edge", "--effort", "default")
+
+        # Confirm nested usage failures use the leaf help topic.
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
+            code = main(["config", "capability", "add", "--json"])
+        self.assertEqual(code, 2)
+        error = json.loads(out.getvalue())
+        # argparse wording can vary by Python version.
+        error["error"]["message"] = "<parser-message>"
+        command_reports["config nested error"] = error
+        return command_reports
+
+    def normalized_reports(self):
+        with patch.object(ledger, "now", return_value=datetime(2026, 1, 1, tzinfo=timezone.utc)):
+            reports = self.exercise()
+        reports["ledger remove-agent"]["archive"] = "<verified-archive>"
+        for report in reports.values():
+            report["version"] = "<release>" if report["version"] == __version__ else report["version"]
+            if "next" in report:
+                report["next"] = report["next"].replace(quote(str(self.home)), "<home>")
+            if "overlay" in report:
+                report["overlay"]["path"] = report["overlay"]["path"].replace(str(self.home), "<home>").replace("\\", "/")
+        return reports
+
+    def assert_contract(self, expected, actual):
+        if isinstance(expected, dict):
+            for key, value in expected.items():
+                self.assertIn(key, actual)
+                self.assert_contract(value, actual[key])
+        elif isinstance(expected, list):
+            self.assertEqual(len(expected), len(actual))
+            for value, item in zip(expected, actual):
+                self.assert_contract(value, item)
+        else:
+            self.assertIs(type(actual), type(expected))
+            self.assertEqual(expected, actual)
+
+    def test_documented_error_codes_match_ledger_error_calls(self):
+        source = (ROOT / "src/gongyu/ledger.py").read_text(encoding="utf-8")
+        emitted = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "LedgerError":
+                code = node.args[0]
+                branches = (code.body, code.orelse) if isinstance(code, ast.IfExp) else (code,)
+                for branch in branches:
+                    self.assertIsInstance(branch, ast.Constant, "Use explicit LedgerError code strings")
+                    self.assertIsInstance(branch.value, str)
+                    emitted.add(branch.value)
+        reference = assets.read("docs/json.md").decode("utf-8")
+        table = reference.split("### Error Codes", 1)[1].split("## Installation", 1)[0]
+        documented = set()
+        for line in table.splitlines():
+            if line.startswith(("| 1 |", "| 2 |")):
+                documented.update(re.findall(r"`([a-z_]+)`", line.split("|")[2]))
+        cli_only = {"invalid_usage", "unknown_asset", "io_error", "database_error", "operation_failed"}
+        self.assertFalse(emitted & cli_only)
+        self.assertEqual(documented, emitted | cli_only)
+
+    def test_command_reports_match_v2_golden(self):
+        fixture = ROOT / "tests/fixtures/json-v2.json"
+        expected = json.loads(fixture.read_text(encoding="utf-8"))
+        actual = self.normalized_reports()
+        self.assertEqual(expected.keys(), actual.keys())
+        for command, report in expected.items():
+            with self.subTest(command=command):
+                self.assert_contract(report, actual[command])

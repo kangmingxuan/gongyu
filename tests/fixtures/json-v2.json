@@ -1,0 +1,685 @@
+{
+  "doctor": {
+    "schema_version": 2,
+    "command": "doctor",
+    "version": "<release>",
+    "exit_code": 0,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "explicit",
+        "runtime": "explicit"
+      }
+    },
+    "legacy_manuals": [],
+    "overlay": {
+      "path": "<home>/.agents/local/tech-lead.md",
+      "status": "missing",
+      "problems": []
+    },
+    "ledger": {
+      "exists": false,
+      "valid": false,
+      "open_attempts": 0,
+      "matrix_bytes": 0,
+      "active_decisions": 0
+    },
+    "shadows": [],
+    "herdr": null,
+    "issues": [],
+    "summary": {
+      "state": "fresh",
+      "converged": false
+    }
+  },
+  "doctor strict": {
+    "schema_version": 2,
+    "command": "doctor",
+    "version": "<release>",
+    "exit_code": 1,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "explicit",
+        "runtime": "explicit"
+      }
+    },
+    "legacy_manuals": [],
+    "overlay": {
+      "path": "<home>/.agents/local/tech-lead.md",
+      "status": "missing",
+      "problems": []
+    },
+    "ledger": {
+      "exists": false,
+      "valid": false,
+      "open_attempts": 0,
+      "matrix_bytes": 0,
+      "active_decisions": 0
+    },
+    "shadows": [],
+    "herdr": null,
+    "issues": [],
+    "summary": {
+      "state": "fresh",
+      "converged": false
+    }
+  },
+  "apply check": {
+    "schema_version": 2,
+    "command": "apply",
+    "version": "<release>",
+    "exit_code": 1,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "explicit",
+        "runtime": "explicit"
+      }
+    },
+    "issues": [],
+    "summary": {
+      "mode": "check",
+      "planned_writes": 9
+    },
+    "legacy_manuals": [],
+    "overlay": {
+      "path": "<home>/.agents/local/tech-lead.md",
+      "status": "missing"
+    }
+  },
+  "show list": {
+    "schema_version": 2,
+    "command": "show",
+    "version": "<release>",
+    "exit_code": 0,
+    "assets": [
+      {
+        "id": "docs/setup.md",
+        "description": "Follow the four setup phases."
+      },
+      {
+        "id": "docs/json.md",
+        "description": "Read the JSON report contract."
+      },
+      {
+        "id": "docs/usage.md",
+        "description": "Launch the Tech Lead, run the smoke test, and start daily tasks."
+      },
+      {
+        "id": "docs/overlays.md",
+        "description": "Identify managed files and owner-local bindings."
+      },
+      {
+        "id": "docs/permissions-and-safety.md",
+        "description": "Check permissions before a dispatch."
+      },
+      {
+        "id": "docs/methodology.md",
+        "description": "Select workers and verify their results."
+      },
+      {
+        "id": "docs/advanced.md",
+        "description": "Configure launcher entries, templates, and custom homes."
+      },
+      {
+        "id": "roles/tech-lead.md",
+        "description": "Portable Tech Lead policy."
+      },
+      {
+        "id": "roles/local-tech-lead.md.template",
+        "description": "Starter for machine-local bindings."
+      },
+      {
+        "id": "skills/dispatch-brief/SKILL.md",
+        "description": "Checklist for worker briefs."
+      },
+      {
+        "id": "herdr/config.toml",
+        "description": "Herdr Core configuration example."
+      },
+      {
+        "id": "herdr/programs.json.template",
+        "description": "Herdr GUI launcher menu starter."
+      },
+      {
+        "id": "herdr/templates/agy.md.template",
+        "description": "Antigravity worker template."
+      },
+      {
+        "id": "herdr/templates/claude.md.template",
+        "description": "Claude worker template."
+      },
+      {
+        "id": "herdr/templates/codex.md.template",
+        "description": "Codex worker template."
+      },
+      {
+        "id": "herdr/templates/copilot.md.template",
+        "description": "Copilot worker template."
+      }
+    ],
+    "next": "gongyu show docs/setup.md"
+  },
+  "show asset": {
+    "schema_version": 2,
+    "command": "show",
+    "version": "<release>",
+    "exit_code": 0,
+    "id": "docs/json.md"
+  },
+  "show error": {
+    "schema_version": 2,
+    "command": "show",
+    "version": "<release>",
+    "exit_code": 2,
+    "error": {
+      "code": "unknown_asset",
+      "message": "Unknown asset ID: 'invalid-asset'. Run 'gongyu show' to list assets.",
+      "hint": "Run 'gongyu show' to list assets."
+    }
+  },
+  "uninstall": {
+    "schema_version": 2,
+    "command": "uninstall",
+    "version": "<release>",
+    "exit_code": 0,
+    "issues": [],
+    "summary": {
+      "mode": "dry-run",
+      "planned_removals": 0
+    }
+  },
+  "uninstall error": {
+    "schema_version": 2,
+    "command": "uninstall",
+    "version": "<release>",
+    "exit_code": 2,
+    "error": {
+      "code": "invalid_usage",
+      "message": "--home: Expected an absolute directory path without traversal or control characters",
+      "hint": "Run 'gongyu uninstall --help'."
+    },
+    "actions": [],
+    "issues": [
+      "--home: Expected an absolute directory path without traversal or control characters"
+    ],
+    "summary": {
+      "mode": "uninstall",
+      "planned_removals": 0
+    }
+  },
+  "ledger open missing": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "assignments": [],
+    "decisions": [],
+    "missing": true,
+    "subcommand": "open",
+    "next": "No ledger exists yet. Run gongyu ledger assign --help --home <home>"
+  },
+  "ledger log missing": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "assignments": [],
+    "decisions": [],
+    "missing": true,
+    "assessments": [],
+    "transitions": [],
+    "subcommand": "log",
+    "next": "No ledger exists yet. Run gongyu ledger assign --help --home <home>"
+  },
+  "ledger role list": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "roles": [
+      {
+        "name": "code-review",
+        "builtin": true,
+        "definition": "Find defects and regressions in code.",
+        "verification": "Verify each finding against the code or a reproducer."
+      },
+      {
+        "name": "design-consultation",
+        "builtin": true,
+        "definition": "Evaluate design choices against requirements.",
+        "verification": "Check the trade-offs against primary evidence."
+      },
+      {
+        "name": "doc-authoring",
+        "builtin": true,
+        "definition": "Write or revise documentation.",
+        "verification": "Check instructions against the actual workflow."
+      },
+      {
+        "name": "doc-fact-check",
+        "builtin": true,
+        "definition": "Verify claims in documentation.",
+        "verification": "Check each claim against a primary source."
+      },
+      {
+        "name": "implementation",
+        "builtin": true,
+        "definition": "Implement a scoped change.",
+        "verification": "Check the diff and run the relevant tests."
+      },
+      {
+        "name": "investigation",
+        "builtin": true,
+        "definition": "Determine a cause or establish the current state.",
+        "verification": "Trace the conclusion to direct evidence."
+      },
+      {
+        "name": "lead",
+        "builtin": true,
+        "definition": "Coordinate and accept delegated work.",
+        "verification": "Check dispatch, approvals, and final verification."
+      },
+      {
+        "name": "live-ops",
+        "builtin": true,
+        "definition": "Execute an approved change on a live system.",
+        "verification": "Check the target state before and after the change."
+      }
+    ],
+    "subcommand": "role list",
+    "next": "gongyu ledger matrix --home <home>"
+  },
+  "config capability list": {
+    "schema_version": 2,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 0,
+    "capabilities": [
+      {
+        "name": "browser",
+        "builtin": true,
+        "description": "Navigate and interact with websites."
+      },
+      {
+        "name": "computer-use",
+        "builtin": true,
+        "description": "Inspect and operate a desktop interface."
+      },
+      {
+        "name": "image-input",
+        "builtin": true,
+        "description": "Interpret images supplied as input."
+      },
+      {
+        "name": "web-fetch",
+        "builtin": true,
+        "description": "Read a web page from a URL."
+      },
+      {
+        "name": "web-search",
+        "builtin": true,
+        "description": "Find public web pages by query."
+      }
+    ],
+    "subcommand": "capability list",
+    "next": "gongyu config show --home <home>"
+  },
+  "config show": {
+    "schema_version": 2,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 0,
+    "harnesses": [
+      {
+        "harness": "claude",
+        "default_route": "default",
+        "capabilities": []
+      },
+      {
+        "harness": "agy",
+        "default_route": "default",
+        "capabilities": []
+      },
+      {
+        "harness": "codex",
+        "default_route": "default",
+        "capabilities": []
+      },
+      {
+        "harness": "copilot",
+        "default_route": "default",
+        "capabilities": []
+      }
+    ],
+    "subcommand": "show",
+    "next": "gongyu config show --home <home>"
+  },
+  "apply": {
+    "schema_version": 2,
+    "command": "apply",
+    "version": "<release>",
+    "exit_code": 0,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "explicit",
+        "runtime": "explicit"
+      }
+    },
+    "issues": [],
+    "summary": {
+      "mode": "apply",
+      "planned_writes": 9
+    },
+    "legacy_manuals": [],
+    "overlay": {
+      "path": "<home>/.agents/local/tech-lead.md",
+      "status": "unresolved-placeholders"
+    }
+  },
+  "ledger role add": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "role": {
+      "name": "custom",
+      "builtin": false,
+      "definition": "Review contracts",
+      "verification": "Run contract checks"
+    },
+    "subcommand": "role add",
+    "next": "gongyu ledger role list --home <home>"
+  },
+  "config capability add": {
+    "schema_version": 2,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 0,
+    "capability": {
+      "name": "evidence",
+      "builtin": false,
+      "description": "Read evidence"
+    },
+    "subcommand": "capability add",
+    "next": "gongyu config capability list --home <home>"
+  },
+  "config route": {
+    "schema_version": 2,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 0,
+    "settings": {
+      "harness": "codex",
+      "default_route": "edge",
+      "capabilities": []
+    },
+    "subcommand": "route",
+    "next": "gongyu config show --home <home>"
+  },
+  "config capabilities": {
+    "schema_version": 2,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 0,
+    "settings": {
+      "harness": "codex",
+      "default_route": "edge",
+      "capabilities": [
+        "evidence"
+      ]
+    },
+    "subcommand": "capabilities",
+    "next": "gongyu config show --home <home>"
+  },
+  "ledger assign": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "assignment": {
+      "attempt_id": "attempt",
+      "task_id": "task",
+      "mode": "primary",
+      "trust_level": "trusted",
+      "harness_version": "",
+      "brief": "",
+      "reason": "",
+      "terminal_id": "",
+      "worktree": "",
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "harness": "codex",
+      "route": "edge",
+      "model": "example",
+      "effort": "default",
+      "role": "custom"
+    },
+    "subcommand": "assign",
+    "next": "gongyu ledger assess --attempt-id attempt --outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home <home>"
+  },
+  "ledger assign error": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 2,
+    "error": {
+      "code": "unknown_role",
+      "message": "Unknown role: 'implementatio'.",
+      "hint": "Did you mean 'implementation'? Run 'gongyu ledger role list'."
+    },
+    "subcommand": "assign"
+  },
+  "ledger open": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "assignments": [
+      {
+        "attempt_id": "attempt",
+        "task_id": "task",
+        "role": "custom",
+        "mode": "primary",
+        "trust_level": "trusted",
+        "terminal_id": "",
+        "worktree": "",
+        "created_at": "2026-01-01T00:00:00.000000Z",
+        "agent": {
+          "harness": "codex",
+          "route": "edge",
+          "model": "example",
+          "effort": "default"
+        }
+      }
+    ],
+    "decisions": [],
+    "subcommand": "open",
+    "next": "gongyu ledger assess --help --home <home>"
+  },
+  "ledger remove-agent error": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 1,
+    "error": {
+      "code": "removal_blocked",
+      "message": "Open attempts block agent removal: 'attempt'",
+      "hint": "Run 'gongyu ledger remove-agent --help'."
+    },
+    "subcommand": "remove-agent"
+  },
+  "ledger assess": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "assessment_id": 2,
+    "attempt_id": "attempt",
+    "state": "trial",
+    "subcommand": "assess",
+    "next": "gongyu ledger matrix --home <home>"
+  },
+  "ledger decide": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "decision_id": 4,
+    "action": "cooldown",
+    "attempt_id": null,
+    "binding": null,
+    "binding_created": false,
+    "scope": "agent",
+    "agent": {
+      "harness": "codex",
+      "route": "edge",
+      "model": "example",
+      "effort": "default"
+    },
+    "subcommand": "decide",
+    "next": "gongyu ledger open --home <home>"
+  },
+  "ledger matrix": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "rows": [
+      {
+        "harness": "codex",
+        "route": "edge",
+        "model": "example",
+        "effort": "default",
+        "role": "custom",
+        "state": "trial",
+        "last_verified_at": "2026-01-01T00:00:00.000000Z",
+        "is_primary": false,
+        "owner_excluded": false,
+        "cooldown": true,
+        "active": false,
+        "reverify": false
+      }
+    ],
+    "markdown": "# Routing Matrix\n\n| Role | Harness | Route | Model | Effort | State | Flags |\n|---|---|---|---|---|---|---|\n| custom | codex | edge | example | default | trial | cooldown |\n",
+    "subcommand": "matrix",
+    "next": "gongyu ledger open --home <home>"
+  },
+  "ledger log": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "assignments": [
+      {
+        "event_id": 1,
+        "created_at": "2026-01-01T00:00:00.000000Z",
+        "attempt_id": "attempt",
+        "task_id": "task",
+        "harness": "codex",
+        "route": "edge",
+        "model": "example",
+        "effort": "default",
+        "role": "custom",
+        "mode": "primary",
+        "trust_level": "trusted"
+      }
+    ],
+    "assessments": [
+      {
+        "event_id": 2,
+        "created_at": "2026-01-01T00:00:00.000000Z",
+        "attempt_id": "attempt",
+        "task_id": "task",
+        "assessment_id": 2,
+        "outcome": "pass",
+        "assessor": "tech-lead",
+        "supersedes": null,
+        "reason": "",
+        "lesson": ""
+      }
+    ],
+    "transitions": [
+      {
+        "event_id": 3,
+        "created_at": "2026-01-01T00:00:00.000000Z",
+        "attempt_id": "attempt",
+        "task_id": "task",
+        "harness": "codex",
+        "route": "edge",
+        "model": "example",
+        "effort": "default",
+        "role": "custom",
+        "from_state": "untested",
+        "to_state": "trial",
+        "cause": 2
+      }
+    ],
+    "decisions": [
+      {
+        "event_id": 4,
+        "created_at": "2026-01-01T00:00:00.000000Z",
+        "attempt_id": null,
+        "task_id": null,
+        "harness": "codex",
+        "route": "edge",
+        "model": "example",
+        "effort": "default",
+        "role": null,
+        "decision_id": 4,
+        "action": "cooldown",
+        "actor": "tech-lead",
+        "reason": "Rate limit",
+        "target": null,
+        "expires_at": "2026-01-01T01:00:00.000000Z",
+        "evidence_ids": [],
+        "scope": "agent",
+        "status": "active"
+      }
+    ],
+    "subcommand": "log",
+    "next": "gongyu ledger open --home <home>"
+  },
+  "ledger remove-agent": {
+    "schema_version": 2,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "agent": {
+      "harness": "codex",
+      "route": "edge",
+      "model": "example",
+      "effort": "default"
+    },
+    "archive": "<verified-archive>",
+    "reason": "Withdrawn",
+    "actor": "owner",
+    "subcommand": "remove-agent",
+    "next": "gongyu ledger matrix --home <home>"
+  },
+  "config nested error": {
+    "schema_version": 2,
+    "command": "config",
+    "version": "<release>",
+    "exit_code": 2,
+    "error": {
+      "code": "invalid_usage",
+      "message": "<parser-message>",
+      "hint": "Run 'gongyu config capability add --help'."
+    },
+    "subcommand": "capability add"
+  }
+}

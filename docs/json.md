@@ -1,0 +1,80 @@
+# JSON Reports
+
+Pass `--json` to a command to read its report from stdout. Output is one UTF-8 JSON object followed by a newline. Non-ASCII characters may use JSON escapes. Help and version flags print text.
+
+## Common Fields
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema_version` | integer | Report contract version, currently 2. The installation receipt and ledger schema have their own versions. |
+| `command` | string or null | Top-level command. Null when the parser cannot identify it. |
+| `subcommand` | string, optional | Recognized ledger or config operation. Nested names include a space, as in `role list`. |
+| `version` | string | Gongyu release that produced the report. |
+| `exit_code` | integer | Same value as the process exit code. |
+| `next` | string, optional | Human-readable follow-up. |
+| `error` | object, optional | Failure with string fields `code`, `message`, and `hint`. Branch on the code, and show the message and hint to the operator. |
+
+Exit code **0** means the command succeeded. Exit code **1** means a state or runtime failure, a diagnostic that needs attention, or pending changes under a check. Exit code **2** means an invalid invocation or an unknown asset or catalog name. A failure can return a diagnostic payload in place of an error object, as documented below.
+
+Clients must accept additive keys within a version. Gongyu increments `schema_version` for breaking changes. Treat messages, hints, Markdown, and host paths as display strings.
+
+### Error Codes
+
+| Exit | Codes | Meaning |
+| --- | --- | --- |
+| 2 | `invalid_usage`, `unknown_asset`, `unknown_role`, `unknown_capability` | Correct arguments or query the available names. |
+| 1 | `io_error`, `database_error`, `operation_failed`, `invalid_ledger`, `unsupported_schema`, `archive_failed`, `unsupported_sqlite` | Inspect the reported system or database problem. See the upgrade instructions for an unsupported schema. An unsupported SQLite version requires a newer library for writes. |
+| 1 | `catalog_collision`, `identity_conflict`, `unknown_attempt`, `ambiguous_attempt`, `unknown_binding`, `unknown_agent`, `unknown_evidence` | The supplied identity conflicts with the ledger or cannot be resolved. |
+| 1 | `invalid_correction`, `inactive_decision`, `owner_required`, `invalid_state`, `primary_conflict`, `removal_blocked` | The current record, authority, or references prevent the requested change. |
+
+## Installation and Assets
+
+An action has string fields `group`, `path`, and `status`. A selection has a string array `harnesses`, a string `runtime`, and an `origin` object with a string value for each of `harnesses` and `runtime`. The fields `issues`, `legacy_manuals`, and `shadows` are string arrays where present.
+
+| Command | Success or diagnostic fields |
+| --- | --- |
+| `show` | `assets` is an array of objects with string `id` and `description`. |
+| `show ASSET` | String `id` and `content`. |
+| `apply`, `apply --check`, `apply --dry-run` | `selection`, `actions`, `issues`, `legacy_manuals`, `overlay` with string `path` and `status`, and `summary` with string `mode` and nonnegative integer `planned_writes`. Issues return 1. In check mode pending writes also return 1. |
+| `uninstall`, `uninstall --dry-run` | `actions`, `issues`, and `summary` with string `mode` and nonnegative integer `planned_removals`. Issues return 1. On exit 2 the report also includes these fields, with empty actions, the error message in issues, and zero planned removals. |
+| `doctor`, `doctor --strict` | `selection`, `actions`, `issues`, `legacy_manuals`, `shadows`, and the diagnostic fields below. Ordinary doctor returns 1 for `needs-attention`. Strict doctor returns 1 for any state other than `converged`. |
+
+Doctor diagnostic objects:
+
+- `host` has string `os`, `arch`, and `python`, boolean `python_ok`, and integer (0 or 1) or null `windows_developer_mode`.
+- `clis` maps tool names to objects with boolean `installed`, string or null `path` and `version`, and optional string `version_error`.
+- `overlay` has string `path` and `status`, an array of `problems` with string `reason` and `text` and integer or null `line`, and optional `primary` with string `harness` and `model` and string or null `effort`. String `primary_launch_command` appears at the report root when converged.
+- `runtime_session` has boolean `in_herdr_session` and string or null `terminal_id`. `herdr` is null or an object with string array `issues`.
+- `ledger` has boolean `exists` and `valid`, integer `open_attempts`, `active_decisions`, and `matrix_bytes`, and optional string `error`.
+- `summary` has boolean `converged` and string `state` with one of `fresh`, `needs-onboarding`, `needs-apply`, `needs-attention`, or `converged`.
+
+## Ledger and Config
+
+Successful variants return exit 0. State and usage failures use the common error object. Unless a field is marked optional or nullable, it is present and non-null.
+
+An **agent** contains string `harness`, `route`, `model`, and `effort`. A **binding** adds string `role` to the agent fields. An event receipt ID is a positive integer. IDs in ordered arrays retain the order of the supporting evidence.
+
+| Command | Success fields |
+| --- | --- |
+| `ledger assign` | `assignment` has binding fields and string `attempt_id`, `task_id`, `created_at`, `mode`, `trust_level`, `harness_version`, `reason`, `brief`, `terminal_id`, and `worktree`. Optional input text can be empty. Exact replay returns the original assignment. |
+| `ledger assess` | Integer `assessment_id`, string `attempt_id` and `state`. An exact assessment replay reports the state at the original event. |
+| `ledger decide` | Integer `decision_id`, string `action`, string or null `attempt_id`, binding or null `binding`, and boolean `binding_created`. A revoke adds integer `revoked_decision_id`. A cooldown adds string `scope` with value `binding`, `agent`, or `pool`. An agent or pool cooldown also includes its target in `agent` or `pool`. A pool has string `route` and string or null `harness`. |
+| `ledger matrix` | String `markdown` and array `rows`. Each row contains the binding fields, string `state`, string or null `last_verified_at`, and booleans `active`, `cooldown`, `is_primary`, `owner_excluded`, and `reverify`. |
+| `ledger open` | `assignments` has objects with string `attempt_id`, `task_id`, `role`, `mode`, `trust_level`, `terminal_id`, `worktree`, and `created_at`, plus an `agent` object. `decisions` holds active decision objects. |
+| `ledger log` | `assignments`, `assessments`, `transitions`, and `decisions` are arrays. Each array is ordered by descending event ID. The limit applies across the arrays. |
+| `ledger role list` / `ledger role add NAME` | Array `roles` or object `role`. Each role has string `name`, `definition`, and `verification`, and boolean `builtin`. |
+| `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
+| `config show` | Array `harnesses` of settings. |
+| `config route` / `config capabilities` | Object `settings` for the updated harness. |
+| `config capability list` / `config capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
+
+Settings have string `harness` and `default_route`, and a string array `capabilities`. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings. These reads do not create files.
+
+### Event Objects
+
+Each log event and each open decision has integer `event_id`, string `created_at`, and string or null `attempt_id` and `task_id`. Timestamps written by Gongyu use UTC ISO 8601 with six fractional digits.
+
+- Log assignments have binding fields and strings `mode` and `trust_level`.
+- Log assessments have integer `assessment_id`, strings `outcome`, `assessor`, `reason`, and `lesson`, and integer or null `supersedes`.
+- Log transitions have binding fields, strings `from_state` and `to_state`, and integer `cause`. They report what changed at the cause receipt. Later corrections can change the recomputed state.
+- Decisions have integer `decision_id`, strings `action`, `actor`, and `reason`, nullable string binding fields, string or null `target` and `expires_at`, and integer array `evidence_ids`. An agent cooldown has agent fields with null role. A pool has its target in `pool`; a cooldown or its revoke has `scope`. A grant or cooldown includes string `status` with value `active`, `expired`, or `revoked`. A revoked decision includes integer `revoked_by`. A revoke includes integer `revoked_decision_id` and presents the original decision's target and assignment context when available.

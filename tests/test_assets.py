@@ -1,10 +1,11 @@
 import io
 import json
+import re
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
 from tests import ROOT
-from gongyu import assets
+from gongyu import assets, ledger
 from gongyu.cli import main
 
 
@@ -25,6 +26,13 @@ class AssetTests(unittest.TestCase):
                 self.assertEqual(main(args), 2)
             self.assertEqual(json.loads(stdout.getvalue())["command"], command)
 
+    def test_unknown_command_has_no_subcommand(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["--json", "ledger", "open"]), 2)
+        report = json.loads(out.getvalue())
+        self.assertIsNone(report["command"])
+        self.assertNotIn("subcommand", report)
+
     def test_human_error_stream_uses_utf8(self):
         sink = io.BytesIO()
         with io.TextIOWrapper(sink, encoding="ascii", errors="strict") as stderr:
@@ -34,7 +42,7 @@ class AssetTests(unittest.TestCase):
             self.assertIn("example-\u03a9", sink.getvalue().decode("utf-8"))
 
     def test_catalog_matches_source_bytes(self):
-        self.assertEqual(len(assets.CATALOG), 15)
+        self.assertEqual(len(assets.CATALOG), 16)
         for key in assets.CATALOG:
             self.assertEqual(assets.read(key), (ROOT / key).read_bytes())
 
@@ -58,6 +66,29 @@ class AssetTests(unittest.TestCase):
                 self.assertIn("--effort ", line)
         for key in ("skills/dispatch-brief/SKILL.md", "docs/permissions-and-safety.md"):
             self.assertNotIn("defaults to `trusted`", assets.read(key).decode())
+
+    def test_documented_role_and_capability_flags_use_catalog_names(self):
+        catalogs = {"role": ledger.BUILTIN_ROLES, "capability": ledger.BUILTIN_CAPABILITIES}
+        literal = re.compile(r"""--(role|capability)(?:=|[ \t]+)["']?([a-z][a-z0-9_-]*)(?=["'`\s]|$)""")
+        settings = re.compile(r"""--set(?:=|[ \t]+)(?:"([^"\n]*)"|'([^'\n]*)'|([a-z][a-z0-9,_-]*))(?=[`\s]|$)""")
+        checked = set()
+        for path in assets.CATALOG:
+            if path.split("/", 1)[0] not in ("docs", "roles", "skills"):
+                continue
+            content = assets.read(path).decode("utf-8")
+            for flag, name in literal.findall(content):
+                with self.subTest(asset=path, flag=flag, name=name):
+                    self.assertIn(name, catalogs[flag])
+                checked.add(flag)
+            for quoted, single, bare in settings.findall(content):
+                values = quoted or single or bare
+                if not values:
+                    continue
+                for name in values.split(","):
+                    with self.subTest(asset=path, flag="set", name=name):
+                        self.assertIn(name.strip(), catalogs["capability"])
+                checked.add("set")
+        self.assertEqual(checked, {*catalogs, "set"})
 
     def test_asset_ids_are_exact(self):
         for key in ("", "../README.md", "/docs/setup.md", "./docs/setup.md", "roles\\tech-lead.md", "README.md"):

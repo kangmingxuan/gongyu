@@ -147,7 +147,7 @@ class Display:
 
 def overview(view):
     commands = [("Installation", "doctor, apply, uninstall"), ("Routing", "ledger assign, assess, decide, matrix, open, log"),
-                ("Guides", "show [ASSET]")]
+                ("Settings", "config"), ("Guides", "show [ASSET]")]
     view.panel(f"gongyu v{__version__}", [view.table([], commands)], CYAN)
     view.line("Quick Start", "bold cyan")
     for step in ("gongyu doctor", "gongyu show docs/setup.md", "gongyu apply --dry-run", "gongyu apply"):
@@ -155,10 +155,11 @@ def overview(view):
     view.line("Run 'gongyu <command> --help' for options.")
 
 
-def error(message, hint):
+def error(message, hint, *, notes=()):
     if message.startswith("Unknown asset ID:"):
         message = message.removesuffix(". Run 'gongyu show' to list assets.")
-    write(sys.stderr, f"error: {printable(message)}\nhint: {hint}\n")
+    lines = [f"error: {printable(message)}", *map(printable, notes), f"hint: {hint}"]
+    write(sys.stderr, "\n".join(lines) + "\n")
 
 
 def home_path(args):
@@ -415,7 +416,7 @@ def open_work(view, args, report):
         width = view.console.width if view.console else shutil.get_terminal_size().columns
         for row in decisions:
             expiry = expiry_text(row["expires_at"], args.verbose)
-            view.line(f"  #{row['id']} {row['action']} | {row['actor']} | {expiry}", "bold")
+            view.line(f"  #{row['decision_id']} {row['action']} | {row['actor']} | {expiry}", "bold")
             if row["target"]:
                 for line in wrap(printable(row["target"]), width=max(width, 13), initial_indent="    Target: ",
                                  subsequent_indent=" " * 12, drop_whitespace=False, break_long_words=False,
@@ -423,10 +424,14 @@ def open_work(view, args, report):
                     view.line(line)
             if row["role"]:
                 view.line(f"    {row['role']} | {binding(row)}")
+            elif row.get("scope") == "agent":
+                view.line("    Agent: " + binding(row))
+            elif row.get("scope") == "pool":
+                view.line("    Pool: " + pool_label(row["pool"]))
             if row["attempt_id"]:
                 view.line("    Attempt: " + row["attempt_id"])
             if args.verbose:
-                view.line(f"    Created: {row['created_at']} | Evidence: {row['evidence_ids'] or '-'} | Reason: {row['reason']}")
+                view.line(f"    Created: {row['created_at']} | Evidence: {', '.join(map(str, row['evidence_ids'])) or '-'} | Reason: {row['reason']}")
 
 
 def history(view, args, report):
@@ -455,7 +460,7 @@ def history(view, args, report):
     home = custom_home(args)
     if home is not None:
         prose(f"Home  {home}")
-    events = report["assignments"] + report["assessments"] + report["decisions"]
+    events = report["assignments"] + report["assessments"] + report["decisions"] + report["transitions"]
     if not events:
         view.line("No matching events.")
     for row in sorted(events, key=lambda item: item["event_id"], reverse=True):
@@ -463,6 +468,8 @@ def history(view, args, report):
             title = f"Assessment #{row['assessment_id']} | {row['outcome']}"
         elif "decision_id" in row:
             title = f"Decision #{row['decision_id']} | {row['action']}"
+        elif "cause" in row:
+            title = f"Transition #{row['event_id']} | {row['from_state']} -> {row['to_state']}"
         else:
             title = "Assignment"
         prose(f"{title} | {row['created_at']}", "bold cyan")
@@ -477,6 +484,12 @@ def history(view, args, report):
             else:
                 for key in ("role", "harness", "route", "model", "effort"):
                     field(key.capitalize(), row[key] or "-")
+        if "cause" in row:
+            view.line(f"  Observed change caused by event #{row['cause']}")
+        if row.get("scope") == "pool":
+            field("Pool", pool_label(row["pool"]))
+        if row.get("scope") == "agent":
+            field("Agent", binding(row))
         if "mode" in row:
             view.line(f"  Mode: {row['mode']} | Trust: {row['trust_level']}")
         if "assessor" in row:
@@ -517,10 +530,37 @@ def receipt(view, args, report):
         view.line(f"Decision {report['decision_id']} | action: {action} (matrix.md updated)", "bold green")
         if action == "revoke":
             view.line(f"  Revoked decision #{report['revoked_decision_id']}")
+        if report.get("scope") == "agent":
+            view.line("  Agent: " + binding(report["agent"]))
+        if report.get("scope") == "pool":
+            view.line("  Pool: " + pool_label(report["pool"]))
         if report["binding"]:
             row = report["binding"]
             label = "Binding created: " if report["binding_created"] else ""
             view.line(f"  {label}{row['role']} | {binding(row)}")
+
+
+def pool_label(pool):
+    return f"{pool['harness']} / {pool['route']}" if pool["harness"] else pool["route"]
+
+
+def catalog_rows(view, rows):
+    for row in rows:
+        origin = "built-in" if row["builtin"] else "local"
+        if row.get("collision"):
+            origin += ", packaged name collision"
+        view.line(f"{row['name']} ({origin})", "bold")
+        if "definition" in row:
+            view.line("  " + row["definition"])
+            view.line("  Verification: " + row["verification"])
+        else:
+            view.line("  " + row["description"])
+
+
+def harness_rows(view, rows):
+    for row in rows:
+        view.line(f"{row['harness']} | route {row['default_route']} | capabilities "
+                  + (", ".join(row["capabilities"]) or "-"))
 
 
 def catalog(view, report):
@@ -623,6 +663,18 @@ def render(args, report, stream):
         changes(view, args, report)
     elif args.command == "show":
         catalog(view, report)
+    elif args.command == "config":
+        if "capabilities" in report:
+            catalog_rows(view, report["capabilities"])
+        elif "capability" in report:
+            catalog_rows(view, [report["capability"]])
+        else:
+            harness_rows(view, report["harnesses"] if "harnesses" in report else [report["settings"]])
+    elif args.ledger_command == "role":
+        catalog_rows(view, report["roles"] if "roles" in report else [report["role"]])
+    elif args.ledger_command == "remove-agent":
+        view.line("Removed agent: " + binding(report["agent"]), "bold green")
+        view.line("Verified archive: " + report["archive"])
     elif args.ledger_command == "matrix":
         matrix(view, args, report)
     elif args.ledger_command == "open":

@@ -57,7 +57,7 @@ class WheelTests(unittest.TestCase):
 
             with tarfile.open(sdist) as archive:
                 members = {m.name for m in archive.getmembers() if m.isfile()}
-                for name in (*CATALOG, "tests/test_wheel.py", ".gitattributes", "AGENTS.md", "pyproject.toml", "LICENSE"):
+                for name in (*CATALOG, "src/gongyu/schema-v2.sql", "tests/test_wheel.py", ".gitattributes", "AGENTS.md", "pyproject.toml", "LICENSE"):
                     self.assertIn(f"{distribution}/{name}", members)
             with zipfile.ZipFile(wheel) as archive:
                 prefix = "gongyu/_assets/"
@@ -68,6 +68,7 @@ class WheelTests(unittest.TestCase):
                 self.assertEqual(meta["Requires-Python"], ">=3.11")
                 self.assertEqual(meta.get_all("Requires-Dist"), ["rich>=13.7"])
                 self.assertIn("gongyu/py.typed", archive.namelist())
+                self.assertEqual(archive.read("gongyu/schema-v2.sql"), (ROOT / "src/gongyu/schema-v2.sql").read_bytes())
 
             environment = work / "venv"
             venv.EnvBuilder(with_pip=True).create(environment)
@@ -95,10 +96,10 @@ class WheelTests(unittest.TestCase):
                 raw = invoke(gongyu, cmd, *args, "--json", expected=expected, runtime=True)
                 data = json.loads(raw)
                 self.assertEqual((data["schema_version"], data["command"], data["version"], data["exit_code"]),
-                                 (1, cmd, __version__, expected))
+                                 (2, cmd, __version__, expected))
                 return data
 
-            self.assertEqual(len(report("show")["assets"]), 15)
+            self.assertEqual(len(report("show")["assets"]), len(CATALOG))
             self.assertEqual(report("show", "roles/tech-lead.md")["content"], (ROOT / "roles/tech-lead.md").read_text(encoding="utf-8"))
             self.assertTrue(invoke(gongyu, "show", "docs/setup.md", runtime=True).startswith("# Setup"))
             report("show", "../README.md", expected=2)
@@ -110,8 +111,8 @@ class WheelTests(unittest.TestCase):
             report("apply", "--check", expected=1)
             report("apply", "--dry-run")
             self.assertEqual(list(home.iterdir()), [])
-            assignment = report("ledger", "assign", "--harness", "codex", "--role", "review",
-                                "--task-id", "fixture", "--model", "example", "--trust-level", "trusted")["assignment"]
+            assignment = report("ledger", "assign", "--harness", "codex", "--role", "code-review",
+                                "--task-id", "fixture", "--model", "example", "--effort", "default", "--trust-level", "trusted")["assignment"]
             self.assertEqual(report("ledger", "open")["assignments"][0]["attempt_id"], assignment["attempt_id"])
             self.assertEqual(report("doctor")["ledger"]["open_attempts"], 1)
             self.assertEqual(report("apply")["legacy_manuals"], [])

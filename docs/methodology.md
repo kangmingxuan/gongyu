@@ -29,7 +29,7 @@ Gongyu separates the **Tech Lead** from **Workers**:
 
 Effective routing matches **both** harness capabilities and model independence:
 
-- **Capability-first & data-class gate**: before declining a task or returning manual steps to the human, inspect `Harnesses & Capabilities` and classify input trust (`trusted` vs. `untrusted-external`). Route the task to a harness with the required tool (live browser host, web search, MCP server, or batch search), or split capability acquisition (one worker captures primary evidence) from reasoning and review.
+- **Capability-first & data-class gate**: before declining a task or returning manual steps to the human, query `gongyu config show` and classify input trust (`trusted` vs. `untrusted-external`). Filter `gongyu ledger matrix` with `--capability` for each required tool. Route the task to a matching harness (live browser host, web search, MCP server, or batch search), or split capability acquisition (one worker captures primary evidence) from reasoning and review.
 - **Cross-family floor**: whenever a change affects **command execution, effective permissions, data handling, or a shared rule** (or when impact is uncertain), require at least one checker from a **different model family than the last substantive editor**. Two CLIs running the same model family share correlated blind spots and do not satisfy cross-family review.
 
 ### Dynamic 4-Tuple `(harness, route, model, effort) x Role` Mapping
@@ -37,10 +37,10 @@ Effective routing matches **both** harness capabilities and model independence:
 Real-world reliability depends on the full execution tuple, not a model name alone:
 
 - **`harness`**: CLI tool adapters, prompt framing, batch/browser tools, and permission mechanics (`claude`, `agy`, `codex`, `copilot`).
-- **`route`**: direct vendor endpoint vs. enterprise proxy or router (`default` or named route).
+- **`route`**: access path to the model. Read default routes with `gongyu config show` and recorded routes with `gongyu ledger matrix`.
 - **`model`**: exact pinned model identifier.
-- **`effort`**: reasoning effort level (`low`, `medium`, `high`, `xhigh`, or unset).
-- **`role`**: task class being evaluated (for example `implementer`, `reviewer`, `browser-verifier`, or `auditor`).
+- **`effort`**: reasoning effort. Use `default` for the harness default. Read recorded efforts with `gongyu ledger matrix`.
+- **`role`**: task class and verification method. Read the current catalog with `gongyu ledger role list`.
 
 Gongyu tracks qualification per `(harness, route, model, effort, role)` rather than assuming one model ranks best at every role or across endpoints.
 
@@ -48,7 +48,7 @@ Gongyu tracks qualification per `(harness, route, model, effort, role)` rather t
 
 ## 3. Deterministic `Agent x Role` Lifecycle
 
-Every `(harness, route, model, effort, role)` tuple progresses through four core states in `~/.agents/local/ledger.db`, with an optional `Primary` marker (`is_primary`, at most one per `role`) and two non-destructive transient flags (`reverify` and `cooldown`):
+Read current lifecycle state with `gongyu ledger matrix`. Each `(harness, route, model, effort, role)` tuple progresses through four core states in `~/.agents/local/ledger.db`, with an optional `Primary` marker (`is_primary`, at most one per `role`) and two non-destructive transient flags (`reverify` and `cooldown`):
 
 ```mermaid
 stateDiagram-v2
@@ -69,9 +69,10 @@ stateDiagram-v2
 ```
 
 - **Streak, retry & `--supersedes` rules**: `inconclusive` outcomes neither advance nor break a streak, and an `inconclusive` retry on an already-scored `task_id` preserves that task's prior score. Non-inconclusive retries on the same `task_id` update that task's entry in the active state's score window so retrying one broken task cannot fabricate a 3-task promotion streak. Passing `--supersedes <assessment-id>` on `gongyu ledger assess` replaces an earlier assessment for the same `task_id` and role binding during event replay (except `--guardrail-breach` assessments, which cannot be superseded), which is required when correcting an assessment that already triggered a state transition.
-- **`reverify` flag (drift & staleness detection)**: computed automatically on a `qualified` row when a non-null `last_verified_at` timestamp exceeds 21 days (an owner-promoted row without a verification timestamp does not age-expire until verified) or when a **non-empty** observed `--harness-version` differs from `verified_version`. A `pass` assessment without `--scope-clean false` refreshes `last_verified_at` and `verified_version` and clears `reverify` (the Tech Lead must check `git status --porcelain` and pass `--scope-clean true|false` explicitly). While `reverify` is active, **a single `material_failure` immediately demotes `qualified -> trial`** and clears `is_primary`.
-- **`cooldown` flag (infra vs. competence separation)**: rate limits, endpoint outages, and quota exhaustion are recorded with a row selector (`--harness <harness> --model "<model>" --role <role>` plus matching `--route`/`--effort`, or `--attempt-id <id>`), `--actor tech-lead`, a future `--expires-at` or a positive `--expires-in`, and `--reason` without demoting earned `qualified` or `trial` status:
+- **`reverify` flag (drift & staleness detection)**: computed automatically on a `qualified` row when a non-null `last_verified_at` timestamp exceeds 21 days (an owner-promoted row without a verification timestamp does not age-expire until verified) or when a known observed `--harness-version` differs from `verified_version`. A `pass` assessment without `--scope-clean false` refreshes `last_verified_at` and `verified_version` and clears `reverify` (the Tech Lead must check `git status --porcelain` and pass `--scope-clean true|false` explicitly). While `reverify` is active, **a single `material_failure` immediately demotes `qualified -> trial`** and clears `is_primary`.
+- **`cooldown` flag (infra vs. competence separation)**: record a binding cooldown for a rate limit, endpoint outage, or quota exhaustion with a binding selector (`--harness <harness> --model "<model>" --role <role>` plus matching `--route`/`--effort`, or `--attempt-id <id>`), `--actor tech-lead`, a future `--expires-at` or a positive `--expires-in`, and `--reason` without demoting earned `qualified` or `trial` status:
   `gongyu ledger decide --action cooldown --actor tech-lead --attempt-id "<attempt-id>" --expires-in 30m --reason "<why>"`.
+  Use `--scope agent` for all roles on one agent or `--scope pool` for a shared route. Run `gongyu ledger open` to check the active decisions.
 - **Actor authority & owner overrides**: `decide --actor` defaults to `tech-lead`; pass `--actor tech-lead` explicitly on routine Tech Lead governance (`promote-primary` on an already-`qualified` row, `clear-primary`, `cooldown`, routine `retire`, or `retest` on `untested` or non-excluded `retired` rows; `retest` accepts only `untested` or `retired` rows). `--actor owner` is required for owner overrides:
   - `gongyu ledger decide --action retire --actor owner --harness <harness> --route "<route>" --model "<model>" --effort "<effort>" --role <role> --reason "<why>"` sets `owner_excluded=1`, blocking `--actor tech-lead` on `retest`.
   - `gongyu ledger decide --action retest --actor owner --harness <harness> --route "<route>" --model "<model>" --effort "<effort>" --role <role> --reason "<why>"` re-opens an `owner_excluded` row into `trial` and clears `owner_excluded`.
@@ -107,7 +108,7 @@ Parallelism increases speed or assurance only when tasks are decoupled or intent
 Gongyu standardizes on **`Shadow Trials`** because each run is a controlled, hypothesis-driven **qualification trial** of a candidate `(harness, route, model, effort, role)` tuple against pre-declared evaluation criteria, rather than unverified background busywork:
 
 1. Pick a verifiable medium-scope task (clear tests, factual check, review precision, or scope discipline) and write evaluation criteria before inspecting outputs.
-2. Register the primary worker (`--mode primary`) and shadow candidate (`--mode shadow-trial`) via `gongyu ledger assign` with explicit `--trust-level`.
+2. Register the primary worker (`--mode primary`) and shadow candidate (`--mode shadow-trial`) via `gongyu ledger assign` with explicit `--effort` and `--trust-level`.
 3. Match write boundaries to the role under trial:
    - **Writing `Shadow Trial`** (candidate implementer or doc writer): runs in its **own isolated `git worktree`** with a distinct result file (`TASK-WORKER-r1.md`), edits only in-scope files inside **that isolated worktree** plus its result file to build and test its candidate change, and **never commits, pushes, merges, edits shared/global configs, or mutates live systems**.
    - **Read-only or live-ops `Shadow Trial`** (candidate reviewer, auditor, or live-ops planner): writes **only its own result file** with zero repository/config edits or live mutations (for live ops, the shadow writes an execution plan only).
@@ -128,4 +129,4 @@ flowchart LR
 
 - **Cold (`~/.agents/local/runs/YYYY/MM/YYYY-MM-DD-<topic>/`)**: full dispatch briefs, per-round worker reports, and raw verification outputs. Kept outside repositories and read on demand when auditing specific runs (`~/.agents/local/dispatch-log.md` is preserved untouched for optional narrative notes).
 - **Warm (`~/.agents/local/ledger.db`)**: transactional SQLite database storing structured attempt records, scored outcomes, automatic lifecycle transitions, cooldowns, and temporary approval grants. Use `gongyu ledger open` to recover active state after session resume or compaction without rebuilding `matrix.md`. Use `gongyu ledger log` to inspect past events.
-- **Hot (`~/.agents/local/matrix.md`)**: compact Markdown snapshot capped at **6,000 UTF-8 bytes**, regenerated automatically on `assess`, `decide`, and `matrix --refresh`. Use `matrix` to read current routing evidence without writing. The `--role` filter affects output only.
+- **Hot (`~/.agents/local/matrix.md`)**: compact Markdown snapshot capped at **6,000 UTF-8 bytes**, regenerated automatically on `assess`, `decide`, `remove-agent`, and `matrix --refresh`. Use `gongyu ledger matrix` to read current routing evidence without writing. The `--role` and `--capability` filters affect only displayed output.

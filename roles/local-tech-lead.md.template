@@ -4,7 +4,8 @@
 Use this starter for ~/.agents/local/tech-lead.md.
 gongyu apply creates a trimmed copy for your selected --harnesses when missing and never overwrites an existing file.
 Keep static capability notes, Primary Tech Lead declaration, and delegation policy here.
-Dynamic (harness, route, model, effort) x role routing evidence lives in ~/.agents/local/ledger.db and renders to ~/.agents/local/matrix.md via gongyu ledger.
+Read current roles with gongyu ledger role list. Read default routes and capability tags with gongyu config show.
+Read current qualification and cooldowns with gongyu ledger matrix. Report any drift from the notes below and use the database values for dispatch.
 Replace each placeholder with a verified local value, run gongyu apply, and verify with gongyu doctor --strict.
 For Claude, verify web tools, MCPs, sandbox and approval rules, and reads outside the working directory.
 For Antigravity, verify batch tools, browser and web tools, MCPs, and permission settings.
@@ -26,7 +27,7 @@ Always specify --model when launching Copilot.
 
 - **Primary Tech Lead**: `<primary-harness>` · `<primary-model>`
 
-Declare one approved Primary Tech Lead row (`assigned`, `qualified`, or `primary` status) after owner confirmation. Keep static candidate inventory rows here (`untested` at `n = 0` initially); runtime trial streaks, promotions, reverification flags, and cooldowns are tracked dynamically in `~/.agents/local/ledger.db` and `~/.agents/local/matrix.md`:
+Declare one approved Primary Tech Lead row (`assigned`, `qualified`, or `primary` status) after owner confirmation. Keep static candidate inventory rows here (`untested` at `n = 0` initially); runtime trial streaks, promotions, reverification flags, and cooldowns are available through `gongyu ledger matrix`:
 
 | Agent · model | Use | Status | n | Basis |
 | --- | --- | --- | --- | --- |

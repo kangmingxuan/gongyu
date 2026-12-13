@@ -19,6 +19,7 @@ class JunctionTests(HostCase):
         self.put(".agents/local/tech-lead.md", OVERLAY.replace("codex", "agy"))
         with patch.object(paths, "can_create_symlinks", return_value=False):
             self.call("apply", "--harnesses", "agy,claude", "--runtime", "none")
+        self.set_lead("agy")
         self.call("doctor", "--strict")
         link = self.home / ".gemini/config/skills/dispatch-brief"
         claude = self.home / ".claude/skills/dispatch-brief"

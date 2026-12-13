@@ -65,7 +65,11 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c mod
 - Run the command after the converged doctor's `Launch:` to start the primary Codex or Copilot harness. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
 - For a separate launcher, set the matching `CODEX_HOME` or `COPILOT_HOME` in its environment.
 - Verify that the custom-home role loaded. [Role Load Check](usage.md#step-1-role-load-check)
-- **Copilot skill lookup under `COPILOT_HOME`**: Gongyu links skills only into `~/.claude/skills/` and `~/.gemini/config/skills/`, and setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. Link or copy `~/.agents/skills/dispatch-brief` (and `hc` / `herdr-app` manuals when using `--runtime herdr`) into `<COPILOT_HOME>/skills/` if you want Copilot to discover them under a custom home.
+- Setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. To make the checklist available under a custom home, link or copy `~/.agents/skills/dispatch-brief` into `<COPILOT_HOME>/skills/`.
+
+### Optional Herdr skill discovery
+
+For Herdr skill discovery outside Gongyu Tech Lead sessions, you can install `skills/herdr-core/SKILL.md` from the upstream `herdrdev/herdr-core` repository yourself. Gongyu does not install, update, or remove that skill.
 
 ## 4. Optional Live Verification Drills
 
@@ -77,6 +81,6 @@ Run these live drills after `gongyu doctor --strict` passes when troubleshooting
 
 ## 5. Uninstall
 
-1. Run `gongyu uninstall --dry-run` with the same `--home`, `--codex-home`, and `--copilot-home` flags used for installation. Review the planned `remove` and `skip` actions (including `manual` actions on `~/.agents/skills/hc/SKILL.md` and `herdr-app/SKILL.md` when saved scope is `herdr` + `generate`) and any ownership conflicts.
+1. Run `gongyu uninstall --dry-run` with the same `--home`, `--codex-home`, and `--copilot-home` flags used for installation. Review the planned `remove` and `skip` actions and any ownership conflicts. Existing Herdr skills and links stay in place.
 2. Run `gongyu uninstall` with those options. A preflight conflict stops all removals. If an I/O error interrupts execution, correct the reported problem and rerun the command. The scope record is removed last.
 3. Optionally remove your Gongyu launcher entries, worker templates, and shell shortcuts. To remove the CLI itself, run `uv tool uninstall gongyu`.

@@ -40,17 +40,22 @@ def saved_record(path):
 
 def parse_record(raw):
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
-    keys = {"schema_version", "gongyu_version", "harnesses", "runtime", "manuals"}
-    if not isinstance(data, dict) or set(data) != keys:
+    version = data.get("schema_version") if isinstance(data, dict) else None
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("invalid installation record version")
+    keys = {"schema_version", "gongyu_version", "harnesses", "runtime"}
+    if version == 1:
+        keys.add("manuals")
+    if set(data) != keys:
         raise ValueError("unexpected or missing installation record fields")
     names = data["harnesses"]
-    if (type(data["schema_version"]) is not int or data["schema_version"] != 1
-            or not isinstance(data["gongyu_version"], str)
+    if (not isinstance(data["gongyu_version"], str)
             or not re.fullmatch(r"\d+\.\d+\.\d+", data["gongyu_version"])
             or not isinstance(names, list) or not names or any(n not in HARNESSES for n in names)
-            or len(names) != len(set(names)) or data["runtime"] not in ("herdr", "none")
-            or data["manuals"] not in ("generate", "existing")
-            or (data["runtime"] == "none" and data["manuals"] != "existing")):
+            or len(names) != len(set(names)) or data["runtime"] not in ("herdr", "none")):
+        raise ValueError("invalid installation record values")
+    if version == 1 and (data["manuals"] not in ("generate", "existing")
+                         or (data["runtime"] == "none" and data["manuals"] != "existing")):
         raise ValueError("invalid installation record values")
     return data
 
@@ -59,7 +64,6 @@ def parse_record(raw):
 class Scope:
     harnesses: list[str]
     runtime: str
-    manuals: str
     origin: dict[str, str]
     clis: dict[str, str | None]
     saved: dict | None
@@ -76,11 +80,11 @@ class Scope:
             error = f"Cannot use {homes.record}: {exc}"
         origin = {}
 
-        def select(key, explicit, default, *, inherit=True):
+        def select(key, explicit, default):
             if explicit is not None:
                 origin[key] = "explicit"
                 return explicit
-            if saved is not None and inherit:
+            if saved is not None:
                 origin[key] = "persisted"
                 return saved[key]
             origin[key] = "auto"
@@ -88,18 +92,13 @@ class Scope:
 
         names = select("harnesses", args.harnesses, [n for n in HARNESSES if paths[n]])
         runtime = select("runtime", args.runtime, "herdr" if all(paths[t] for t in TOOLS) else "none")
-        manual_flag = getattr(args, "manuals", None)
-        if runtime == "none" and manual_flag is not None:
-            raise UsageError("--manuals requires --runtime herdr")
-        manuals = select("manuals", manual_flag, "generate" if runtime == "herdr" else "existing",
-                         inherit=runtime == "herdr" and saved is not None and saved["runtime"] == "herdr")
-        return cls(names, runtime, manuals, origin, paths, saved, error)
+        return cls(names, runtime, origin, paths, saved, error)
 
     def logical(self):
-        return {"harnesses": self.harnesses, "runtime": self.runtime, "manuals": self.manuals}
+        return {"harnesses": self.harnesses, "runtime": self.runtime}
 
     def selection(self):
         return {**self.logical(), "origin": self.origin}
 
     def record(self):
-        return {"schema_version": 1, "gongyu_version": __version__, **self.logical()}
+        return {"schema_version": 2, "gongyu_version": __version__, **self.logical()}

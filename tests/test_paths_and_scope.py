@@ -8,9 +8,32 @@ from unittest.mock import MagicMock, patch
 from tests import HostCase
 from gongyu import __version__, paths
 from gongyu.cli import make_parser, run
+from gongyu.scope import parse_record
 
 
 class ScopeTests(HostCase):
+    def test_record_versions_have_exact_fields_and_values(self):
+        current = dict(schema_version=2, gongyu_version="0.11.0", harnesses=["codex"], runtime="herdr")
+        legacy = dict(current, schema_version=1, manuals="generate")
+        for record in (current, dict(current, runtime="none"), legacy, dict(legacy, manuals="existing"),
+                       dict(legacy, runtime="none", manuals="existing")):
+            with self.subTest(record=record):
+                self.assertEqual(parse_record(json.dumps(record).encode()), record)
+        invalid = [dict(current, schema_version=1), dict(current, manuals="existing"),
+                   dict(legacy, manuals="other"), dict(legacy, runtime="none"), dict(legacy, schema_version=True)]
+        for record in (current, legacy):
+            invalid.extend({k: v for k, v in record.items() if k != key} for key in record)
+            invalid.extend(dict(record, **change) for change in (
+                {"extra": None}, {"schema_version": 3}, {"schema_version": float(record["schema_version"])},
+                {"gongyu_version": None}, {"gongyu_version": "1.2"}, {"runtime": "other"},
+                {"harnesses": []}, {"harnesses": ["unknown"]}, {"harnesses": ["codex", "codex"]},
+                {"harnesses": "codex"}, {"harnesses": [[]]}))
+            with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                parse_record(b'{"runtime":"herdr",' + json.dumps(record).encode()[1:])
+        for record in invalid:
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                parse_record(json.dumps(record).encode())
+
     def test_absolute_home_without_ambient_user_profile(self):
         with patch.object(Path, "home", side_effect=RuntimeError("no ambient home")):
             self.call("apply", "--runtime", "none")
@@ -140,10 +163,10 @@ class ScopeTests(HostCase):
             self.assertEqual(report["selection"]["origin"]["harnesses"], "explicit")
             self.assertTrue((custom / "tech-lead.config.toml").is_file())
             saved = json.loads((self.home / ".agents/gongyu.json").read_bytes())
-            self.assertEqual(saved, dict(schema_version=1, gongyu_version=__version__, harnesses=["codex"], runtime="none", manuals="existing"))
+            self.assertEqual(saved, dict(schema_version=2, gongyu_version=__version__, harnesses=["codex"], runtime="none"))
             self.which.side_effect = lambda name: name
             data = self.call("apply", "--dry-run")
-            self.assertEqual(data["selection"]["origin"], {"runtime": "persisted", "harnesses": "persisted", "manuals": "auto"})
+            self.assertEqual(data["selection"]["origin"], {"runtime": "persisted", "harnesses": "persisted"})
             self.assertFalse((self.root / "ambient").exists())
             self.assertIn(str(self.home / ".codex/tech-lead.config.toml"), [a["path"] for a in data["actions"]])
             self.assertEqual(self.call("doctor", "--runtime", "herdr")["selection"]["origin"]["runtime"], "explicit")
@@ -166,7 +189,7 @@ class ScopeTests(HostCase):
 
     def test_reject_invalid_usage(self):
         for args in (("--harnesses", ""), ("--harnesses", "codex,"), ("--harnesses", "unknown"),
-                     ("--harnesses", "codex,codex"), ("--manuals", "generate", "--runtime", "none"),
+                     ("--harnesses", "codex,codex"), ("--manuals", "generate", "--runtime", "herdr"), ("--manuals", "existing"),
                      ("--copilot-home", "~/test"), ("--copilot-home", "relative"), ("--dry-run", "--check"),
                      ("--herdr-app-home", self.home), ("--home", ""), ("--codex-home", "")):
             self.call("apply", *args, code=2)

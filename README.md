@@ -27,7 +27,9 @@ Gongyu installs a Tech Lead role, a dispatch checklist skill, and local routing 
 
 You launch the Tech Lead in one of those tools. The Tech Lead plans the work and hands scoped tasks to workers. For changes that meet the review criteria, a reviewer from a different model family than the last substantive editor checks the result. You approve risky actions such as pushes, pull requests, and releases.
 
-Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch.
+Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch. With Herdr, the Tech Lead checks `hc --skill` and `herdr-app --skill` on demand under Gongyu's safety rules. Gongyu manages only the `dispatch-brief` skill.
+
+**Upgrading from v0.11.0?** Review the [installation record migration](docs/setup.md#upgrade-from-v0110) before running `gongyu apply`. Older releases cannot read the new record.
 
 Example: preview a Codex-only install without worker dispatch, then confirm it is ready. `example` stands in for a real model ID.
 
@@ -138,7 +140,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints `Launch:` (`primary_launch_command` in JSON) (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, Windows NTFS directory junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr`, `--runtime none`). |
 | `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and routing matrix capped at 6,000 UTF-8 bytes (`assign`, `assess`, `decide`, `matrix`, `open`). Read history with `log`. Use `gongyu ledger <subcommand> --json` for JSON. |
-| `gongyu uninstall` | Ownership-verified removal of managed roles, core assets, skill links and Windows NTFS directory junctions, and the `hc`/`herdr-app` manuals when the saved scope uses Herdr with generated manuals (including adopted manuals; see [ownership](docs/overlays.md)), while preserving `~/.agents/local/` and personal configs (`--dry-run`, `--json`). |
+| `gongyu uninstall` | Removes verified roles, core assets, `dispatch-brief` links or junctions, and the installation record. Preserves `~/.agents/local/`, personal configs, and legacy Herdr skills (`--dry-run`, `--json`). See [ownership](docs/overlays.md). |
 | `gongyu show [ASSET] [--raw]` | List bundled assets or print one by full ID or unique short name (for example, `setup`). Use `--raw` for the original bytes on a terminal. |
 
 ---

@@ -30,13 +30,9 @@ class Action:
     target: Path | None = None
     previous: bytes | None = None
     info: os.stat_result | None = None
-    adopted: bool = False
 
     def report(self):
-        result = {"group": self.group, "path": str(self.path), "status": self.status}
-        if self.adopted:
-            result["adopted"] = True
-        return result
+        return {"group": self.group, "path": str(self.path), "status": self.status}
 
     @property
     def pending(self):
@@ -53,6 +49,7 @@ class Plan:
     overlay_checked: bool = False
     shadows: list[str] = field(default_factory=list)
     herdr_issues: list[str] = field(default_factory=list)
+    legacy_manuals: list[str] = field(default_factory=list)
     use_junctions: bool = False
 
     @contextmanager
@@ -163,22 +160,27 @@ def load_overlay(homes):
     return text
 
 
-def manual(plan, tool, path, info, update, inspect):
-    present = info is not None and info.st_size > 0
-    if plan.scope.manuals == "existing":
-        plan.actions.append(Action("manual", path, "ok" if present else "optional-missing"))
-        return present
-    if present and not update:
-        plan.actions.append(Action("manual", path, "ok"))
-    elif inspect or plan.issues:
-        plan.actions.append(Action("manual", path, "create" if info is None else "update"))
-    else:
-        plan.file("manual", path, herdr.generate(plan.scope.clis[tool]))
-    saved = plan.scope.saved
-    owned = saved and saved["runtime"] == "herdr" and saved["manuals"] == "generate"
-    if not inspect and present and not owned:
-        plan.actions[-1].adopted = True
-    return True
+def legacy_manual_paths(homes):
+    """Report former skill locations without claiming ownership or blocking the plan."""
+    found = []
+    for tool in herdr.TOOLS:
+        target = homes.agents / "skills" / tool
+        path = target / "SKILL.md"
+        try:
+            if paths.regular(path) is not None:
+                found.append(str(path))
+        except (OSError, ValueError):
+            pass
+        for rel in (".claude/skills", ".gemini/config/skills"):
+            link = homes.home / rel / tool
+            try:
+                paths.ancestors(link)
+                info = paths.entry(link)
+                if info is not None and paths.is_directory_link(info) and paths.points_to(link, target):
+                    found.append(str(link))
+            except (OSError, ValueError):
+                continue
+    return found
 
 
 def build(homes, scope, *, update=False, inspect=False):
@@ -188,6 +190,7 @@ def build(homes, scope, *, update=False, inspect=False):
             raise ValueError(f"Home directory is missing: {homes.home}")
         if os.name != "nt":
             paths.check_posix_home_access(homes.home, homes.home.stat())
+        plan.legacy_manuals = legacy_manual_paths(homes)
         if scope.error:
             plan.actions.append(Action("scope", homes.record, "conflict"))
             raise ValueError(scope.error)
@@ -250,20 +253,6 @@ def build(homes, scope, *, update=False, inspect=False):
                 plan.file("role", path, output.encode("utf-8"), role=key)
 
         skills = ["dispatch-brief"]
-        if scope.runtime == "herdr":
-            manual_entries = []
-            for tool in herdr.TOOLS:
-                path = homes.agents / "skills" / tool / "SKILL.md"
-                with plan.checking("manual", path):
-                    info = paths.regular(path)
-                    if not inspect and scope.origin["manuals"] == "auto" and info is not None and info.st_size:
-                        raise ValueError("Existing manual requires --manuals existing or --manuals generate. "
-                                         "Choosing generate makes uninstall remove this file.")
-                    manual_entries.append((tool, path, info))
-            for tool, path, info in manual_entries:
-                with plan.checking("manual", path):
-                    if manual(plan, tool, path, info, update, inspect):
-                        skills.append(tool)
         for key, rel in (("claude", ".claude/skills"), ("agy", ".gemini/config/skills")):
             if key in scope.harnesses:
                 for skill in skills:

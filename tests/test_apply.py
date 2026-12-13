@@ -1,3 +1,4 @@
+import json
 import os
 import tomllib
 from unittest.mock import patch
@@ -38,6 +39,26 @@ class ApplyTests(HostCase):
         self.call("apply", "--harnesses", "all", "--update-core")
         self.call("uninstall")
         self.assertEqual([(p.read_bytes(), p.stat().st_mtime_ns) for p in private], before)
+
+    def test_upgrade_with_core_drift_requires_review_before_scope_migration(self):
+        self.which.side_effect = lambda name: name
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "codex", "--runtime", "herdr")
+        policy = self.put(".agents/sources/tech-lead.md", "Previous policy")
+        manual = self.put(".agents/skills/hc/SKILL.md", "Owner notes")
+        old = dict(schema_version=1, gongyu_version="0.11.0", harnesses=["codex"], runtime="herdr", manuals="generate")
+        record = self.put(".agents/gongyu.json", json.dumps(old))
+        self.assertIn("--update-core", self.call("doctor")["next"])
+        self.call("apply", code=1)
+        preview = self.call("apply", "--dry-run", "--update-core")
+        self.assertEqual({row["group"] for row in preview["actions"] if row["status"] == "update"}, {"scope", "core"})
+        self.assertEqual(json.loads(record.read_bytes()), old)
+        self.assertEqual(policy.read_bytes(), b"Previous policy")
+        self.call("apply", "--update-core")
+        self.assertEqual(policy.read_bytes(), assets.read("roles/tech-lead.md"))
+        self.assertEqual(json.loads(record.read_bytes())["schema_version"], 2)
+        self.assertEqual(manual.read_bytes(), b"Owner notes")
+        self.assertEqual(self.call("doctor", "--strict")["summary"]["state"], "converged")
 
     def test_concurrent_apply_stops_before_writing_and_can_retry(self):
         with paths.installation_lock(self.home):

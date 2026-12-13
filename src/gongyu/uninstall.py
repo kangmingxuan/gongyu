@@ -111,16 +111,15 @@ def build(homes):
         plan.issues.append(str(exc))
         return plan
 
-    saved = None
     with plan.checking("scope", homes.record) as record:
         inspect_file(record)
         if record.previous is not None:
-            saved = parse_record(record.previous)
+            parse_record(record.previous)
     for key, path in homes.roles().items():
         with plan.checking("role", path) as action:
             inspect_file(action, lambda data: roles.is_generated_file(key, data))
 
-    skills = ("dispatch-brief", *herdr.TOOLS)
+    skills = ("dispatch-brief",)
     skill_dir = homes.agents / "skills"
     for rel in (".claude/skills", ".gemini/config/skills"):
         for skill in skills:
@@ -129,12 +128,6 @@ def build(homes):
     for rel, asset in CORE.items():
         with plan.checking("core", homes.agents / rel) as action:
             inspect_file(action, lambda data: owns_core(asset, data))
-    for tool in herdr.TOOLS:
-        with plan.checking("manual", skill_dir / tool / "SKILL.md") as action:
-            if saved and saved["runtime"] == "herdr" and saved["manuals"] == "generate":
-                inspect_file(action)
-            elif paths.regular(action.path) is not None:
-                action.status = "skip"
 
     removals = {a.path for a in plan.actions if a.status == "remove"}
     for directory in [*(skill_dir / skill for skill in skills), skill_dir, homes.agents / "sources"]:
@@ -213,12 +206,9 @@ def remove(action):
 def execute(plan):
     if plan.issues:
         return
-    record = plan.actions[-1]
     try:
         for action in plan.actions:
             if action.status == "remove":
-                if action.group == "manual":
-                    verify(record)
                 remove(action)
     except (OSError, ValueError, RuntimeError) as exc:
         plan.issues.append(f"Uninstall failed at {action.path}: {exc}")

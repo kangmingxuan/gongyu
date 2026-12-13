@@ -240,51 +240,28 @@ class UITests(HostCase):
         self.assertEqual(self.call("apply", code=1)["overlay"]["status"], "missing")
         self.assertFalse(path.exists())
 
-    def test_adopted_manuals_in_preview_and_apply(self):
+    def test_legacy_skills_are_informational_in_apply_and_doctor(self):
         self.which.side_effect = lambda name: name
-        path = self.put(".agents/skills/hc/SKILL.md", "# Owner manual\n")
-        self.put(".agents/skills/herdr-app/SKILL.md", "# Other owner manual\n")
-        flags = ("--harnesses", "codex", "--runtime", "herdr")
-        for mode in ("existing", "generate"):
-            for options in (("--dry-run",), ()):
-                with self.subTest(mode=mode, options=options):
-                    args = (*flags, "--manuals", mode, *options)
-                    with patch.object(ui, "render", wraps=ui.render) as render:
-                        result = self.output("apply", "--home", self.home, "--color=never", *args)
-                    report = render.call_args.args[1]
-                    self.assertEqual("[adopt]" in result, mode == "generate")
-                    self.assertEqual("Uninstall will remove these manuals." in result, mode == "generate")
-                    self.assertEqual("<home>/.agents/skills/hc/SKILL.md" in result, mode == "generate")
-                    action = next(a for a in report["actions"] if a["path"] == str(path))
-                    self.assertEqual(action["status"], "ok")
-                    self.assertEqual(action.get("adopted"), True if mode == "generate" else None)
-                    folded = sum(a["status"] == "ok" and not a.get("adopted") for a in report["actions"])
-                    if folded:
-                        self.assertIn(f"[ok] {folded} (pass -v to list paths)", result)
-
-    def test_generate_reapply_keeps_owned_manuals_out_of_adoption(self):
-        self.which.side_effect = lambda name: name
-        flags = ("--harnesses", "codex", "--runtime", "herdr", "--manuals", "generate")
-        with patch("gongyu.apply.herdr.generate", return_value=b"# Generated manual\n"):
-            first = self.call("apply", *flags)
-        self.assertEqual([a["status"] for a in first["actions"] if a["group"] == "manual"], ["create", "create"])
-        for options in ((), ("--dry-run",), ("--check",)):
-            with self.subTest(options=options):
-                argv = ("apply", "--home", self.home, "--color=never", *options)
-                result = self.output(*argv)
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        path = self.put(".agents/skills/hc/SKILL.md", "# Owner notes\n")
+        self.put(".agents/skills/herdr-app/SKILL.md", "")
+        for cmd, *options in (("apply", "--dry-run"), ("apply",), ("apply", "--check"), ("doctor", "--strict")):
+            with self.subTest(cmd=cmd, options=options):
+                args = (cmd, "--home", self.home, "--color=never", "--harnesses", "codex", *options)
+                result = self.output(*args)
+                self.assertIn("left untouched for owner review and optional cleanup", result)
+                self.assertIn("<home>/.agents/skills/hc/SKILL.md", result)
+                self.assertIn("<home>/.agents/skills/herdr-app/SKILL.md", result)
+                self.assertNotIn("[issue]", result)
                 self.assertNotIn("[adopt]", result)
-                self.assertNotIn("Uninstall will remove", result)
-                report = json.loads(self.output(*argv, "--json"))
-                manuals = [a for a in report["actions"] if a["group"] == "manual"]
-                self.assertEqual([a["status"] for a in manuals], ["ok", "ok"])
-                self.assertTrue(all("adopted" not in a for a in manuals))
+                self.assertIn(str(path), self.output(*args, "-v"))
 
     def test_doctor_verbose_uses_saved_origins(self):
         self.which.side_effect = lambda name: name
-        self.call("apply", "--harnesses", "codex", "--runtime", "herdr", "--manuals", "existing")
+        self.call("apply", "--harnesses", "codex", "--runtime", "herdr")
         result = self.output("doctor", "--home", self.home, "-v", "--color=never")
-        for name in ("Runtime", "Manuals"):
-            self.assertRegex(result, rf"(?m)^{name} origin +saved$")
+        self.assertRegex(result, r"(?m)^Runtime origin +saved$")
+        self.assertNotIn("Manuals origin", result)
         self.assertEqual(self.call("doctor")["selection"]["origin"]["runtime"], "persisted")
 
     def test_launch_uses_custom_home_and_displays_resolved_primary(self):
@@ -318,13 +295,14 @@ class UITests(HostCase):
         self.assertTrue((codex_home / "tech-lead.config.toml").is_file())
         self.assertIn('Launch: codex --no-daemon -p tech-lead -m "example"\n', result)
 
-    def test_fresh_doctor_keeps_manual_update_visible(self):
+    def test_fresh_doctor_lists_empty_legacy_file_without_planning_an_update(self):
         self.which.side_effect = lambda name: name
         self.put(".agents/skills/hc/SKILL.md", "")
         result = self.output("doctor", "--home", self.home, "--harnesses", "codex",
                              "--runtime", "herdr", "--color=never")
         self.assertIn("Status: Not installed (fresh)", result)
-        self.assertRegex(result, r"\[update\] +manual +<home>/\.agents/skills/hc/SKILL\.md")
+        self.assertIn("<home>/.agents/skills/hc/SKILL.md", result)
+        self.assertNotIn("[update]", result)
         self.assertNotIn("[create]", result)
 
     def test_reports_observed_herdr_session(self):
@@ -334,7 +312,7 @@ class UITests(HostCase):
         with patch.dict(os.environ, HC_TERMINAL_ID="t42"):
             result = self.output(*flags)
             self.assertIn("Terminal ID reported (t42)", result)
-            self.assertIn("manuals: generate", result)
+            self.assertRegex(result, r"(?m)^Runtime +herdr$")
             self.assertIn("codex (explicit)", result)
             self.assertNotIn("In Herdr", result)
 
@@ -656,8 +634,8 @@ assert 'rich' not in sys.modules
         for flag in ("--expires-in", "--decision-id", "revoke"):
             self.assertIn(flag, help_for("ledger", "decide"))
         self.assertIn("--model example --trust-level trusted", assign)
-        self.assertEqual(__version__, "0.11.0")
-        self.assertIn('version = "0.11.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, "0.12.0")
+        self.assertIn('version = "0.12.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertIn("--raw", help_for("show"))
         for spelling in ("material_failure", "material-failure"):
             self.assertIn(spelling, help_for("ledger", "assess"))

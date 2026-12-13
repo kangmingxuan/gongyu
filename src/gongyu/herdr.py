@@ -3,7 +3,6 @@
 import json
 import re
 import stat
-import subprocess
 import tomllib
 
 from .paths import entry
@@ -93,16 +92,6 @@ def decode_herdr_scalar(raw: str) -> str | None:
     if s.lower() in {"null", "~"}:
         return ""
     return s
-
-
-def generate(executable: str) -> bytes:
-    result = subprocess.run([executable, "--skill"], capture_output=True, stdin=subprocess.DEVNULL, timeout=15, check=False)
-    if result.returncode:
-        raise ValueError(f"--skill exited with code {result.returncode}")
-    text = result.stdout.decode("utf-8")
-    if not text.strip() or text.startswith("\ufeff") or "\0" in text:
-        raise ValueError("--skill must return non-empty UTF-8 text without BOM or NUL")
-    return text.replace("\r\n", "\n").encode("utf-8")
 
 
 def check_fields(values):

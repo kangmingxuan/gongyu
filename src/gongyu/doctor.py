@@ -340,6 +340,7 @@ def diagnose(homes, scope, probe=False):
         "selection": scope.selection(),
         "clis": {name: cli_details(path, probe) for name, path in scope.clis.items()},
         "actions": [a.report() for a in plan.actions],
+        "legacy_manuals": plan.legacy_manuals,
         "overlay": local,
         **({"primary_launch_command": launch_command(binding, homes)} if state == "converged" else {}),
         "runtime_session": {"in_herdr_session": bool(terminal), "terminal_id": terminal},

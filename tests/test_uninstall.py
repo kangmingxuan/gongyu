@@ -34,10 +34,9 @@ class UninstallTests(HostCase):
         if os.name == "nt" and not paths.can_create_symlinks():
             self.skipTest("Host cannot create file symlinks")
 
-    def install_all(self, *args):
+    def install_all(self):
         self.which.side_effect = lambda name: name
-        with patch("gongyu.herdr.generate", side_effect=lambda tool: f"{tool} manual\n".encode()):
-            self.call("apply", "--harnesses", "all", "--runtime", "herdr", *args)
+        self.call("apply", "--harnesses", "all", "--runtime", "herdr")
 
     def test_round_trip_checks_every_destination_and_preserves_owner_files(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
@@ -50,7 +49,7 @@ class UninstallTests(HostCase):
         core = "AppData/Roaming/herdr-core" if os.name == "nt" else ".config/herdr-core"
         self.put(f"{core}/config.toml", "# keep\n")
         owner_files = {p: entry for p, entry in snapshot(self.home).items() if p.is_file()}
-        self.install_all("--manuals", "generate")
+        self.install_all()
         self.call("doctor", "--strict")
 
         before = snapshot(self.home)
@@ -60,7 +59,7 @@ class UninstallTests(HostCase):
         with patch("gongyu.cli.installation_lock", side_effect=AssertionError("dry-run took the lock")):
             preview = self.call("uninstall", "--dry-run")
         self.assertEqual(snapshot(self.home), before)
-        self.assertEqual(preview["summary"], {"mode": "dry-run", "planned_removals": 20})
+        self.assertEqual(preview["summary"], {"mode": "dry-run", "planned_removals": 12})
         self.assertEqual(preview["actions"][-1]["group"], "scope")
         result = self.call("uninstall")
         self.assertEqual(result["actions"], preview["actions"])
@@ -93,8 +92,8 @@ class UninstallTests(HostCase):
         link = self.home / ".claude/skills/dispatch-brief"
         paths.remove_directory_link(link, sibling.parent)
         link_directory(link, foreign.parent)
-        directory = self.home / ".gemini/config/skills/hc"
-        paths.remove_directory_link(directory, self.home / ".agents/skills/hc")
+        directory = self.home / ".gemini/config/skills/dispatch-brief"
+        paths.remove_directory_link(directory, self.home / ".agents/skills/dispatch-brief")
         directory.mkdir()
         self.put(directory / "mine", "owner skill")
         result = self.call("uninstall")
@@ -139,16 +138,128 @@ class UninstallTests(HostCase):
         self.assertFalse(source.exists())
         self.assertFalse(skill.exists())
 
-    def test_manuals_require_valid_generate_scope(self):
-        manuals = [self.put(f".agents/skills/{name}/SKILL.md", "owner manual") for name in ("hc", "herdr-app")]
-        self.install_all("--manuals", "existing")
-        for scenario in ("existing", "absent", "none"):
-            with self.subTest(scenario=scenario):
-                if scenario == "none":
-                    self.call("apply", "--runtime", "none", "--harnesses", "codex")
-                result = self.call("uninstall")
-                self.assertEqual({row["status"] for row in result["actions"] if row["group"] == "manual"}, {"skip"})
-                self.assertTrue(all(path.read_bytes() == b"owner manual" for path in manuals))
+    def legacy_skills(self):
+        files = [self.put(".agents/skills/hc/SKILL.md", b"\xffowner\r\n"),
+                 self.put(".agents/skills/herdr-app/SKILL.md", b"")]
+        links = {}
+        for directory in (".claude/skills", ".gemini/config/skills"):
+            for path in files:
+                link = self.home / directory / path.parent.name
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link_directory(link, path.parent)
+                links[link] = path.parent
+        return files, links
+
+    def test_migration_reports_legacy_paths_without_managing_them(self):
+        self.which.side_effect = lambda name: name
+        for runtime, mode in (("herdr", "generate"), ("herdr", "existing"), ("none", "existing")):
+            with self.subTest(runtime=runtime, mode=mode):
+                self.home = self.root / f"{runtime}-{mode}"
+                self.put(".agents/local/tech-lead.md", OVERLAY)
+                self.call("apply", "--harnesses", "codex", "--runtime", runtime)
+                files, links = self.legacy_skills()
+                legacy = {*files, *links}
+                before = {p: v for p, v in snapshot(self.home).items() if p in legacy}
+                old = dict(schema_version=1, gongyu_version="0.11.0", harnesses=["codex"], runtime=runtime, manuals=mode)
+                record = self.put(".agents/gongyu.json", json.dumps(old))
+                update = {"group": "scope", "path": str(record), "status": "update"}
+                selection = dict(harnesses=["codex"], runtime=runtime,
+                                 origin={"harnesses": "persisted", "runtime": "persisted"})
+
+                def check(command, *flags, pending=False, code=0):
+                    report = self.call(command, *flags, code=code)
+                    self.assertFalse(report["issues"])
+                    self.assertFalse(legacy.intersection(Path(row["path"]) for row in report["actions"]))
+                    self.assertEqual({p: v for p, v in snapshot(self.home).items() if p in legacy}, before)
+                    for link, target in links.items():
+                        self.assertTrue(paths.points_to(link, target))
+                    if command != "uninstall":
+                        self.assertCountEqual(report["legacy_manuals"], map(str, legacy))
+                        self.assertEqual(report["selection"], selection)
+                        self.assertEqual(update in report["actions"], pending)
+                    return report["summary"]
+
+                self.assertEqual(check("doctor", pending=True)["state"], "needs-apply")
+                self.assertEqual(check("apply", "--dry-run", pending=True)["planned_writes"], 1)
+                check("apply", "--check", pending=True, code=1)
+                self.assertEqual(json.loads(record.read_bytes()), old)
+                check("apply", pending=True)
+                current = dict(schema_version=2, gongyu_version=__version__, harnesses=["codex"], runtime=runtime)
+                self.assertEqual(json.loads(record.read_bytes()), current)
+                self.assertEqual(check("doctor", "--strict")["state"], "converged")
+                self.assertEqual(check("apply", "--check")["planned_writes"], 0)
+                self.assertEqual(check("apply", "--update-core")["planned_writes"], 0)
+                check("uninstall")
+                self.assertFalse(record.exists())
+
+    def test_uninstall_v1_preserves_legacy_skills_and_links(self):
+        self.install_all()
+        record = self.home / ".agents/gongyu.json"
+        record.write_bytes(json.dumps(dict(json.loads(record.read_bytes()), schema_version=1, manuals="generate")).encode())
+        files, links = self.legacy_skills()
+        report = self.call("uninstall")
+        self.assertFalse(record.exists())
+        self.assertEqual([p.read_bytes() for p in files], [b"\xffowner\r\n", b""])
+        for link, target in links.items():
+            self.assertTrue(paths.points_to(link, target))
+        self.assertEqual({row["group"] for row in report["actions"] if row["status"] == "remove"},
+                         {"core", "role", "link", "directory", "scope"})
+        for row in report["actions"]:
+            if row["status"] == "remove":
+                self.assertFalse(os.path.lexists(row["path"]))
+
+    def test_foreign_legacy_link_and_directory_are_not_reported(self):
+        self.install_all()
+        foreign = self.put(self.root / "foreign/SKILL.md", "owner")
+        link = self.home / ".claude/skills/hc"
+        link_directory(link, foreign.parent)
+        sibling = self.put(".gemini/config/skills/hc/SKILL.md", "independent")
+        external = self.put(self.root / "external-hc/SKILL.md", "external")
+        linked_skill = self.home / ".agents/skills/herdr-app"
+        link_directory(linked_skill, external.parent)
+        leaf = self.home / ".agents/skills/hc/SKILL.md"
+        leaf.parent.mkdir(parents=True)
+        if paths.can_create_symlinks():
+            with self.subTest(leaf="symlink"):
+                leaf.symlink_to(foreign)
+                try:
+                    for report in (self.call("doctor"), self.call("apply", "--check")):
+                        self.assertEqual(report["legacy_manuals"], [])
+                finally:
+                    leaf.unlink()
+        owner_file = self.put(leaf / "owner.txt", "owner directory")
+        for report in (self.call("doctor"), self.call("apply", "--check")):
+            self.assertEqual(report["legacy_manuals"], [])
+        self.call("uninstall")
+        self.assertTrue(paths.points_to(link, foreign.parent))
+        self.assertTrue(paths.points_to(linked_skill, external.parent))
+        self.assertEqual(owner_file.read_bytes(), b"owner directory")
+        self.assertEqual(sibling.read_bytes(), b"independent")
+        self.assertEqual(external.read_bytes(), b"external")
+
+    def test_linked_agents_root_and_dangling_legacy_links(self):
+        self.which.side_effect = lambda name: name
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "codex", "--runtime", "herdr")
+        files, links = self.legacy_skills()
+        hc_file = files[0]
+        hc_file.unlink()
+        hc_file.parent.rmdir()
+        expected = [str(files[1]), *(str(link) for link in links)]
+        for command, flags in (("doctor", ("--strict",)), ("apply", ("--check",))):
+            report = self.call(command, *flags)
+            self.assertFalse(report["issues"])
+            self.assertCountEqual(report["legacy_manuals"], expected)
+
+        linked_home = self.root / "linked-agents-home"
+        linked_home.mkdir()
+        outside = self.put(self.root / "outside-agents/skills/hc/SKILL.md", "external")
+        link_directory(linked_home / ".agents", outside.parents[2])
+        self.home = linked_home
+        for command, flags in (("doctor", ()), ("apply", ("--dry-run",))):
+            report = self.call(command, *flags, code=1)
+            self.assertEqual(report["legacy_manuals"], [])
+            self.assertEqual(outside.read_bytes(), b"external")
 
     def test_role_link_and_unsafe_ancestor_block_all_removals(self):
         self.call("apply")
@@ -241,9 +352,9 @@ class UninstallTests(HostCase):
     def test_global_instruction_reached_through_a_skill_link_keeps_its_route(self):
         self.require_file_symlinks()
         self.install_all()
-        owner = self.put(".agents/skills/hc/owner-rules.md", "global rules")
+        owner = self.put(".agents/skills/dispatch-brief/owner-rules.md", "global rules")
         global_file = self.home / ".agents/AGENTS.md"
-        via_skill = self.home / ".claude/skills/hc" / owner.name
+        via_skill = self.home / ".claude/skills/dispatch-brief" / owner.name
         redirect = self.root / "dotfiles-rule"
         redirect.symlink_to(via_skill)
         global_file.symlink_to(redirect)
@@ -259,11 +370,11 @@ class UninstallTests(HostCase):
     def test_relative_global_link_inside_redirected_directory_blocks_uninstall(self):
         self.require_file_symlinks()
         self.install_all()
-        owner = self.put(".agents/skills/hc/owner-rules.md", "global rules")
-        skill_link = self.home / ".claude/skills/hc"
+        owner = self.put(".agents/skills/dispatch-brief/owner-rules.md", "global rules")
+        skill_link = self.home / ".claude/skills/dispatch-brief"
         nested = self.home / "dotfiles/sub"
         nested.mkdir(parents=True)
-        (nested / "rules").symlink_to(Path("../../.claude/skills/hc") / owner.name)
+        (nested / "rules").symlink_to(Path("../../.claude/skills/dispatch-brief") / owner.name)
         redirect = self.home / "redirect"
         redirect.symlink_to(nested, target_is_directory=True)
         global_file = self.home / ".agents/AGENTS.md"
@@ -278,7 +389,7 @@ class UninstallTests(HostCase):
                 self.assertEqual(snapshot(self.home), before)
                 self.assertEqual(global_file.read_bytes(), b"global rules")
 
-    def test_identity_content_and_manual_scope_are_rechecked_before_removal(self):
+    def test_identity_content_and_scope_are_rechecked_before_removal(self):
         self.install_all()
         record = self.home / ".agents/gongyu.json"
         source = self.home / ".agents/sources/tech-lead.md"
@@ -306,14 +417,13 @@ class UninstallTests(HostCase):
         self.assertTrue(record.is_file())
 
         def change_policy(plan):
-            record.write_text(json.dumps({**json.loads(record.read_bytes()), "manuals": "existing"}), encoding="utf-8")
+            record.write_text(json.dumps({**json.loads(record.read_bytes()), "runtime": "none"}), encoding="utf-8")
             execute(plan)
 
         with patch.object(uninstall, "execute", side_effect=change_policy):
             self.call("uninstall", code=1)
         self.call("uninstall")
         self.assertFalse(record.exists())
-        self.assertEqual((self.home / ".agents/skills/hc/SKILL.md").read_bytes(), b"hc manual\n")
 
     def test_unlink_error_restores_readonly_role_and_retry_finishes(self):
         self.call("apply")

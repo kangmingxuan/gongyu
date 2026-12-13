@@ -90,7 +90,7 @@ class DoctorTests(HostCase):
     def test_herdr_session_hint_is_nonblocking_and_ledger_diagnostics_are_readonly(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.which.side_effect = lambda name: name
-        self.call("apply", "--runtime", "herdr", "--manuals", "existing", "--harnesses", "codex")
+        self.call("apply", "--runtime", "herdr", "--harnesses", "codex")
         local = self.home / ".agents/local"
         with patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
             result = self.call("doctor", "--strict")

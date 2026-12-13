@@ -288,14 +288,11 @@ def main(argv=None):
         }}
     report = {"schema_version": 1, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
     if json_output:
-        output = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+        output = json.dumps(report, ensure_ascii=True, indent=2) + "\n"
         if hasattr(sys.stdout, "buffer"):
-            sys.stdout.buffer.write(output.encode("utf-8", "backslashreplace"))
+            sys.stdout.buffer.write(output.encode("ascii"))
         else:
-            try:
-                sys.stdout.write(output)
-            except UnicodeEncodeError:
-                sys.stdout.write(json.dumps(report, ensure_ascii=True, indent=2) + "\n")
+            sys.stdout.write(output)
     else:
         from . import ui
         if "error" in report:

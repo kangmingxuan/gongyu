@@ -6,6 +6,8 @@ Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with dire
 
 - Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, `ledger open`, `ledger log`, or `ledger matrix` for more detail, such as full paths and records.
 - Each command that accepts `--json` also accepts `--color auto|always|never`.
+- `--json` writes ASCII-escaped JSON so non-ASCII paths survive shell piping across Windows code pages.
+- On Windows, printed `Next:` and `Launch:` commands (and commands in JSON `next` and `primary_launch_command`) use PowerShell quoting. Replace any `<...>` placeholders and run those commands in PowerShell, not `cmd.exe`. If a legacy code-page terminal escapes characters in a path, read the command from parsed JSON (for example, `--json | ConvertFrom-Json`).
 - A nonempty `NO_COLOR` selects plain output.
 - Redirect `show ASSET` or use `show ASSET --raw` on a terminal to read the original file.
 - Redirect `ledger matrix` to render Markdown from the ledger without changing `matrix.md`. Use `ledger matrix --refresh` to write the full snapshot.

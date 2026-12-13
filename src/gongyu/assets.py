@@ -13,7 +13,7 @@ CATALOG = {
     "docs/methodology.md": "Select workers and verify their results.",
     "docs/advanced.md": "Configure launcher entries, templates, and custom homes.",
     "roles/tech-lead.md": "Portable Tech Lead policy.",
-    "roles/local-tech-lead.md.template": "Starter for machine-local bindings.",
+    "roles/local-tech-lead.md.template": "Starter for machine-local Tech Lead prose.",
     "skills/dispatch-brief/SKILL.md": "Checklist for worker briefs.",
     "herdr/config.toml": "Herdr Core configuration example.",
     "herdr/programs.json.template": "Herdr GUI launcher menu starter.",

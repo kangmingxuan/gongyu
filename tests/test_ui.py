@@ -146,7 +146,7 @@ class UITests(HostCase):
 
         fresh = doctor("fresh")
         self.assertIn("not created yet", fresh)
-        self.assertIn("0 installed, 6 pending", fresh)
+        self.assertIn("0 installed, 5 pending", fresh)
         self.assertIn("gongyu apply --dry-run", fresh)
         self.assertNotIn("[create]", fresh)
         self.assertIn("[create]", doctor("fresh", "-v"))
@@ -160,6 +160,7 @@ class UITests(HostCase):
         self.assertIn("needs edits", onboarding)
         self.assertIn("codex (saved)", onboarding)
         self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.set_lead()
         pending = doctor("needs-apply")
         self.assertIn("[update]", pending)
         self.assertRegex(pending, r"\d+ up to date, 1 pending")
@@ -167,7 +168,7 @@ class UITests(HostCase):
         ready = doctor("converged")
         self.assertIn('codex --no-daemon -p tech-lead -m "example"\n', ready)
         self.assertIn("Primary Tech Lead", ready)
-        self.assertIn("codex / example / -", ready)
+        self.assertIn("codex / default / example / default", ready)
         self.assertNotIn("matrix.md", ready)
         self.assertNotIn(".config.toml", ready)
         self.assertNotIn("copilot", ready)
@@ -185,47 +186,35 @@ class UITests(HostCase):
         path = self.home / ".agents/local/tech-lead.md"
         args = ("--home", self.home, "--color=never")
         applied = self.output("apply", *args)
-        self.assertIn("Roles written, but <home>/.agents/local/tech-lead.md still has unresolved bindings.", applied)
+        self.assertIn("Roles written, but <home>/.agents/local/tech-lead.md still has unresolved placeholders.", applied)
         self.assertIn("Next: Replace the remaining <...> placeholders in <home>/", applied)
         diagnosed = self.output("doctor", *args)
         lines = path.read_text(encoding="utf-8").splitlines()
-        row = next(i for i, text in enumerate(lines, 1) if text.startswith("| `claude` · "))
-        primary = next(i for i, text in enumerate(lines, 1) if text.startswith("- **Primary Tech Lead**"))
-        self.assertIn(f"\nline {row}: <claude-lead-model>, <effort>, <assigned-or-untested>\n", diagnosed)
-        self.assertIn(f"line {primary}: <primary-harness>, <primary-model>", diagnosed)
-        self.assertNotIn("[overlay]", diagnosed)
-        self.assertNotIn("Invalid Primary Tech Lead binding.", diagnosed)
-        source = lines[row - 1]
+        source = "- <local-launch-or-permission-note>"
+        line = lines.index(source) + 1
+        self.assertIn(f"line {line}: <local-launch-or-permission-note>", diagnosed)
+        self.assertIn("Primary Tech Lead is unset.", diagnosed)
         self.assertNotIn(source, diagnosed)
         self.assertEqual(self.output("doctor", *args, "-v").count(source), 1)
         report = self.call("doctor")
         self.assertTrue(any(p["text"] == source for p in report["overlay"]["problems"]))
-        self.assertTrue(any(p["reason"].startswith("Invalid Primary") for p in report["overlay"]["problems"]))
         for options in ((), ("--dry-run",), ("--check",)):
             change = self.output("apply", *args, *options)
-            self.assertIn("still has unresolved bindings.", change)
+            self.assertIn("still has unresolved placeholders.", change)
             self.assertIn("Replace the remaining", change)
             if not options:
                 self.assertIn("No files changed\n", change)
-                self.assertNotIn("No changes needed", change)
         self.assertEqual(self.call("apply")["overlay"], {"path": str(path), "status": "unresolved-placeholders"})
-        self.put(path, OVERLAY + "\nCapability: <codex-capabilities>\n")
-        self.assertIn("Replace the remaining", self.output("doctor", *args))
-        self.put(path, OVERLAY.replace("assigned", "trial"))
+        self.put(path, OVERLAY + "\n## Unknown\n")
         diagnosed = self.output("doctor", *args)
-        self.assertIn("Primary Tech Lead status must be assigned, qualified, or primary.", diagnosed)
-        self.assertIn("invalid Primary Tech Lead", diagnosed)
-        self.assertIn("Next: Set one valid Primary Tech Lead binding in <home>/", diagnosed)
-        for options in ((), ("--dry-run",), ("--check",)):
-            change = self.output("apply", *args, *options)
-            self.assertIn("still has an invalid Primary Tech Lead binding.", change)
-            self.assertIn("Next: Set one valid Primary Tech Lead binding in <home>/", change)
-        self.assertIn("No files changed\n", self.output("apply", *args))
+        self.assertIn("Unknown H2 section 'Unknown'", diagnosed)
+        self.assertIn("Next: Fix the reported overlay sections", diagnosed)
+        self.assertIn("still has invalid overlay sections.", self.output("apply", *args))
 
     @has_rich
     def test_incomplete_apply_uses_warning_panel(self):
         raw = self.output("apply", "--home", self.home, "--color=always", stream=io.StringIO())
-        self.assertIn("still has unresolved bindings.", SGR.sub("", raw))
+        self.assertIn("still has unresolved placeholders.", SGR.sub("", raw))
         # Rich picks truecolor, 256-color, or 16-color codes from the host; accept each form of the warning color.
         self.assertRegex(raw, r"\x1b\[(38;2;251;191;36|38;5;214|33)m╭─")
 
@@ -238,7 +227,7 @@ class UITests(HostCase):
                 self.assertFalse(path.exists())
                 result = self.output("apply", "--home", self.home, mode, "--color=never", code=code)
                 self.assertIn("Next: gongyu apply", result)
-                self.assertNotIn("still has unresolved bindings", result)
+                self.assertNotIn("still has unresolved placeholders", result)
         self.put(".codex/tech-lead.config.toml", "Owner configuration")
         self.assertEqual(self.call("apply", code=1)["overlay"]["status"], "missing")
         self.assertFalse(path.exists())
@@ -250,6 +239,8 @@ class UITests(HostCase):
         self.put(".agents/skills/herdr-app/SKILL.md", "")
         for cmd, *options in (("apply", "--dry-run"), ("apply",), ("apply", "--check"), ("doctor", "--strict")):
             with self.subTest(cmd=cmd, options=options):
+                if cmd == "doctor":
+                    self.set_lead()
                 args = (cmd, "--home", self.home, "--color=never", "--harnesses", "codex", *options)
                 result = self.output(*args)
                 self.assertIn("left untouched for owner review and optional cleanup", result)
@@ -268,8 +259,9 @@ class UITests(HostCase):
         self.assertEqual(self.call("doctor")["selection"]["origin"]["runtime"], "persisted")
 
     def test_launch_uses_custom_home_and_displays_resolved_primary(self):
-        self.put(".agents/local/tech-lead.md", OVERLAY.replace("`example` |", "`example` (`high`) |"))
+        self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply")
+        self.set_lead(effort="high")
         ambient = self.root / "different codex home"
         effective = self.home / ".codex"
         if os.name == "nt":
@@ -283,8 +275,8 @@ class UITests(HostCase):
                 result = self.output("doctor", "--home", self.home, "--strict", "--color=never")
                 report = self.call("doctor", "--strict")
                 self.assertIn("Launch: " + prefix + "codex", result)
-                self.assertIn("codex / example / high", result)
-        self.assertEqual(report["overlay"]["primary"], {"harness": "codex", "model": "example", "effort": "high"})
+                self.assertIn("codex / default / example / high", result)
+        self.assertEqual(report["primary_lead"], {"harness": "codex", "route": "default", "model": "example", "effort": "high"})
         with patch.dict(os.environ, CODEX_HOME=str(effective)):
             self.assertIn("Launch: codex", self.output("doctor", "--home", self.home, "--strict"))
 
@@ -292,6 +284,7 @@ class UITests(HostCase):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         codex_home = self.home / "codex profile"
         self.call("apply", "--codex-home", codex_home, "--runtime", "none")
+        self.set_lead()
         with (patch.object(Path, "home", return_value=self.home),
               patch.dict(os.environ, CODEX_HOME="~/codex profile")):
             result = self.output("doctor", "--strict", "--color=never")
@@ -507,10 +500,11 @@ assert 'rich' not in sys.modules
         self.assertIn("2 unassessed, 2 active grants/cooldowns", text)
         self.assertEqual(self.call("doctor")["ledger"]["active_decisions"], 2)
         self.put(".agents/local/ledger.db", "invalid")
-        text = SGR.sub("", self.output("doctor", "--home", self.home, "--strict"))
+        text = SGR.sub("", self.output("doctor", "--home", self.home, "--strict", code=1))
         self.assertRegex(text, r"Routing history +invalid")
         self.assertIn(self.call("doctor")["ledger"]["error"], text)
-        self.assertLess(text.index("Warning:"), text.index("Launch:"))
+        self.assertIn("Warning: Routing history could not be verified.", text)
+        self.assertNotIn("Launch:", text)
 
     @has_rich
     def test_invalid_routing_history_uses_error_style(self):
@@ -637,8 +631,8 @@ assert 'rich' not in sys.modules
         for flag in ("--expires-in", "--decision-id", "revoke"):
             self.assertIn(flag, help_for("ledger", "decide"))
         self.assertIn("--model example --effort default --trust-level trusted", assign)
-        self.assertEqual(__version__, "0.13.0")
-        self.assertIn('version = "0.13.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, "0.14.0")
+        self.assertIn('version = "0.14.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertIn("--raw", help_for("show"))
         for spelling in ("material_failure", "material-failure"):
             self.assertIn(spelling, help_for("ledger", "assess"))
@@ -716,7 +710,7 @@ assert 'rich' not in sys.modules
                 command, options[0], "--color=never", *map(str, options[1:])]
             human = self.output(*argv, stream=io.StringIO(), code=code)
             report = json.loads(self.output(*argv, "--json", stream=io.StringIO(), code=code))
-            self.assertEqual(report["schema_version"], 2)
+            self.assertEqual(report["schema_version"], 3)
             step = report["next"]
             if report.get("overlay"):
                 path = report["overlay"]["path"]
@@ -729,6 +723,7 @@ assert 'rich' not in sys.modules
         fresh = compare("doctor", *flags)
         compare("apply", "--dry-run", *flags)
         applied = compare("apply", *flags)
+        self.set_lead()
         onboarding = compare("doctor", *flags)
         for report, options in ((fresh, ["--dry-run"]), (applied, []), (onboarding, [])):
             for flag in flags[::2]:

@@ -80,16 +80,24 @@ def catalog_parser(subs, prefix, name, fields):
 def config_parser(commands):
     root = command(commands, "config", "Inspect and edit local harness settings.", "config show")
     subs = root.add_subparsers(dest="config_command", required=True)
-    show = command(subs, "show", "Show current default routes and capability sets.", "config show")
+    show = command(subs, "show", "Show the Primary Tech Lead, default routes, and capability sets.", "config show")
     route = command(subs, "route", "Set a default route for new attempts and decision tuples.", "config route --harness codex --route default")
     caps = command(subs, "capabilities", "Replace a harness capability set.",
                    "config capabilities --harness codex --set browser,image-input")
-    for sub in (show, route, caps):
+    lead = command(subs, "lead", "Set or clear the Primary Tech Lead. Requires --actor owner.",
+                   "config lead --harness codex --route default --model example --effort default --actor owner")
+    for sub in (show, route, caps, lead):
         ledger_options(sub)
     for sub in (route, caps):
         harness_option(sub, required=True)
     route.add_argument("--route", required=True, metavar="ROUTE", help="Route for new attempts.")
     caps.add_argument("--set", required=True, metavar="LIST", help="Comma-separated capability names. Pass an empty string to clear the set.")
+    harness_option(lead)
+    lead.add_argument("--route", metavar="ROUTE", help="Exact route in the agent identity.")
+    lead.add_argument("--model", metavar="MODEL", help="Exact model to launch.")
+    lead.add_argument("--effort", metavar="EFFORT", help="Explicit effort. Use default for the harness default.")
+    lead.add_argument("--actor", metavar="ACTOR", help="Set to owner to confirm owner authority.")
+    lead.add_argument("--clear", action="store_true", help="Clear the selector without removing the agent.")
     catalog_parser(subs, "config", "capability", ("description",))
 
 
@@ -263,11 +271,11 @@ def run(args):
     overlay_text = plan.overlay
     if (mode != "apply" or plan.issues) and any(a.group == "overlay" and a.status == "create" for a in plan.actions):
         overlay_text = None  # The starter is part of the plan, but was not installed.
-    overlay_status, _, _ = doctor.check_overlay(overlay_text, scope.harnesses, checked=plan.overlay_checked)
+    overlay = doctor.check_overlay(overlay_text, checked=plan.overlay_checked)
     return code, {"selection": scope.selection(), "actions": [a.report() for a in plan.actions],
                   "issues": plan.issues, "summary": {"mode": mode, "planned_writes": pending},
                   "legacy_manuals": plan.legacy_manuals,
-                  "overlay": {"path": str(homes.overlay), "status": overlay_status}}
+                  "overlay": {"path": str(homes.overlay), "status": overlay["status"]}}
 
 
 def exception_details(exc, command, *, json_output):
@@ -375,7 +383,7 @@ def main(argv=None):
         hint = error_hint or advice["hint"]
         del advice["hint"]
         data["error"] = {"code": error_code, "message": data["error"], "hint": hint}
-    report = {"schema_version": 2, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
+    report = {"schema_version": 3, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
     if json_output:
         output = json.dumps(report, ensure_ascii=True, indent=2) + "\n"
         if hasattr(sys.stdout, "buffer"):

@@ -14,14 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from gongyu.cli import main
 
-OVERLAY = """## Active Matrix
-
-- **Primary Tech Lead**: `codex` · `example`
-
-| Agent · model | Use | Status | n | Basis |
-| --- | --- | --- | --- | --- |
-| `codex` · `example` | Lead | `assigned` | 0 | Local inventory |
-"""
+OVERLAY = "## Harness Notes\n\nCheck local CLI permissions.\n"
 
 
 class HostCase(unittest.TestCase):
@@ -52,3 +45,7 @@ class HostCase(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data.encode() if isinstance(data, str) else data)
         return path
+
+    def set_lead(self, harness="codex", route="default", model="example", effort="default"):
+        return self.call("config", "lead", "--actor", "owner", "--harness", harness,
+                         "--route", route, "--model", model, "--effort", effort)

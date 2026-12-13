@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
 from tests import ROOT
-from gongyu import assets, ledger
+from gongyu import assets, ledger, roles
 from gongyu.cli import main
 
 
@@ -50,6 +50,12 @@ class AssetTests(unittest.TestCase):
         guide = assets.read("docs/usage.md").decode("utf-8")
         self.assertTrue(any("removal" in line and "(advanced.md)" in line for line in guide.splitlines()))
         self.assertIn("Run Step 2 of the smoke test in gongyu show docs/usage.md.", guide)
+
+    def test_usage_role_load_quote_matches_generated_precedence(self):
+        guide = assets.read("docs/usage.md").decode("utf-8")
+        quote = re.search(r"The response quotes “([^”]+)”", guide)
+        self.assertIsNotNone(quote)
+        self.assertIn(quote[1], roles.OVERLAY_PRECEDENCE.splitlines())
 
     def test_ledger_guidance_matches_cli(self):
         reference = (ROOT / "README.md").read_text(encoding="utf-8")

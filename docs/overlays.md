@@ -1,30 +1,46 @@
 # Installation Ownership
 
-Gongyu separates upstream portable assets, static owner bindings, and dynamic local routing state:
+Gongyu separates upstream portable assets, owner-maintained prose, and dynamic local routing state:
 
 | Path | Layer | Owner and behavior |
 | --- | --- | --- |
 | `~/.agents/sources/tech-lead.md` and `~/.agents/skills/dispatch-brief/SKILL.md` | Upstream core | Installed by Gongyu from `roles/` and `skills/`. Review differences before running `gongyu apply --update-core`; removed by `gongyu uninstall` when frontmatter ownership matches. |
-| `~/.agents/local/tech-lead.md` | **Static** local bindings | Owner-maintained `Harnesses & Capabilities`, `Active Matrix` (Primary Tech Lead with `assigned`, `qualified`, or `primary` status), installed Herdr templates, and `Delegation override`. Created trimmed to `--harnesses` across both tables when absent; never overwritten by `apply` or removed by `uninstall`. |
-| `~/.agents/local/ledger.db` | **Warm** dynamic state | Local SQLite WAL database. Query current roles with `gongyu ledger role list`, default routes and applied capabilities with `gongyu config show`, and routing qualification with `gongyu ledger matrix`. Created by `gongyu apply` or the first ledger or config write. Later applies preserve it. Uninstall leaves it in place. |
+| `~/.agents/local/tech-lead.md` | Local prose | The owner maintains machine-local practice. Apply creates the starter when the file is missing. Apply and uninstall preserve any existing overlay. |
+| `~/.agents/local/ledger.db` | **Warm** dynamic state | Local SQLite WAL database. Query current roles with `gongyu ledger role list`, default routes, applied capabilities, and the Primary Tech Lead with `gongyu config show`, and routing qualification with `gongyu ledger matrix`. Created by `gongyu apply` or the first ledger or config write. Later applies preserve it. Uninstall leaves it in place. |
 | `~/.agents/local/matrix.md` | **Hot** dynamic state | Compact Markdown routing view (`<= 6,000 UTF-8 bytes`) deterministically regenerated from `ledger.db` on `assess`, `decide`, `remove-agent`, and `matrix --refresh`. By default, `matrix`, `open`, and `log` are read-only. The `--role` and `--capability` filters affect only displayed output. Initialized by `apply` if missing; never removed by `uninstall`. |
 | `~/.agents/local/runs/` | **Cold** dynamic state | Raw run directories (`YYYY/MM/YYYY-MM-DD-<topic>/`) holding dispatch briefs, worker result files, and verification outputs. Never removed by `uninstall`. |
-| `~/.agents/local/dispatch-log.md` | Legacy / narrative notes | Created if absent and preserved untouched for backward compatibility and optional human notes; never overwritten or removed. |
+| `~/.agents/local/dispatch-log.md` | Legacy notes | Doctor suggests optional manual cleanup. Apply and uninstall preserve any existing file. |
 | `~/.agents/skills/hc/SKILL.md` and `~/.agents/skills/herdr-app/SKILL.md` | Legacy Herdr skills | Owner-managed. Gongyu leaves both files and their links untouched, including during `apply --update-core` and `uninstall`. |
 | `~/.agents/gongyu.json` | Installation scope | Schema 2 stores `harnesses` and `runtime` with the schema and Gongyu versions. Custom home paths resolve live on every invocation. |
 
-The overlay can explain when an agent is appropriate, which permissions to verify, and how to review its work. Query current database facts during dispatch. If the overlay disagrees with a database-owned value, use the database value and report the drift. Doctor still reads the Primary Tech Lead launch declaration from the overlay.
+## Prose Overlay
+
+Use these optional second-level headings. Use each heading at most once.
+
+- **Harness Notes** for local launch behavior and permission checks.
+- **Dispatch Preferences** for how to choose, brief, and verify a worker.
+- **Herdr Templates & Delegation** for local launcher and delegation practice.
+- **Pending Upstream** for portable changes still under review.
+- **Owner-Approved Deviations** for each approved widening. Record the owner decision date and scope in a heading or bullet.
+
+Use third-level and deeper headings freely. Doctor ignores headings inside fenced code blocks. Strict doctor rejects unknown or repeated second-level headings and unresolved starter placeholders. Overlays above 8 KiB and Markdown tables generate warnings. Doctor lists third-level headings and bullets from Owner-Approved Deviations. It warns on visible content outside those entries.
+
+When upgrading an overlay, restate `Delegation override: DISABLED` or narrower delegation bounds as explicit sentences under Herdr Templates & Delegation. For example, write “Ask the owner before approving any worker prompt.” Preserve routing restrictions and exclusions in Dispatch Preferences. Move every dated widening into Owner-Approved Deviations and include the owner decision date and scope.
+
+Apply composes the baseline, the generated precedence rules, and the overlay in that order. The baseline governs. The overlay binds local practice and may narrow the baseline. Only dated and scoped entries under Owner-Approved Deviations may widen it. Hard Deny rules, untrusted-external containment, one-way authority, owner exclusion, owner-only Tier-2 grants, and the cross-family floor always apply.
+
+Query database values during dispatch. Use `gongyu config show` for routes, applied capabilities, and the Primary Tech Lead. Use `gongyu ledger role list` for roles and `gongyu ledger matrix` for qualification. Use the database value when it disagrees with prose. Report the drift.
 
 ## Generated Role Outputs & Skill Links
 
-Run `gongyu apply` only after static edits to `~/.agents/local/tech-lead.md` or upstream upgrades (dynamic `gongyu ledger` updates write to `ledger.db` and `matrix.md` directly without recompiling role files). `gongyu apply` renders read-only (`0400` on POSIX, `ReadOnly` on Windows) role files for selected harnesses:
+Run `gongyu apply` after prose edits or upstream upgrades. Database updates take effect without recompiling roles. `gongyu apply` renders read-only (`0400` on POSIX, `ReadOnly` on Windows) role files for selected harnesses:
 
 - **Claude Code:** `~/.claude/agents/tech-lead.md`
 - **Antigravity (`agy`):** `~/.gemini/config/agents/tech-lead.md`
 - **Codex CLI:** `<effective Codex home>/tech-lead.config.toml`
 - **GitHub Copilot CLI:** `<effective Copilot home>/agents/tech-lead.agent.md`
 
-Use `gongyu apply --check` to detect pending role writes and `gongyu doctor --strict` to validate static bindings and print the Primary Tech Lead launch command.
+Use `gongyu apply --check` to detect pending role writes and `gongyu doctor --strict` to validate the overlay and the configured lead and print the Primary Tech Lead launch command.
 
 Gongyu links only `~/.agents/skills/dispatch-brief` into `~/.claude/skills/` for Claude and `~/.gemini/config/skills/` for Antigravity. On Windows, when Developer Mode or `SeCreateSymbolicLinkPrivilege` is unavailable, `gongyu apply` automatically creates an **NTFS Directory Junction** (`mklink /J`) instead of failing. `apply`, `doctor`, and `uninstall` verify link targets across both symlinks and NTFS junctions.
 
@@ -33,3 +49,5 @@ Gongyu links only `~/.agents/skills/dispatch-brief` into `~/.claude/skills/` for
 Pass the same custom `--home`, `--codex-home`, and `--copilot-home` flags on both `gongyu uninstall --dry-run` and `gongyu uninstall`. Uninstall checks generated role headers, core file frontmatter, and exact `dispatch-brief` link targets. It removes verified links without traversing them. It removes managed core files separately. It accepts both installation record schemas and preserves personal global instructions, independent custom agents, Herdr configuration, and all of `~/.agents/local/`.
 
 For either runtime, `doctor` and `apply` report any detected legacy skill files above in `legacy_manuals`. They also list `hc` and `herdr-app` directory links or junctions in the Claude and Antigravity skill directories only when they point to the corresponding `~/.agents/skills/` directory. Review these paths before any optional manual cleanup. The list does not establish ownership.
+
+Doctor lists optional cleanup commands for legacy dispatch logs and skills in `legacy_suggestions`. It suggests removing a dispatch log that contains only the exact old scaffold. For other dispatch logs it suggests moving the file under `~/.agents/local/runs/`. Doctor also lists migration commands for legacy overlay sections. Review each suggestion before running it.

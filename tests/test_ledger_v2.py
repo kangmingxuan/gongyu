@@ -9,6 +9,39 @@ from tests import HostCase
 
 
 class LedgerV2Tests(HostCase):
+    def test_config_lead_requires_owner_explicit_tuple_and_receipt(self):
+        lead = ("--harness", "codex", "--route", "private-route", "--model", "example", "--effort", "high")
+        self.assertIsNone(self.call("config", "show")["primary_lead"])
+        for flags in (lead, (*lead, "--actor", "worker"), ("--clear",), ("--actor", "owner"),
+                      (*lead[:-2], "--actor", "owner"), (*lead[:2], *lead[4:], "--actor", "owner"),
+                      (*lead, "--actor", "owner", "--clear")):
+            with self.subTest(flags=flags):
+                report = self.call("config", "lead", *flags, code=2)
+                self.assertEqual(report["error"]["code"], "invalid_usage")
+        self.assertEqual(self.call("config", "lead", *lead, "--actor", "owner", code=1)["error"]["code"],
+                         "invalid_state")
+        self.assertIsNone(self.call("config", "lead", "--clear", "--actor", "owner")["primary_lead"])
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.call("apply")
+        self.call("config", "lead", *lead, "--actor", "owner", "--harness", "agy", code=1)
+        expected = dict(harness="codex", route="private-route", model="example", effort="high")
+        self.assertEqual(self.call("config", "lead", *lead, "--actor", "owner")["primary_lead"], expected)
+        self.set_lead(route="private-route", effort="high")
+        with ledger.read_database(self.db_path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM primary_lead").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM bindings").fetchone()[0], 0)
+        self.assertEqual(self.call("config", "show")["primary_lead"], expected)
+        removed = self.remove("--actor", "owner", "--model", "example", "--route", "private-route",
+                              "--effort", "high", code=1)
+        self.assertEqual(removed["error"]["code"], "removal_blocked")
+        replacement = self.set_lead(model="replacement")["primary_lead"]
+        self.assertEqual(self.call("config", "show")["primary_lead"], replacement)
+        self.assertIsNone(self.call("config", "lead", "--clear", "--actor", "owner")["primary_lead"])
+        self.assertIsNone(self.call("config", "show")["primary_lead"])
+        with ledger.read_database(self.db_path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 2)
+
     def setUp(self):
         super().setUp()
         self.local = self.home / ".agents/local"

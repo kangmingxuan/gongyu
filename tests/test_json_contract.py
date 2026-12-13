@@ -18,10 +18,10 @@ class JsonContractTests(HostCase):
 
         def capture(key, *args, code=0):
             report = self.call(*args, code=code)
-            if key in ("doctor", "doctor strict", "apply", "apply check", "uninstall", "show asset"):
+            if key.startswith("doctor") or key in ("apply", "apply check", "uninstall", "show asset"):
                 # Host details, file paths and the human plan vary by platform. Their fields and
                 # behavior have dedicated tests. Snapshot the stable parts of these reports.
-                for field in ("host", "clis", "actions", "next", "content", "runtime_session"):
+                for field in ("host", "clis", "actions", "next", "content", "runtime_session", "primary_launch_command"):
                     report.pop(field, None)
             command_reports[key] = report
             return report
@@ -42,6 +42,23 @@ class JsonContractTests(HostCase):
         capture("config show", "config", "show")
 
         capture("apply", "apply", *scope)
+        lead = ("--harness", "codex", "--route", "default", "--model", "example", "--effort", "high")
+        capture("config lead refusal", "config", "lead", *lead, code=2)
+        capture("config lead set", "config", "lead", *lead, "--actor", "owner")
+        capture("config show with lead", "config", "show")
+        self.put(".agents/local/tech-lead.md", "## Active Matrix\n")
+        capture("doctor strict legacy overlay", "doctor", "--strict", code=1)
+        self.put(".agents/local/tech-lead.md", "## Owner-Approved Deviations\n### Decision\n- Scope and date.\n")
+        self.call("apply")
+        capture("doctor strict ready", "doctor", "--strict")
+        self.put(".agents/local/tech-lead.md",
+                 "## Herdr Templates & Delegation\nDelegation override: DISABLED\n\n"
+                 "## Owner-Approved Deviations\n- 2026-01-01 scope A.\n\n"
+                 "Dated approval in paragraph form.\n")
+        self.call("apply")
+        capture("doctor strict overlay warnings", "doctor", "--strict")
+        capture("config lead clear", "config", "lead", "--clear", "--actor", "owner")
+        capture("doctor strict unset lead", "doctor", "--strict", code=1)
         capture("ledger role add", "ledger", "role", "add", "custom", "--definition", "Review contracts",
                 "--verification", "Run contract checks")
         capture("config capability add", "config", "capability", "add", "evidence", "--description", "Read evidence")
@@ -83,6 +100,8 @@ class JsonContractTests(HostCase):
                 report["next"] = report["next"].replace(quote(str(self.home)), "<home>")
             if "overlay" in report:
                 report["overlay"]["path"] = report["overlay"]["path"].replace(str(self.home), "<home>").replace("\\", "/")
+            for suggestion in report.get("legacy_suggestions", []):
+                suggestion["path"] = suggestion["path"].replace(str(self.home), "<home>").replace("\\", "/")
         return reports
 
     def assert_contract(self, expected, actual):
@@ -119,8 +138,8 @@ class JsonContractTests(HostCase):
         self.assertFalse(emitted & cli_only)
         self.assertEqual(documented, emitted | cli_only)
 
-    def test_command_reports_match_v2_golden(self):
-        fixture = ROOT / "tests/fixtures/json-v2.json"
+    def test_command_reports_match_v3_golden(self):
+        fixture = ROOT / "tests/fixtures/json-v3.json"
         expected = json.loads(fixture.read_text(encoding="utf-8"))
         actual = self.normalized_reports()
         self.assertEqual(expected.keys(), actual.keys())

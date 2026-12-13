@@ -46,7 +46,7 @@ def overlay_next(args, overlay):
     if overlay["status"] == "unresolved-placeholders":
         step = "Replace the remaining <...> placeholders in "
     else:
-        step = "Set one valid Primary Tech Lead binding in "
+        step = "Fix the reported overlay sections in "
     return step + overlay["path"] + ", then run " + follow(args, "apply")
 
 
@@ -54,8 +54,10 @@ def doctor_next(args, report):
     state, overlay, ledger = report["summary"]["state"], report["overlay"], report["ledger"]
     if state == "needs-attention":
         step = "Resolve the reported issues, then run " + follow(args, "doctor")
-    elif state == "needs-onboarding" and overlay["status"] != "missing":
+    elif state == "needs-onboarding" and overlay["status"] not in ("ok", "missing"):
         step = overlay_next(args, overlay)
+    elif state == "needs-onboarding" and report.get("primary_lead_problem") and overlay["status"] == "ok":
+        step = ""
     elif state != "converged" or not ledger["exists"] and not ledger.get("error"):
         drift = any(a["group"] == "core" and a["status"] == "update" for a in report["actions"])
         preview = follow(args, "apply --dry-run" + (" --update-core" if drift else ""))
@@ -75,6 +77,9 @@ def doctor_next(args, report):
         step = "Verify permissions and follow the role-load check in gongyu show docs/usage.md."
     if ledger.get("error"):
         step = ("Inspect the invalid ledger before recording new work. " + step).rstrip()
+    elif report.get("primary_lead_problem") and (args.strict or state != "fresh"):
+        lead_help = follow(args, "config lead --help")
+        step = (step + ". " if step else "") + "To set a lead for an installed harness, run " + lead_help
     return step
 
 
@@ -93,7 +98,7 @@ def changes_next(args, report):
         if mode == "dry-run":
             return follow(args, "uninstall") if report["summary"]["planned_removals"] else "No removal is needed."
         return follow(args, "doctor")
-    if report["overlay"]["status"] in ("unresolved-placeholders", "incomplete-bindings"):
+    if report["overlay"]["status"] in ("unresolved-placeholders", "invalid-sections"):
         return overlay_next(args, report["overlay"])
     if mode in ("check", "dry-run") and report["summary"]["planned_writes"]:
         return follow(args, "apply" if mode == "dry-run" else "apply --dry-run")

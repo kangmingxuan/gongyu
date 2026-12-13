@@ -1,42 +1,24 @@
-# Machine-Local Tech Lead Bindings
+# Machine-Local Tech Lead Overlay
 
-<!--
-Use this starter for ~/.agents/local/tech-lead.md.
-gongyu apply creates a trimmed copy for your selected --harnesses when missing and never overwrites an existing file.
-Keep static capability notes, Primary Tech Lead declaration, and delegation policy here.
-Read current roles with gongyu ledger role list. Read default routes and capability tags with gongyu config show.
-Read current qualification and cooldowns with gongyu ledger matrix. Report any drift from the notes below and use the database values for dispatch.
-Replace each placeholder with a verified local value, run gongyu apply, and verify with gongyu doctor --strict.
-For Claude, verify web tools, MCPs, sandbox and approval rules, and reads outside the working directory.
-For Antigravity, verify batch tools, browser and web tools, MCPs, and permission settings.
-For Codex, verify --no-daemon, web_search, sandbox constraints, and exec-policy settings.
-For Copilot, verify browser and web tools, MCPs, and --add-dir and --allow-tool rules.
-Always specify --model when launching Copilot.
--->
+Run `gongyu config show` for routes, harness capabilities, and the Primary Tech Lead.
+Run `gongyu ledger role list` for roles and `gongyu ledger matrix` for qualification.
 
-## Harnesses & Capabilities
+## Harness Notes
 
-| Harness | Tech Lead Route | Capabilities & Constraints (Verified Locally) |
-| --- | --- | --- |
-| `claude` | `claude --agent tech-lead` | <claude-capabilities> |
-| `agy` | `agy --agent tech-lead` | <agy-capabilities> |
-| `codex` | `codex -p tech-lead` | <codex-capabilities> |
-| `copilot` | `copilot --agent tech-lead` | <copilot-capabilities> |
+- <local-launch-or-permission-note>
 
-## Active Matrix
+## Dispatch Preferences
 
-- **Primary Tech Lead**: `<primary-harness>` · `<primary-model>`
+- <local-dispatch-preference>
 
-Declare one approved Primary Tech Lead row (`assigned`, `qualified`, or `primary` status) after owner confirmation. Keep static candidate inventory rows here (`untested` at `n = 0` initially); runtime trial streaks, promotions, reverification flags, and cooldowns are available through `gongyu ledger matrix`:
+## Herdr Templates & Delegation
 
-| Agent · model | Use | Status | n | Basis |
-| --- | --- | --- | --- | --- |
-| `claude` · `<claude-lead-model>` (`<effort>`) | Tech Lead carrier, planning, architectural & cross-family review | `<assigned-or-untested>` | 0 | Verified local Claude CLI catalog |
-| `agy` · `<agy-lead-model>` (`<effort>`) | Tech Lead carrier, planning, cross-family review | `<assigned-or-untested>` | 0 | Verified local Antigravity CLI catalog |
-| `codex` · `<codex-primary-model>` (`<effort>`) | Primary implementation, fact-bound drafting, cross-family review, deep audits | `<assigned-or-untested>` | 0 | Verified local Codex CLI catalog |
-| `copilot` · `<copilot-model>` (`<effort>`) | Alternate Tech Lead, cross-family worker, web/browser tasks, or quota fallback | `<assigned-or-untested>` | 0 | Verified local Copilot CLI catalog |
+- <local template or delegation bound. Example: Ask the owner before approving any worker prompt.>
 
-## Local Herdr Templates & Delegation
+## Pending Upstream
 
-- **Installed Herdr GUI templates**: list installed worker templates under your Herdr templates directory (or `None — direct hc run launches`).
-- **Delegation override**: `DEFAULT` (permits one-time, in-scope worker prompt approval after `hc read TERMINAL_ID` under the One-Way Authority Invariant; must be suspended by the Tech Lead on all `untrusted-external` runs; never covers `hc send --force`, credentials, other sessions' terminals, Hard Deny actions, or Human-Gated Red Lines such as persistent folder trust, pushes, PR/release mutations, cloud/live-host changes, or destructive git/rm). Set to `DISABLED` for manual owner confirmation on every worker prompt, or record narrower owner-approved bounds.
+- <proposed-upstream-change>
+
+## Owner-Approved Deviations
+
+- <owner-decision-date-and-scope>

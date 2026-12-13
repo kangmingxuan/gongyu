@@ -12,7 +12,7 @@ Gongyu splits one-shot onboarding cleanly between deterministic CLI code and age
 ## 1. Inspect the host
 
 - Run `gongyu doctor --json` with the intended home and scope flags.
-- Read `next` for the suggested follow-up.
+- Read `next` for the suggested follow-up. On Windows, run printed `Next:` and `Launch:` commands (after replacing any `<...>` placeholders) in PowerShell, not `cmd.exe`; if the terminal escapes characters in a path, use the command from parsed `--json` output.
 - Inspect `selection`, `issues`, `overlay.problems`, `ledger`, `runtime_session`, and `summary.state`.
 - Pass `--probe-versions` when version strings are needed. Default discovery checks `PATH` without spawning CLIs.
 

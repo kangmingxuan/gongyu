@@ -763,12 +763,13 @@ assert 'rich' not in sys.modules
 
     def test_windows_follow_quotes_commas_and_apostrophes(self):
         args = SimpleNamespace(home=r"C:\Home", codex_home=r"C:\Config\codex,1",
-                               copilot_home=r"C:\Config\Owner's setup", harnesses=["claude", "codex"],
-                               runtime="none")
+                               copilot_home="C:\\Config\\Owner's \u6d4b\u8bd5 100% %TEMP%",
+                               harnesses=["claude", "codex"], runtime="none")
         with patch.object(guidance, "os", SimpleNamespace(name="nt")):
             command = guidance.follow(args, "apply --dry-run")
-        self.assertEqual(command, r"gongyu apply --dry-run --home C:\Home --codex-home 'C:\Config\codex,1'"
-                         r" --copilot-home 'C:\Config\Owner''s setup' --harnesses 'claude,codex' --runtime none")
+        self.assertEqual(command, "gongyu apply --dry-run --home C:\\Home --codex-home 'C:\\Config\\codex,1'"
+                         " --copilot-home 'C:\\Config\\Owner''s \u6d4b\u8bd5 100% %TEMP%'"
+                         " --harnesses 'claude,codex' --runtime none")
 
     @has_rich
     def test_catalog_and_markdown_only_on_tty(self):
@@ -804,6 +805,85 @@ assert 'rich' not in sys.modules
         raw = self.output("ledger", "matrix", "--refresh", "--home", self.home, stream=io.StringIO())
         self.assertNotIn("\x1b", raw)
         self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
+
+    def test_json_output_is_ascii_escaped_for_non_ascii_paths_and_errors(self):
+        special_home = self.root / "o'brien \u6d4b\u8bd5 100% %TESTVAR%"
+        special_home.mkdir()
+        overlay_path = str(special_home / ".agents" / "local" / "tech-lead.md")
+        doctor_argv = ["doctor", "--home", str(special_home), "--runtime", "none", "--harnesses", "codex", "--json"]
+
+        # Buffered stdout path (as used by real CLI pipes).
+        buf = io.BytesIO()
+        wrapper = io.TextIOWrapper(buf, encoding="utf-8", newline="")
+        with redirect_stdout(wrapper), redirect_stderr(io.StringIO()):
+            self.assertEqual(main(doctor_argv), 0)
+        wrapper.flush()
+        raw = buf.getvalue()
+        self.assertTrue(raw.isascii(), raw)
+        for enc in ("ascii", "utf-8", "cp936", "cp1252"):
+            parsed = json.loads(raw.decode(enc))
+            self.assertEqual(parsed["overlay"]["path"], overlay_path)
+
+        # Text-only stdout path (no .buffer attribute).
+        text_out = self.output(*doctor_argv, stream=AsciiTerminal())
+        self.assertTrue(text_out.isascii())
+        self.assertEqual(json.loads(text_out)["overlay"]["path"], overlay_path)
+
+        # Non-ASCII ledger assignment and error JSON also emit pure ASCII.
+        assign_argv = ["ledger", "assign", "--home", str(special_home), "--task-id", "\u4efb\u52a1-1",
+                       "--attempt-id", "att'\u6d4b\u8bd5 50%", "--role", "reviewer", "--harness", "codex",
+                       "--model", "example-\u03a9", "--trust-level", "trusted", "--json"]
+        assigned = self.output(*assign_argv, stream=io.StringIO())
+        self.assertTrue(assigned.isascii())
+        self.assertEqual(json.loads(assigned)["assignment"]["attempt_id"], "att'\u6d4b\u8bd5 50%")
+
+        err_json = self.output("show", "\u672a\u77e5-\u4e2d", "--json", stream=io.StringIO(), code=2)
+        self.assertTrue(err_json.isascii())
+        self.assertIn("\u672a\u77e5-\u4e2d", json.loads(err_json)["error"])
+
+        # Subprocess check verifies real piped stdout bytes are strictly ASCII.
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        proc = subprocess.run([sys.executable, "-B", "-m", "gongyu", *assign_argv], env=env, capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.isascii())
+        self.assertEqual(json.loads(proc.stdout.decode("cp1252"))["assignment"]["model"], "example-\u03a9")
+
+    def test_legacy_codepage_tty_streams_render_without_crashing(self):
+        special_home = self.root / "o'brien \u6d4b\u8bd5 100% %TESTVAR%"
+        special_home.mkdir()
+        self.call("apply", "--home", special_home, "--runtime", "none", "--harnesses", "codex")
+        (special_home / ".agents/local/tech-lead.md").write_text(OVERLAY, encoding="utf-8")
+        self.call("apply", "--home", special_home, "--runtime", "none", "--harnesses", "codex")
+        self.call("ledger", "assign", "--home", special_home, "--task-id", "\u4efb\u52a1-1",
+                  "--attempt-id", "att-1", "--role", "reviewer", "--harness", "codex",
+                  "--model", "example-\u03a9", "--trust-level", "trusted")
+        self.call("ledger", "decide", "--home", special_home, "--action", "promote-primary",
+                  "--actor", "owner", "--attempt-id", "att-1", "--reason", "\u6d4b\u8bd5\u539f\u56e0 \u03a9")
+
+        cases = (
+            ["doctor", "--home", str(special_home), "--runtime", "none", "--harnesses", "codex"],
+            ["ledger", "matrix", "--home", str(special_home)],
+            ["ledger", "open", "--home", str(special_home)],
+            ["ledger", "log", "--home", str(special_home)],
+            ["show", "docs/setup.md"],
+        )
+        for enc in ("cp936", "cp1252"):
+            for argv in cases:
+                with self.subTest(encoding=enc, argv=argv[0]):
+                    buf = io.BytesIO()
+                    stream = io.TextIOWrapper(buf, encoding=enc, errors="strict", newline="\r\n")
+                    stream.isatty = lambda: True
+                    with redirect_stdout(stream), redirect_stderr(io.StringIO()):
+                        rc = main(argv)
+                    stream.flush()
+                    self.assertEqual(rc, 0)
+                    text = buf.getvalue().decode(enc, errors="strict")
+                    self.assertTrue(text)
+                    if argv[:2] == ["ledger", "matrix"]:
+                        self.assertIn("primary", text)
+                        self.assertNotIn("\u2605", text)
+                    if argv[0] == "doctor":
+                        self.assertIn("\u6d4b\u8bd5" if enc == "cp936" else "\\u6d4b\\u8bd5", text)
 
     def test_elapsed_formatting(self):
         now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)

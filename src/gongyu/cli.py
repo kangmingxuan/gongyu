@@ -146,9 +146,7 @@ def make_parser():
     diag.add_argument("--herdr-app-home", metavar="DIR", help="Inspect this Herdr GUI configuration directory.")
     diag.add_argument("--strict", action="store_true", help="Return exit code 1 unless the installation is statically converged.")
     diag.add_argument("--probe-versions", action="store_true", help="Run bounded CLI version probes.")
-    install.add_argument("--manuals", choices=("generate", "existing"),
-                         help="Select the Herdr manual source. Required for existing manuals without a saved mode.")
-    install.add_argument("--update-core", action="store_true", help="Update upstream files and regenerate selected manuals.")
+    install.add_argument("--update-core", action="store_true", help="Update upstream files.")
     mode = install.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Check the plan without writing.")
     mode.add_argument("--check", action="store_true", help="Return exit code 1 for pending writes or conflicts.")
@@ -213,6 +211,7 @@ def run(args):
     overlay_status, _, _ = doctor.check_overlay(overlay_text, scope.harnesses, checked=plan.overlay_checked)
     return code, {"selection": scope.selection(), "actions": [a.report() for a in plan.actions],
                   "issues": plan.issues, "summary": {"mode": mode, "planned_writes": pending},
+                  "legacy_manuals": plan.legacy_manuals,
                   "overlay": {"path": str(homes.overlay), "status": overlay_status}}
 
 

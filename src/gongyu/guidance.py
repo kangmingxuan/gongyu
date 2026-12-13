@@ -27,8 +27,6 @@ def follow(args, command):
         flags.extend(("harnesses", "runtime"))
     if subcommand == "doctor":
         flags.extend(("herdr_core_home", "herdr_app_home"))
-    if subcommand == "apply":
-        flags.append("manuals")
     result = "gongyu " + command
     for name in flags:
         value = getattr(args, name, None)
@@ -87,14 +85,10 @@ def changes_next(args, report):
         return "Resolve the reported issues, then run " + follow(args, f"{command} --dry-run")
     if command == "apply" and mode in ("check", "dry-run"):
         selection = report["selection"]
-        herdr = selection["runtime"] == "herdr"
-        keys = ("harnesses", "runtime", "manuals") if herdr else ("harnesses", "runtime")
-        if any(selection["origin"][key] == "auto" for key in keys):
+        if "auto" in selection["origin"].values():
             args = copy(args)
             args.harnesses = selection["harnesses"] or None
             args.runtime = selection["runtime"]
-            if herdr:
-                args.manuals = selection["manuals"]
     if command == "uninstall":
         if mode == "dry-run":
             return follow(args, "uninstall") if report["summary"]["planned_removals"] else "No removal is needed."

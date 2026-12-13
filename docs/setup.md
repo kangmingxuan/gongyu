@@ -38,17 +38,26 @@ If doctor reports core asset drift during an upgrade:
 
 `summary.converged` covers managed core files, compiled roles, skill links, Herdr configuration syntax, and resolved overlay bindings. Check ledger readiness and `HC_TERMINAL_ID` separately.
 
+### Upgrade from v0.11.0
+
+Remove `--manuals` from saved commands. Run `gongyu doctor --json` and review any core changes as described above. Preview the `scope` update with `gongyu apply --dry-run`. Use `--update-core` when the bundled policy has changed.
+
+The next successful `gongyu apply` migrates `~/.agents/gongyu.json` from schema 1 to schema 2. It keeps the saved harnesses and runtime unless you override them. **Older Gongyu releases cannot read schema 2.** CLI JSON reports still use schema 1.
+
+Gongyu no longer generates, links, or removes `hc` or `herdr-app` skills. Both `doctor` and `apply` list [detected legacy paths](overlays.md) in `legacy_manuals` for owner review. Cleanup is optional. These paths do not block convergence, `doctor --strict`, or `apply --check`.
+
 ## 2. Confirm the scope
 
 - For `fresh` or `needs-onboarding`, verify available harnesses and local model catalogs. Ask the owner which harnesses (`claude`, `agy`, `codex`, `copilot`) to configure and which verified row to set as Primary Tech Lead.
-- Choose `--runtime herdr` for worker dispatch inside **Herdr GUI** (`hc` and `herdr-app` must both be on `PATH`; see [docs/advanced.md](advanced.md) or `gongyu show docs/advanced.md`). Choose `--runtime none` for Tech Lead role compilation without Herdr (`none` still installs core assets, local state scaffolding, compiled role files, and `dispatch-brief` skill links for selected Claude/`agy` harnesses, skipping only Herdr CLI checks and `hc`/`herdr-app` manuals).
+- Choose `--runtime herdr` for worker dispatch inside **Herdr GUI**. Both `hc` and `herdr-app` must be on `PATH`. See [advanced setup](advanced.md).
+- Choose `--runtime none` to skip Herdr checks and worker dispatch. Both runtimes install the same core assets, local scaffolding, selected roles, and `dispatch-brief` skill.
 - Confirm ownership of conflicting files with the owner when doctor reports `needs-attention`.
 - Back up a conflicting file before any owner-approved move.
 - Exclude the affected harness if the owner wants to keep the conflicting file in place.
 
 ## 3. Apply and complete static bindings
 
-Run `gongyu apply --dry-run --json` with the same flags you intend to use for apply. This is the write preview for the owner to approve. Require exit code `0` before applying the approved writes. Use the apply command in `next` to keep the reviewed scope, including any automatically detected options. Under `--runtime herdr`, manual generation in the preview can invoke `hc --skill` and `herdr-app --skill`.
+Run `gongyu apply --dry-run --json` with the same flags you intend to use for apply. This is the write preview for the owner to approve. Require exit code `0` before applying the approved writes. Use the apply command in `next` to keep the reviewed scope, including any automatically detected options.
 
 ```sh
 gongyu apply --dry-run --json --harnesses <approved-harnesses> --runtime <herdr|none>
@@ -59,10 +68,10 @@ Supply any explicit `--home`, `--codex-home`, and `--copilot-home` flags on both
 
 - creates `~/.agents/local/tech-lead.md` trimmed to the selected `--harnesses` across both `Harnesses & Capabilities` and `Active Matrix` when missing (never overwriting an existing user file),
 - initializes `~/.agents/local/ledger.db` (SQLite WAL) and `~/.agents/local/matrix.md` (`<= 6,000 UTF-8 bytes`) when missing, preserving `~/.agents/local/runs/` and `~/.agents/local/dispatch-log.md` (creating `dispatch-log.md` if absent), and
-- creates skill links under `~/.claude/skills/<name>` and `~/.gemini/config/skills/<name>`, falling back automatically to **NTFS Directory Junctions** on Windows when Developer Mode or symlink privileges are unavailable. (Gongyu does not link skills inside Copilot homes, and setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup—link or copy `~/.agents/skills/dispatch-brief` and optional `hc`/`herdr-app` manuals into `<COPILOT_HOME>/skills/` when using a custom Copilot home.)
+- links `dispatch-brief` under `~/.claude/skills/` and `~/.gemini/config/skills/` for the selected harnesses. On Windows, Gongyu uses NTFS directory junctions when symlink privileges are unavailable. See [custom Copilot homes](advanced.md#3-custom-codex_home-and-copilot_home).
 
-- If apply requests a manual mode, choose `--manuals existing` to preserve the files through uninstall.
-- Choose `--manuals generate` only if the owner approves uninstall removing those files.
+Complete the local bindings after installation.
+
 - Edit `~/.agents/local/tech-lead.md` in place.
 - Compare an older overlay with `gongyu show roles/local-tech-lead.md.template`.
 - Replace starter placeholders with verified local values.
@@ -97,5 +106,5 @@ Run `gongyu apply` again (with the same custom home flags) to compile the read-o
 
 - Uninstall removes generated roles and frontmatter-verified core assets.
 - Uninstall removes target-verified skill symlinks and Windows NTFS junctions while preserving their targets.
-- Uninstall removes `~/.agents/skills/hc/SKILL.md` and `~/.agents/skills/herdr-app/SKILL.md` when the saved scope has `runtime: "herdr"` and `manuals: "generate"`. This includes pre-existing manuals.
+- Uninstall leaves existing `hc` and `herdr-app` skills and links untouched on both schema versions.
 - Uninstall preserves `~/.agents/local/`.

@@ -16,6 +16,8 @@ The launch arguments depend on the primary harness:
 - **Codex CLI:** `codex --no-daemon -p tech-lead -m "<codex-primary-model>" [-c model_reasoning_effort="<effort>"]`
 - **Copilot CLI:** `copilot --agent tech-lead --model "<copilot-lead-model>" [--reasoning-effort "<effort>"]` *(always pass `--model`)*
 
+For terminal commands, waits, recovery, or window layout, the Tech Lead consults `hc --skill` or `herdr-app --skill` on demand. Gongyu's [safety rules](permissions-and-safety.md) and Tier-1 Hard Denies still apply. No global Herdr skill installation is required.
+
 ## 2. Two-Step Smoke Test (~1 Minute, Workspace-Read-Only)
 
 Run **Step 1** first inside a fresh Tech Lead session in your workspace, and verify it passes before sending **Step 2**. Both steps keep your Git workspace and harness configuration files completely untouched (`git status --porcelain` stays clean); **Step 2** writes one worker result file under `~/.agents/local/runs/` and updates `~/.agents/local/ledger.db` and `~/.agents/local/matrix.md` when the Tech Lead logs the smoke attempt.

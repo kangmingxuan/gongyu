@@ -192,8 +192,7 @@ def origin_label(origin):
 def scope_rows(selection):
     harnesses = ", ".join(selection["harnesses"]) or "(none)"
     origin = selection["origin"]["harnesses"]
-    runtime = ("none (no worker dispatch)" if selection["runtime"] == "none"
-               else f"herdr | manuals: {selection['manuals']}")
+    runtime = "none (no worker dispatch)" if selection["runtime"] == "none" else "herdr"
     return [("Harnesses", f"{harnesses} ({origin_label(origin)})"), ("Runtime", runtime)]
 
 
@@ -201,15 +200,19 @@ def action_table(view, args, actions, *, fold_creates=False):
     rows = []
     for action in sorted(actions, key=lambda a: a["status"] != "conflict"):
         status = action["status"]
-        adopted = action.get("adopted", False)
-        if not args.verbose and not adopted and (status in ("ok", "absent") or fold_creates and status == "create"):
+        if not args.verbose and (status in ("ok", "absent") or fold_creates and status == "create"):
             continue
         label = "[skipped]" if status == "skip" else f"[{status}]"
-        if adopted:
-            label = "[adopt]" if status == "ok" else f"{label} [adopt]"
-        rows.append((view.text(label, STYLES["update"] if adopted else STYLES.get(status, "dim")),
+        rows.append((view.text(label, STYLES.get(status, "dim")),
                      action["group"], display_path(action["path"], args)))
     return view.table(("Action", "Kind", "Path"), rows) if rows else None
+
+
+def legacy_manuals(view, args, report):
+    if report.get("legacy_manuals"):
+        yield view.text("Legacy Herdr skills left untouched for owner review and optional cleanup.", "bold cyan")
+        for path in report["legacy_manuals"]:
+            yield view.text(display_path(path, args))
 
 
 def issues(view, args, report):
@@ -292,7 +295,7 @@ def doctor(view, args, report):
         grid.append(("Host", f"{host['os']} {host['arch']} | Python {host['python']}"))
         if host["os"] == "Windows":
             grid.append(("Developer Mode", str(host["windows_developer_mode"])))
-        origins = ("runtime", "manuals") if selection["runtime"] == "herdr" else ("runtime",)
+        origins = ("runtime",)
         grid.extend((f"{name.capitalize()} origin", origin_label(selection["origin"][name])) for name in origins)
     blocks = [view.text("Issues", "bold red"), *issues(view, args, report)] if report["issues"] else []
     blocks.extend((view.text(f"Status: {STATUS_LABELS[state]} ({state})", "bold " + STYLES[state]), view.table([], grid)))
@@ -304,6 +307,7 @@ def doctor(view, args, report):
     table = action_table(view, args, report["actions"], fold_creates=state == "fresh")
     if table is not None:
         blocks.extend((view.text("Static checks", "bold cyan"), table))
+    blocks.extend(legacy_manuals(view, args, report))
     view.panel(f"gongyu doctor v{__version__}", blocks, STYLES[state])
     if invalid_ledger:
         view.line("Warning: Routing history could not be verified.", "bold yellow")
@@ -533,8 +537,6 @@ def changes(view, args, report):
     applying = args.command == "apply"
     mode, actions = report["summary"]["mode"], report["actions"]
     counts = Counter(a["status"] for a in actions)
-    adopted = [a for a in actions if a.get("adopted")]
-    counts["ok"] -= sum(a["status"] == "ok" for a in adopted)
     title = "gongyu " + args.command
     if mode == "dry-run":
         title += " --dry-run (no files written)"
@@ -546,8 +548,7 @@ def changes(view, args, report):
     table = action_table(view, args, actions)
     if table is not None:
         blocks.append(table)
-    if adopted:
-        blocks.append(view.text("Uninstall will remove these manuals.", "bold yellow"))
+    blocks.extend(legacy_manuals(view, args, report))
     folded = [f"[{s}] {counts[s]}" for s in ("ok", "absent") if counts[s]]
     subtitle = " | ".join(folded) + " (pass -v to list paths)" if folded and not args.verbose else ""
     failed = bool(report["issues"])

@@ -601,6 +601,7 @@ def changes(view, args, report):
     if table is not None:
         blocks.append(table)
     blocks.extend(legacy_manuals(view, args, report))
+    blocks.extend(view.text(note) for note in report.get("notes", ()))
     folded = [f"[{s}] {counts[s]}" for s in ("ok", "absent") if counts[s]]
     subtitle = " | ".join(folded) + " (pass -v to list paths)" if folded and not args.verbose else ""
     failed = bool(report["issues"])

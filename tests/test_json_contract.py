@@ -2,6 +2,7 @@ import ast
 import io
 import json
 import re
+import sqlite3
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -18,7 +19,7 @@ class JsonContractTests(HostCase):
 
         def capture(key, *args, code=0):
             report = self.call(*args, code=code)
-            if key.startswith("doctor") or key in ("apply", "apply check", "uninstall", "show asset"):
+            if key.startswith(("doctor", "apply")) or key in ("uninstall", "show asset"):
                 # Host details, file paths and the human plan vary by platform. Their fields and
                 # behavior have dedicated tests. Snapshot the stable parts of these reports.
                 for field in ("host", "clis", "actions", "next", "content", "runtime_session", "primary_launch_command"):
@@ -42,6 +43,10 @@ class JsonContractTests(HostCase):
         capture("config show", "config", "show")
 
         capture("apply", "apply", *scope)
+        capture("apply dry-run existing ledger", "apply", "--dry-run", *scope)
+        capture("apply check existing ledger", "apply", "--check", *scope)
+        with patch.object(sqlite3, "sqlite_version_info", (3, 26, 0)):
+            capture("apply existing ledger old sqlite", "apply", *scope)
         lead = ("--harness", "codex", "--route", "default", "--model", "example", "--effort", "high")
         capture("config lead refusal", "config", "lead", *lead, code=2)
         capture("config lead set", "config", "lead", *lead, "--actor", "owner")

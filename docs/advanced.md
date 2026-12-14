@@ -67,7 +67,7 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c mod
 - Run the command after the converged doctor's `Launch:` to start the primary Codex or Copilot harness. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
 - For a separate launcher, set the matching `CODEX_HOME` or `COPILOT_HOME` in its environment.
 - Verify that the custom-home role loaded. [Role Load Check](usage.md#step-1-role-load-check)
-- Setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. To make the checklist available under a custom home, link or copy `~/.agents/skills/dispatch-brief` into `<COPILOT_HOME>/skills/`.
+- Setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. To load both bundled skills, link or copy the `dispatch-brief` and `capability-probe` directories from `~/.agents/skills/` into `<COPILOT_HOME>/skills/`.
 
 ### Optional Herdr skill discovery
 

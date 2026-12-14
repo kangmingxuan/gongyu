@@ -285,6 +285,7 @@ class DoctorTests(HostCase):
         self.assertNotIn("primary_launch_command", result)
         self.assertIn("gongyu show roles/tech-lead.md", result["next"])
         self.assertIn("gongyu show skills/dispatch-brief/SKILL.md", result["next"])
+        self.assertNotIn("gongyu show skills/capability-probe/SKILL.md", result["next"])
         self.assertIn("gongyu apply --dry-run --update-core ", result["next"])
         self.assertIn("--update-core", str(self.call("apply", "--check", code=1)["issues"]))
         self.call("apply", "--update-core")
@@ -299,6 +300,20 @@ class DoctorTests(HostCase):
         self.call("apply", "--check")
         self.call("uninstall")
         self.assertFalse(os.path.lexists(link))
+
+    def test_core_drift_hint_names_only_the_changed_skill(self):
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply")
+        self.set_lead()
+        asset = "skills/capability-probe/SKILL.md"
+        self.put(f".agents/{asset}", assets.read(asset) + b"\nLocal edit.\n")
+
+        report = self.call("doctor", "--strict", code=1)
+        self.assertEqual(report["summary"]["state"], "needs-apply")
+        self.assertIn(f"gongyu show {asset}", report["next"])
+        self.assertNotIn("gongyu show roles/tech-lead.md", report["next"])
+        self.assertNotIn("gongyu show skills/dispatch-brief/SKILL.md", report["next"])
+        self.assertIn("gongyu apply --dry-run --update-core", report["next"])
 
     def test_state_transitions_and_zero_write_inspections(self):
         fresh = self.call("doctor")

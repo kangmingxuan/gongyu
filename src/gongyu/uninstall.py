@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from . import assets, herdr, paths, roles
-from .apply import CORE, Action
+from .apply import SKILLS, Action
 from .scope import parse_record
 
 
@@ -47,7 +47,7 @@ def owns_core(asset, data):
             name, _, _ = roles.parse_tech_lead_source(text)
             return herdr.decode_herdr_scalar(name) == "tech-lead"
         fields, _ = roles.parse_frontmatter(text)
-        return herdr.decode_herdr_scalar(fields.get("name", "")) == "dispatch-brief"
+        return herdr.decode_herdr_scalar(fields.get("name", "")) == asset.split("/")[1]
     except ValueError:
         return False
 
@@ -119,18 +119,17 @@ def build(homes):
         with plan.checking("role", path) as action:
             inspect_file(action, lambda data: roles.is_generated_file(key, data))
 
-    skills = ("dispatch-brief",)
     skill_dir = homes.agents / "skills"
     for rel in (".claude/skills", ".gemini/config/skills"):
-        for skill in skills:
+        for skill in SKILLS:
             with plan.checking("link", homes.home / rel / skill) as action:
                 inspect_link(action, skill_dir / skill)
-    for rel, asset in CORE.items():
+    for rel, asset in assets.CORE.items():
         with plan.checking("core", homes.agents / rel) as action:
             inspect_file(action, lambda data: owns_core(asset, data))
 
     removals = {a.path for a in plan.actions if a.status == "remove"}
-    for directory in [*(skill_dir / skill for skill in skills), skill_dir, homes.agents / "sources"]:
+    for directory in [*(skill_dir / skill for skill in SKILLS), skill_dir, homes.agents / "sources"]:
         with plan.checking("directory", directory) as action:
             action.info = paths.directory_info(directory)
             if action.info is not None:

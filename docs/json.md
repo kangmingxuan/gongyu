@@ -35,9 +35,11 @@ An action has string fields `group`, `path`, and `status`. A selection has a str
 | --- | --- |
 | `show` | `assets` is an array of objects with string `id` and `description`. |
 | `show ASSET` | String `id` and `content`. |
-| `apply`, `apply --check`, `apply --dry-run` | `selection`, `actions`, `issues`, `legacy_manuals`, `overlay` with string `path` and `status`, and `summary` with string `mode` and nonnegative integer `planned_writes`. Issues return 1. In check mode pending writes also return 1. |
+| `apply`, `apply --check`, `apply --dry-run` | `selection`, `actions`, `issues`, `legacy_manuals`, `overlay` with string `path` and `status`, `summary` with string `mode` and nonnegative integer `planned_writes`, and optional string array `notes`. Issues return 1. In check mode pending file actions also return 1. |
 | `uninstall`, `uninstall --dry-run` | `actions`, `issues`, and `summary` with string `mode` and nonnegative integer `planned_removals`. Issues return 1. On exit 2 the report also includes these fields, with empty actions, the error message in issues, and zero planned removals. |
 | `doctor`, `doctor --strict` | `selection`, `actions`, `issues`, `legacy_manuals`, `shadows`, and the diagnostic fields below. Ordinary doctor returns 1 for `needs-attention`. Strict doctor returns 1 for any state other than `converged`. |
+
+Apply notes are informational. The preview and check report planned catalog synchronization for an existing valid ledger. On SQLite older than 3.27, apply reports that it skips that sync. Sync does not contribute to `planned_writes` or the check exit code.
 
 Doctor diagnostic objects:
 
@@ -73,7 +75,7 @@ An **agent** contains string `harness`, `route`, `model`, and `effort`. A **bind
 | `config route` / `config capabilities` | Object `settings` for the updated harness. |
 | `config capability list` / `config capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
 
-Settings have string `harness` and `default_route`, and a string array `capabilities`. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with a null lead. These reads do not create files.
+Settings have string `harness` and `default_route`, and a string array `capabilities`. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. With an existing ledger, these lists reflect its stored catalog. A successful `apply` synchronizes built-in entries when the linked SQLite supports ledger writes. Ledger and config writes also synchronize them. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with a null lead. These reads do not create files.
 
 ### Event Objects
 

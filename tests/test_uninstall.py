@@ -4,9 +4,10 @@ import stat
 from pathlib import Path
 from unittest.mock import patch
 
-from tests import HostCase, OVERLAY
+from tests import HostCase, OVERLAY, ROOT
 from gongyu import __version__, paths, roles, uninstall
 from gongyu.cli import make_parser, run
+from gongyu.scope import HARNESSES
 
 
 def snapshot(root):
@@ -60,7 +61,7 @@ class UninstallTests(HostCase):
         with patch("gongyu.cli.installation_lock", side_effect=AssertionError("dry-run took the lock")):
             preview = self.call("uninstall", "--dry-run")
         self.assertEqual(snapshot(self.home), before)
-        self.assertEqual(preview["summary"], {"mode": "dry-run", "planned_removals": 12})
+        self.assertEqual(preview["summary"], {"mode": "dry-run", "planned_removals": 16})
         self.assertEqual(preview["actions"][-1]["group"], "scope")
         result = self.call("uninstall")
         self.assertEqual(result["actions"], preview["actions"])
@@ -71,6 +72,28 @@ class UninstallTests(HostCase):
         self.assertEqual({p: entry for p, entry in snapshot(self.home).items() if p.is_file()}, owner_files)
         self.assertEqual(self.call("uninstall")["summary"], {"mode": "uninstall", "planned_removals": 0})
         self.assertEqual(self.call("doctor")["summary"]["state"], "fresh")
+
+    def test_capability_probe_skill_tracks_selected_harnesses(self):
+        self.which.side_effect = lambda name: name
+        asset = Path("skills/capability-probe/SKILL.md")
+        link_roots = {"claude": ".claude/skills", "agy": ".gemini/config/skills"}
+        for harness in HARNESSES:
+            with self.subTest(harness=harness):
+                self.home = self.root / harness
+                self.home.mkdir()
+                core = self.home / ".agents" / asset
+                self.call("apply", "--harnesses", harness, "--runtime", "none")
+                self.assertEqual(core.read_bytes(), (ROOT / asset).read_bytes())
+                links = {key: self.home / root / "capability-probe" for key, root in link_roots.items()}
+                for key, link in links.items():
+                    if key == harness:
+                        self.assertTrue(paths.points_to(link, core.parent))
+                    else:
+                        self.assertFalse(os.path.lexists(link))
+
+                self.call("uninstall")
+                for path in (core.parent, *links.values()):
+                    self.assertFalse(os.path.lexists(path))
 
     def test_independent_roles_with_quoted_markers_keep_bytes_and_modes(self):
         data = (f"---\nname: independent\n---\nA quotation follows.\n"
@@ -126,6 +149,7 @@ class UninstallTests(HostCase):
     def test_core_ownership_is_in_frontmatter(self):
         source = self.put(".agents/sources/tech-lead.md", "---\nname: other\ndescription: Other\n---\nname: tech-lead\n")
         skill = self.put(".agents/skills/dispatch-brief/SKILL.md", "---\nname: other\n---\nname: dispatch-brief\n")
+        probe = self.put(".agents/skills/capability-probe/SKILL.md", "---\nname: dispatch-brief\n---\nOwner skill\n")
         before = snapshot(self.home)
         result = self.call("uninstall")
         self.assertEqual({row["status"] for row in result["actions"] if row["group"] == "core"}, {"skip"})
@@ -135,9 +159,11 @@ class UninstallTests(HostCase):
         self.assertIn({"group": "core", "path": str(skill), "status": "skip"}, result["actions"])
         source.write_bytes(b"---\nname: tech-lead\ndescription: Older release\n---\nOld policy\n")
         skill.write_bytes(b"---\nname: dispatch-brief\n---\nOld skill\n")
+        probe.write_bytes(b"---\nname: capability-probe\n---\nPublished skill\n")
         self.call("uninstall")
         self.assertFalse(source.exists())
         self.assertFalse(skill.exists())
+        self.assertFalse(probe.exists())
 
     def legacy_skills(self):
         files = [self.put(".agents/skills/hc/SKILL.md", b"\xffowner\r\n"),

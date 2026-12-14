@@ -11,7 +11,7 @@ Gongyu splits one-shot onboarding cleanly between deterministic CLI code and age
 
 ## 1. Inspect the host
 
-Ledger writes require a Python installation linked to SQLite 3.27 or newer. To check the linked version, run `python -c "import sqlite3; print(sqlite3.sqlite_version)"` with the Python that runs Gongyu.
+Ledger writes require a Python installation linked to SQLite 3.27 or newer. With an existing valid ledger, `gongyu apply` on an older SQLite reports that it skips built-in catalog synchronization. To check the linked version, run `python -c "import sqlite3; print(sqlite3.sqlite_version)"` with the Python that runs Gongyu.
 
 - Run `gongyu doctor --json` with the intended home and scope flags.
 - Read `next` for the suggested follow-up. On Windows, replace `<...>` placeholders and run commands in PowerShell, not `cmd.exe`; see [docs/advanced.md](advanced.md#cli-output-modes-and-redirection) for escaped paths.
@@ -34,7 +34,7 @@ Ledger writes require a Python installation linked to SQLite 3.27 or newer. To c
 If doctor reports core asset drift during an upgrade:
 
 1. View the bundled role with `gongyu show roles/tech-lead.md`.
-2. View the bundled skill with `gongyu show skills/dispatch-brief/SKILL.md`.
+2. View the bundled skills with `gongyu show dispatch-brief` and `gongyu show capability-probe`.
 3. Review the differences with the owner.
 4. Include `--update-core` on the apply preview and the approved apply.
 
@@ -52,7 +52,7 @@ Gongyu no longer generates, links, or removes `hc` or `herdr-app` skills. Both `
 
 - For `fresh` or `needs-onboarding`, verify available harnesses and local model catalogs. Ask the owner which harnesses (`claude`, `agy`, `codex`, `copilot`) to configure and which verified agent identity to set as Primary Tech Lead.
 - Choose `--runtime herdr` for worker dispatch inside **Herdr GUI**. Both `hc` and `herdr-app` must be on `PATH`. See [advanced setup](advanced.md).
-- Choose `--runtime none` to skip Herdr checks and worker dispatch. Both runtimes install the same core assets, local scaffolding, selected roles, and `dispatch-brief` skill.
+- Choose `--runtime none` to skip Herdr checks and worker dispatch. Both runtimes install the same core assets, local scaffolding, selected roles, and bundled skills (`dispatch-brief` and `capability-probe`).
 - Confirm ownership of conflicting files with the owner when doctor reports `needs-attention`.
 - Back up a conflicting file before any owner-approved move.
 - Exclude the affected harness if the owner wants to keep the conflicting file in place.
@@ -70,7 +70,7 @@ Supply any explicit `--home`, `--codex-home`, and `--copilot-home` flags on both
 
 - creates `~/.agents/local/tech-lead.md` from the prose starter if it is missing,
 - initializes `~/.agents/local/ledger.db` (SQLite WAL) and `~/.agents/local/matrix.md` (`<= 6,000 UTF-8 bytes`) when missing, and preserves the run directory and any existing legacy dispatch log, and
-- links `dispatch-brief` under `~/.claude/skills/` and `~/.gemini/config/skills/` for the selected harnesses. On Windows, Gongyu uses NTFS directory junctions when symlink privileges are unavailable. See [custom Copilot homes](advanced.md#3-custom-codex_home-and-copilot_home).
+- links `dispatch-brief` and `capability-probe` under `~/.claude/skills/` and `~/.gemini/config/skills/` for the selected harnesses. On Windows, Gongyu uses NTFS directory junctions when symlink privileges are unavailable. See [custom Copilot homes](advanced.md#3-custom-codex_home-and-copilot_home).
 
 Complete local setup after installation.
 

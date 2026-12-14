@@ -59,6 +59,9 @@ class WheelTests(unittest.TestCase):
                 members = {m.name for m in archive.getmembers() if m.isfile()}
                 for name in (*CATALOG, "src/gongyu/schema-v2.sql", "tests/test_wheel.py", ".gitattributes", "AGENTS.md", "pyproject.toml", "LICENSE"):
                     self.assertIn(f"{distribution}/{name}", members)
+                for key in CATALOG:
+                    with archive.extractfile(f"{distribution}/{key}") as asset:
+                        self.assertEqual(asset.read(), (ROOT / key).read_bytes(), key)
             with zipfile.ZipFile(wheel) as archive:
                 prefix = "gongyu/_assets/"
                 self.assertEqual({p.removeprefix(prefix) for p in archive.namelist() if p.startswith(prefix)}, set(CATALOG))
@@ -101,6 +104,8 @@ class WheelTests(unittest.TestCase):
 
             self.assertEqual(len(report("show")["assets"]), len(CATALOG))
             self.assertEqual(report("show", "roles/tech-lead.md")["content"], (ROOT / "roles/tech-lead.md").read_text(encoding="utf-8"))
+            probe = ROOT / "skills/capability-probe/SKILL.md"
+            self.assertEqual(report("show", "capability-probe")["content"], probe.read_text(encoding="utf-8"))
             self.assertTrue(invoke(gongyu, "show", "docs/setup.md", runtime=True).startswith("# Setup"))
             report("show", "../README.md", expected=2)
             report("apply", "--check", "--dry-run", expected=2)
@@ -116,6 +121,7 @@ class WheelTests(unittest.TestCase):
             self.assertEqual(report("ledger", "open")["assignments"][0]["attempt_id"], assignment["attempt_id"])
             self.assertEqual(report("doctor")["ledger"]["open_attempts"], 1)
             self.assertEqual(report("apply")["legacy_manuals"], [])
+            self.assertEqual((home / ".agents/skills/capability-probe/SKILL.md").read_bytes(), probe.read_bytes())
             record = json.loads((home / ".agents/gongyu.json").read_bytes())
             self.assertEqual(record["schema_version"], 2)
             self.assertNotIn("manuals", record)

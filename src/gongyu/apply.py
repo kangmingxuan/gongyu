@@ -12,10 +12,7 @@ from pathlib import Path
 from . import assets, herdr, ledger, paths, roles
 from .scope import HARNESSES, Scope
 
-CORE = {
-    "sources/tech-lead.md": "roles/tech-lead.md",
-    "skills/dispatch-brief/SKILL.md": "skills/dispatch-brief/SKILL.md",
-}
+SKILLS = tuple(asset.split("/")[1] for asset in assets.CORE if asset.startswith("skills/"))
 RENDER = {"claude": roles.render_claude, "agy": roles.render_agy, "copilot": roles.render_copilot}
 ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError, sqlite3.Error)
 
@@ -50,6 +47,11 @@ class Plan:
     herdr_issues: list[str] = field(default_factory=list)
     legacy_manuals: list[str] = field(default_factory=list)
     use_junctions: bool = False
+    existing_ledger: os.stat_result | None = None
+
+    @property
+    def will_sync_catalogs(self):
+        return self.existing_ledger is not None and ledger.writer_sqlite_supported()
 
     @contextmanager
     def checking(self, group, path):
@@ -138,7 +140,7 @@ def load_overlay(homes):
     data = path.read_bytes()
     if any(roles.is_generated_file(key, data) for key in HARNESSES):
         raise ValueError("A generated role cannot serve as the owner overlay")
-    managed = [homes.agents / rel for rel in CORE] + list(homes.roles().values())
+    managed = [homes.agents / rel for rel in assets.CORE] + list(homes.roles().values())
     if paths.identity(path) in {paths.identity(p) for p in managed}:
         raise ValueError("The local overlay references a managed file")
     text = data.decode("utf-8")
@@ -200,8 +202,8 @@ def build(homes, scope, *, update=False, inspect=False):
             plan.herdr_issues = herdr.inspect(homes)
             plan.issues.extend(plan.herdr_issues)
 
-        policy = assets.read(CORE["sources/tech-lead.md"])
-        for rel, asset in CORE.items():
+        policy = assets.read(assets.CORE["sources/tech-lead.md"])
+        for rel, asset in assets.CORE.items():
             data = policy if asset == "roles/tech-lead.md" else assets.read(asset)
             with plan.checking("core", homes.agents / rel):
                 plan.file("core", homes.agents / rel, data, overwrite=update or inspect)
@@ -219,9 +221,11 @@ def build(homes, scope, *, update=False, inspect=False):
             database = local / "ledger.db"
             matrix = local / "matrix.md"
             with plan.checking("ledger", database):
-                if ledger.check_database_creation(database):
+                existing = ledger.check_database_creation(database)
+                if existing is not None:
                     with ledger.read_database(database):
                         pass
+                    plan.existing_ledger = existing
                 else:
                     ledger.require_writer_sqlite()
                 plan.file("ledger", database, None, preserve=True)
@@ -241,10 +245,9 @@ def build(homes, scope, *, update=False, inspect=False):
             with plan.checking("role", path):
                 plan.file("role", path, output.encode("utf-8"), role=key)
 
-        skills = ["dispatch-brief"]
         for key, rel in (("claude", ".claude/skills"), ("agy", ".gemini/config/skills")):
             if key in scope.harnesses:
-                for skill in skills:
+                for skill in SKILLS:
                     link = homes.home / rel / skill
                     with plan.checking("link", link):
                         plan.link(link, homes.agents / "skills" / skill)
@@ -311,6 +314,14 @@ def execute(plan):
                     mode = 0o400
                 paths.atomic_file(path, action.data, mode, current)
                 written.append(action)
+        if plan.will_sync_catalogs:
+            # Commit the catalog last so a catalog failure can roll back the file writes.
+            path = plan.homes.overlay.parent / "ledger.db"
+            current = ledger.database_info(path)
+            if current is None or not os.path.samestat(current, plan.existing_ledger):
+                raise ValueError(f"Ledger changed since preflight: {path}")
+            with ledger.write_database(path) as db:
+                ledger.sync_catalogs(db)
     except ERRORS as exc:
         plan.issues.append(f"Apply failed: {exc}")
         for action in reversed(written):

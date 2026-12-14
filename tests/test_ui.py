@@ -146,7 +146,7 @@ class UITests(HostCase):
 
         fresh = doctor("fresh")
         self.assertIn("not created yet", fresh)
-        self.assertIn("0 installed, 5 pending", fresh)
+        self.assertIn("0 installed, 6 pending", fresh)
         self.assertIn("gongyu apply --dry-run", fresh)
         self.assertNotIn("[create]", fresh)
         self.assertIn("[create]", doctor("fresh", "-v"))

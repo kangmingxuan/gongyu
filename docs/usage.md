@@ -213,10 +213,16 @@ Run `gongyu ledger role list` for current role definitions and verification meth
 
 Run `gongyu config capability list` for the capability vocabulary. Run `gongyu config show` for current harness settings. The database supplies the current values if they differ from the overlay. Report the drift. Set a default route or replace a capability set with the commands below. An empty `--set` clears the set. A matrix filter with multiple `--capability` flags requires all listed capabilities.
 
+Follow the [capability-probe skill](../skills/capability-probe/SKILL.md) before recording or changing tags. View it with `gongyu show capability-probe`. With supported SQLite, `gongyu apply` synchronizes the built-in catalog in an existing valid ledger. The preview and check report the sync as a note. A stale catalog alone does not fail `--check`. `gongyu ledger matrix --refresh` also synchronizes the catalog.
+
+The owner registers an installed connector or MCP server with `gongyu config capability add`. Use the `connector-` prefix followed by the service name. State the account scope and the writes the connector can perform in the description. Registration gives standing consent on trusted runs for reads and the non-destructive writes listed in the registration description, within the registered account scope and subject to per-action, per-target owner confirmation for external messages, shared-document edits, deletions, and other irreversible changes. Probe only registered connectors.
+
+For `untrusted-external` runs, forbid connector use in the brief or route to a harness without the connector. Untrusted content can steer a worker that also holds private data and an outbound channel. See the [Tier 2 rules](permissions-and-safety.md#2-two-tier-red-lines--session-scope).
+
 ```sh
 gongyu ledger role add accessibility-audit --definition "Inspect accessibility" --verification "Check against the acceptance criteria"
 gongyu config capability list
-gongyu config capability add mcp-example --description "Read evidence from the local MCP service"
+gongyu config capability add connector-example --description "Read-only access to the Example test account"
 gongyu config route --harness codex --route default
 gongyu config capabilities --harness codex --set browser,image-input
 gongyu config show

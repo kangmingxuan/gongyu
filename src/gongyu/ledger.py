@@ -43,11 +43,12 @@ BUILTIN_ROLES = {
     "live-ops": ("Execute an approved change on a live system.", "Check the target state before and after the change."),
 }
 BUILTIN_CAPABILITIES = {
-    "web-search": ("Find public web pages by query.",),
-    "web-fetch": ("Read a web page from a URL.",),
-    "browser": ("Navigate and interact with websites.",),
-    "computer-use": ("Inspect and operate a desktop interface.",),
-    "image-input": ("Interpret images supplied as input.",),
+    "web-search": ("Find public pages by query with a search tool. Recalled or known URLs do not qualify.",),
+    "web-fetch": ("Read the content of a public URL with a fetch tool. Search snippets and shell HTTP clients do not qualify.",),
+    "browser": ("Navigate a real browser tab, read its rendered page, and click or type. Fetch tools and tab screenshots alone do not qualify.",),
+    "computer-use": ("See the whole desktop and use input actions in native apps. Tab-only or app-only capture does not qualify.",),
+    "image-input": ("Interpret a supplied image file as visual input. Metadata, OCR alone, and pixel parsing in code do not qualify.",),
+    "image-generation": ("Create a raster image file from a prompt with an image generation tool. SVG, HTML, canvas, and plotting code do not qualify.",),
 }
 
 
@@ -136,8 +137,12 @@ def redact(text):
     return text
 
 
+def writer_sqlite_supported():
+    return sqlite3.sqlite_version_info >= (3, 27)
+
+
 def require_writer_sqlite():
-    if sqlite3.sqlite_version_info < (3, 27):
+    if not writer_sqlite_supported():
         version = ".".join(map(str, sqlite3.sqlite_version_info))
         raise LedgerError("unsupported_sqlite", f"Ledger writes require SQLite 3.27 or newer. Found {version}.",
                           "Use a Python installation linked to SQLite 3.27 or newer.")
@@ -224,6 +229,18 @@ def validate_database(db, path):
                   "decisions", "decision_evidence", "harness_settings", "capabilities", "harness_capabilities",
                   "primary_lead", "acceptances"):
         db.execute(f"SELECT 1 FROM {table} LIMIT 0")
+
+
+@contextmanager
+def write_database(path):
+    """Open an existing ledger in a write transaction while the caller holds the home lock."""
+    uri = path.as_uri() + "?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        validate_database(db, path)
+        db.execute("BEGIN IMMEDIATE")
+        yield db
 
 
 ACTIVE_DECISIONS = """d.action IN ('approve-grant','cooldown') AND d.expires_at>:at AND e.created_at<=:at
@@ -1078,11 +1095,7 @@ def run(home, args):
                     write_report(empty, copy(args), command, timestamp(now()))
             local.mkdir(parents=True, exist_ok=True)
             paths.atomic_file(path, initial_database(), 0o600, None)
-        with closing(sqlite3.connect(path, isolation_level=None)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys=ON")
-            validate_database(db, path)
-            db.execute("BEGIN IMMEDIATE")
+        with write_database(path) as db:
             at = timestamp(now())
             after = high_water(db)
             sync_catalogs(db)

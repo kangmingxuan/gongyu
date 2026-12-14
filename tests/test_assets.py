@@ -42,9 +42,14 @@ class AssetTests(unittest.TestCase):
             self.assertIn("example-\u03a9", sink.getvalue().decode("utf-8"))
 
     def test_catalog_matches_source_bytes(self):
-        self.assertEqual(len(assets.CATALOG), 16)
+        self.assertEqual(len(assets.CATALOG), 17)
         for key in assets.CATALOG:
             self.assertEqual(assets.read(key), (ROOT / key).read_bytes())
+
+    def test_capability_probe_sections_match_builtin_catalog(self):
+        skill = assets.read("skills/capability-probe/SKILL.md").decode("utf-8")
+        headings = re.findall(r"^### (.+)$", skill, flags=re.MULTILINE)
+        self.assertCountEqual([heading.strip("`") for heading in headings], ledger.BUILTIN_CAPABILITIES)
 
     def test_usage_guide_links_to_the_removal_guide_and_step2_trigger(self):
         guide = assets.read("docs/usage.md").decode("utf-8")

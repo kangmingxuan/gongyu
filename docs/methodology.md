@@ -29,7 +29,7 @@ Gongyu separates the **Tech Lead** from **Workers**:
 
 Effective routing matches **both** harness capabilities and model independence:
 
-- **Capability-first & data-class gate**: before declining a task or returning manual steps to the human, query `gongyu config show` and classify input trust (`trusted` vs. `untrusted-external`). Filter `gongyu ledger matrix` with `--capability` for each required tool. Route the task to a matching harness (live browser host, web search, MCP server, or batch search), or split capability acquisition (one worker captures primary evidence) from reasoning and review.
+- **Capability-first & data-class gate**: before declining a task or returning manual steps to the human, query `gongyu config show` and classify input trust (`trusted` vs. `untrusted-external`). Filter `gongyu ledger matrix` with `--capability` for each required operation. Route the task to a harness with the verified capabilities, or split primary evidence capture from reasoning and review. Follow the [capability-probe skill](../skills/capability-probe/SKILL.md) before recording tags.
 - **Cross-family floor**: whenever a change affects **command execution, effective permissions, data handling, or a shared rule** (or when impact is uncertain), require at least one checker from a **different model family than the last substantive editor**. Two CLIs running the same model family share correlated blind spots and do not satisfy cross-family review.
 
 ### Dynamic 4-Tuple `(harness, route, model, effort) x Role` Mapping

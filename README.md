@@ -23,11 +23,11 @@
 
 ---
 
-Gongyu installs a Tech Lead role, a dispatch checklist skill, and local routing records. It supports Claude Code, Codex CLI, GitHub Copilot CLI, and Antigravity, and installs roles only for the harnesses you select. It does not change your global instruction files.
+Gongyu installs a Tech Lead role, the `dispatch-brief` and `capability-probe` skills, and local routing records. It supports Claude Code, Codex CLI, GitHub Copilot CLI, and Antigravity, and installs roles only for the harnesses you select. It does not change your global instruction files.
 
 You launch the Tech Lead in one of those tools. The Tech Lead plans the work and hands scoped tasks to workers. For changes that meet the review criteria, a reviewer from a different model family than the last substantive editor checks the result. You approve risky actions such as pushes, pull requests, and releases.
 
-Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch. With Herdr, the Tech Lead checks `hc --skill` and `herdr-app --skill` on demand under Gongyu's safety rules. Gongyu manages only the `dispatch-brief` skill.
+Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch. With Herdr, the Tech Lead checks `hc --skill` and `herdr-app --skill` on demand under Gongyu's safety rules.
 
 **Upgrading from 0.13?** Follow the [prose overlay and lead migration](docs/usage.md#upgrade-from-013).
 
@@ -42,9 +42,10 @@ $ gongyu apply --dry-run --harnesses codex --runtime none
 │ Runtime    none (no worker dispatch)                                         │
 │                                                                              │
 │  Action     Kind        Path                                                 │
-│  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━             │
+│  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━           │
 │  [create]   core        ~/.agents/sources/tech-lead.md                       │
 │  [create]   core        ~/.agents/skills/dispatch-brief/SKILL.md             │
+│  [create]   core        ~/.agents/skills/capability-probe/SKILL.md           │
 │  [create]   directory   ~/.agents/local/runs                                 │
 │  [create]   overlay     ~/.agents/local/tech-lead.md                         │
 │  [create]   ledger      ~/.agents/local/ledger.db                            │
@@ -53,7 +54,7 @@ $ gongyu apply --dry-run --harnesses codex --runtime none
 │  [create]   scope       ~/.agents/gongyu.json                                │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-Plan: 8 to create, 0 to update, 0 conflicts.
+Plan: 9 to create, 0 to update, 0 conflicts.
 Next: gongyu apply --harnesses codex --runtime none
 ```
 
@@ -70,7 +71,7 @@ $ gongyu doctor --strict
 │ Routing history    valid  ~/.agents/local/ledger.db | 0 unassessed, 0 active │
 │                    grants/cooldowns                                          │
 │ CLIs               1/1 selected ready (codex)                                │
-│ Files              5 up to date, 0 pending                                   │
+│ Files              6 up to date, 0 pending                                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 Launch: codex --no-daemon -p tech-lead -m "example" -c model_reasoning_effort="high"
 Next: Verify permissions and follow the role-load check in gongyu show docs/usage.md.
@@ -141,7 +142,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints `Launch:` (`primary_launch_command` in JSON) (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, Windows NTFS directory junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr`, `--runtime none`). |
 | `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and routing matrix capped at 6,000 UTF-8 bytes (`assign`, `assess`, `decide`, `matrix`, `open`). Read history with `log`. Use `gongyu ledger <subcommand> --json` for JSON. |
-| `gongyu uninstall` | Removes verified roles, core assets, `dispatch-brief` links or junctions, and the installation record. Preserves `~/.agents/local/`, personal configs, and legacy Herdr skills (`--dry-run`, `--json`). See [ownership](docs/overlays.md). |
+| `gongyu uninstall` | Removes verified roles, core assets, `dispatch-brief` and `capability-probe` links or junctions, and the installation record. Preserves `~/.agents/local/`, personal configs, and legacy Herdr skills (`--dry-run`, `--json`). See [ownership](docs/overlays.md). |
 | `gongyu show [ASSET] [--raw]` | List bundled assets or print one by full ID or unique short name (for example, `setup`). Use `--raw` for the original bytes on a terminal. |
 
 ---
@@ -154,6 +155,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | [Local overlay starter](roles/local-tech-lead.md.template) | Owner-maintained prose in `~/.agents/local/tech-lead.md`. |
 | `local/ledger.db` & `local/matrix.md` | SQLite ledger and routing view capped at 6,000 UTF-8 bytes, managed via `gongyu ledger`. Task artifacts live in `local/runs/`. |
 | [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Pre-dispatch and post-run verification skill (`dispatch-brief`), installed under `~/.agents/skills/` and linked for selected Claude Code and Antigravity harnesses. |
+| [Capability probe](skills/capability-probe/SKILL.md) | Harness capability verification skill (`capability-probe`), installed under `~/.agents/skills/` and linked for selected Claude Code and Antigravity harnesses. |
 | [Herdr assets](herdr/) | Optional starter configs for `herdr-core` worker templates and `herdr-app` GUI launcher entries. |
 
 ---

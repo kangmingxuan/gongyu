@@ -6,6 +6,8 @@ import shlex
 from copy import copy
 from pathlib import Path
 
+from . import assets
+
 
 def powershell_literal(value):
     return "'" + value.replace("'", "''") + "'"
@@ -59,11 +61,13 @@ def doctor_next(args, report):
     elif state == "needs-onboarding" and report.get("primary_lead_problem") and overlay["status"] == "ok":
         step = ""
     elif state != "converged" or not ledger["exists"] and not ledger.get("error"):
-        drift = any(a["group"] == "core" and a["status"] == "update" for a in report["actions"])
+        drift = [Path(a["path"]) for a in report["actions"] if a["group"] == "core" and a["status"] == "update"]
         preview = follow(args, "apply --dry-run" + (" --update-core" if drift else ""))
         if drift:
-            preview = ("Review the differences first with gongyu show roles/tech-lead.md and "
-                       "gongyu show skills/dispatch-brief/SKILL.md. Preview with " + preview)
+            home = Path(args.home).expanduser() if args.home else Path.home()
+            commands = ["gongyu show " + quote(assets.CORE[path.relative_to(home / ".agents").as_posix()])
+                        for path in drift]
+            preview = "Review the differences first with " + ", ".join(commands) + ". Preview with " + preview
         if args.herdr_core_home or args.herdr_app_home:
             preview = "Confirm the effective Herdr homes for apply. " + preview
         step = preview

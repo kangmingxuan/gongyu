@@ -68,7 +68,8 @@ class LedgerV2Tests(HostCase):
     def test_missing_reads_leave_home_untouched(self):
         before = list(self.home.iterdir())
         self.assertEqual(len(self.call("ledger", "role", "list")["roles"]), 8)
-        self.assertEqual(len(self.call("config", "capability", "list")["capabilities"]), 5)
+        capabilities = self.call("config", "capability", "list")["capabilities"]
+        self.assertCountEqual([row["name"] for row in capabilities], ledger.BUILTIN_CAPABILITIES)
         self.call("config", "show")
         self.call("ledger", "matrix", "--capability", "browser")
         self.call("ledger", "open")
@@ -457,6 +458,87 @@ class LedgerV2Tests(HostCase):
             self.assertEqual(codex["capabilities"], ["evidence"])
             self.assertIn("added", {row["name"] for row in self.call("ledger", "role", "list")["roles"]})
             self.assertIn("newcap", {row["name"] for row in self.call("config", "capability", "list")["capabilities"]})
+
+    def test_catalog_sync_adds_image_generation_to_existing_v2_database(self):
+        previous = {name: value for name, value in ledger.BUILTIN_CAPABILITIES.items() if name != "image-generation"}
+        previous["browser"] = ("Navigate and interact with websites.",)
+        with patch.object(ledger, "BUILTIN_CAPABILITIES", previous):
+            self.call("config", "capabilities", "--harness", "codex", "--set", "browser")
+        command = ("config", "capability", "list")
+        self.assertNotIn("image-generation", {row["name"] for row in self.call(*command)["capabilities"]})
+
+        self.call("ledger", "matrix", "--refresh")
+
+        capabilities = {row["name"]: row for row in self.call(*command)["capabilities"]}
+        self.assertTrue(capabilities["image-generation"]["builtin"])
+        self.assertNotEqual(capabilities["browser"]["description"], previous["browser"][0])
+        codex = next(row for row in self.call("config", "show")["harnesses"] if row["harness"] == "codex")
+        self.assertEqual(codex["capabilities"], ["browser"])
+
+    def test_apply_syncs_existing_catalog_and_keeps_local_image_generation(self):
+        previous = {name: value for name, value in ledger.BUILTIN_CAPABILITIES.items() if name != "image-generation"}
+        previous["browser"] = ("Previous browser description.",)
+        capability_list = ("config", "capability", "list")
+        set_tags = ("config", "capabilities", "--harness", "codex", "--set")
+        local = dict(name="image-generation", builtin=False, description="Local image generator")
+        with patch.object(ledger, "BUILTIN_CAPABILITIES", previous):
+            self.call("apply")
+            self.call("config", "capability", "add", local["name"], "--description", local["description"])
+            self.call(*set_tags, "browser,image-generation")
+            self.assertIn(local, self.call(*capability_list)["capabilities"])
+
+        before = self.db_path.read_bytes()
+        matrix = (self.local / "matrix.md").read_bytes()
+        for mode in ("--dry-run", "--check"):
+            with self.subTest(mode=mode):
+                preview = self.call("apply", mode)
+                self.assertEqual(preview["notes"], ["Apply will sync the built-in catalogs in ledger.db."])
+                self.assertEqual(preview["summary"]["planned_writes"], 0)
+        self.assertEqual(self.db_path.read_bytes(), before)
+
+        self.call("apply", "--update-core")
+
+        capabilities = {row["name"]: row for row in self.call(*capability_list)["capabilities"]}
+        self.assertEqual(capabilities["browser"]["description"], ledger.BUILTIN_CAPABILITIES["browser"][0])
+        self.assertEqual(capabilities["image-generation"], dict(local, collision=True))
+        self.assertEqual((self.local / "matrix.md").read_bytes(), matrix)
+        self.assertEqual(self.call(*set_tags, "image-generation", code=1)["error"]["code"], "catalog_collision")
+        codex = next(row for row in self.call("config", "show")["harnesses"] if row["harness"] == "codex")
+        self.assertEqual(codex["capabilities"], ["browser", "image-generation"])
+
+    def test_apply_on_old_sqlite_keeps_file_writes_and_skips_catalog_sync(self):
+        self.call("apply")
+        before = self.db_path.read_bytes()
+        self.put(".agents/local/tech-lead.md", "## Harness Notes\n\nFixture role update.\n")
+        role = self.home / ".codex/tech-lead.config.toml"
+        self.assertNotIn(b"Fixture role update.", role.read_bytes())
+
+        with patch.object(sqlite3, "sqlite_version_info", (3, 26, 0)):
+            preview = self.call("apply", "--dry-run")
+            report = self.call("apply")
+
+        self.assertEqual(preview["notes"], ["Apply will skip the built-in catalog sync because ledger writes require SQLite 3.27 or newer."])
+        self.assertEqual(report["notes"], ["Skipped the built-in catalog sync because ledger writes require SQLite 3.27 or newer."])
+        self.assertIn(b"Fixture role update.", role.read_bytes())
+        self.assertEqual(self.db_path.read_bytes(), before)
+
+    def test_apply_rolls_back_file_updates_if_catalog_sync_fails(self):
+        self.call("apply")
+        previous = b"Previous core policy\n"
+        policy = self.put(".agents/sources/tech-lead.md", previous)
+        database = self.db_path.read_bytes()
+
+        def fail_sync(db):
+            self.assertNotEqual(policy.read_bytes(), previous)
+            db.execute("UPDATE capabilities SET description=? WHERE name=?", ("Failed update", "browser"))
+            raise sqlite3.OperationalError("fixture catalog sync failed")
+
+        with patch.object(ledger, "sync_catalogs", side_effect=fail_sync):
+            report = self.call("apply", "--update-core", code=1)
+
+        self.assertIn("fixture catalog sync failed", " ".join(report["issues"]))
+        self.assertEqual(policy.read_bytes(), previous)
+        self.assertEqual(self.db_path.read_bytes(), database)
 
     def test_catalog_sync_adds_updates_demotes_and_deletes(self):
         self.assign("one")

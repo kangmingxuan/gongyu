@@ -57,17 +57,19 @@ class HerdrTests(HostCase):
             self.call("doctor", "--strict")
             self.call("uninstall")
 
-    def test_switch_to_herdr_only_installs_and_links_dispatch_brief(self):
+    def test_switch_to_herdr_only_installs_and_links_bundled_skills(self):
         self.which.side_effect = lambda name: name
         self.call("apply", "--runtime", "none", "--harnesses", "codex")
         report = self.call("apply", "--runtime", "herdr", "--harnesses", "all")
         self.assertEqual(report["legacy_manuals"], [])
         self.assertEqual(report["selection"]["origin"]["runtime"], "explicit")
+        skills = {"dispatch-brief", "capability-probe"}
         for directory in (".agents/skills", ".claude/skills", ".gemini/config/skills"):
             root = self.home / directory
-            self.assertEqual([entry.name for entry in root.iterdir()], ["dispatch-brief"])
+            self.assertEqual({entry.name for entry in root.iterdir()}, skills)
             if directory != ".agents/skills":
-                self.assertTrue(paths.points_to(root / "dispatch-brief", self.home / ".agents/skills/dispatch-brief"))
+                for skill in skills:
+                    self.assertTrue(paths.points_to(root / skill, self.home / ".agents/skills" / skill))
         self.assertEqual(self.call("doctor")["selection"]["origin"]["runtime"], "persisted")
 
     def test_missing_runtime_blocks_all_modes_even_with_existing_manuals(self):

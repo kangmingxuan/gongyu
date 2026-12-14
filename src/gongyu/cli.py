@@ -268,6 +268,13 @@ def run(args):
         plan = apply.Plan(homes, scope, issues=[str(exc)])
     pending = sum(a.pending for a in plan.actions)
     code = int(bool(plan.issues) or (args.check and pending > 0))
+    notes = []
+    if not plan.issues and plan.existing_ledger is not None:
+        if not plan.will_sync_catalogs:
+            notes.append(("Skipped" if mode == "apply" else "Apply will skip")
+                         + " the built-in catalog sync because ledger writes require SQLite 3.27 or newer.")
+        elif mode != "apply":
+            notes.append("Apply will sync the built-in catalogs in ledger.db.")
     overlay_text = plan.overlay
     if (mode != "apply" or plan.issues) and any(a.group == "overlay" and a.status == "create" for a in plan.actions):
         overlay_text = None  # The starter is part of the plan, but was not installed.
@@ -275,6 +282,7 @@ def run(args):
     return code, {"selection": scope.selection(), "actions": [a.report() for a in plan.actions],
                   "issues": plan.issues, "summary": {"mode": mode, "planned_writes": pending},
                   "legacy_manuals": plan.legacy_manuals,
+                  **({"notes": notes} if notes else {}),
                   "overlay": {"path": str(homes.overlay), "status": overlay["status"]}}
 
 

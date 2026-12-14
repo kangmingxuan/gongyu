@@ -99,7 +99,7 @@
     "issues": [],
     "summary": {
       "mode": "check",
-      "planned_writes": 8
+      "planned_writes": 9
     },
     "legacy_manuals": [],
     "overlay": {
@@ -152,6 +152,10 @@
       {
         "id": "skills/dispatch-brief/SKILL.md",
         "description": "Checklist for worker briefs."
+      },
+      {
+        "id": "skills/capability-probe/SKILL.md",
+        "description": "Verify harness capabilities before recording tags."
       },
       {
         "id": "herdr/config.toml",
@@ -319,27 +323,32 @@
       {
         "name": "browser",
         "builtin": true,
-        "description": "Navigate and interact with websites."
+        "description": "Navigate a real browser tab, read its rendered page, and click or type. Fetch tools and tab screenshots alone do not qualify."
       },
       {
         "name": "computer-use",
         "builtin": true,
-        "description": "Inspect and operate a desktop interface."
+        "description": "See the whole desktop and use input actions in native apps. Tab-only or app-only capture does not qualify."
+      },
+      {
+        "name": "image-generation",
+        "builtin": true,
+        "description": "Create a raster image file from a prompt with an image generation tool. SVG, HTML, canvas, and plotting code do not qualify."
       },
       {
         "name": "image-input",
         "builtin": true,
-        "description": "Interpret images supplied as input."
+        "description": "Interpret a supplied image file as visual input. Metadata, OCR alone, and pixel parsing in code do not qualify."
       },
       {
         "name": "web-fetch",
         "builtin": true,
-        "description": "Read a web page from a URL."
+        "description": "Read the content of a public URL with a fetch tool. Search snippets and shell HTTP clients do not qualify."
       },
       {
         "name": "web-search",
         "builtin": true,
-        "description": "Find public web pages by query."
+        "description": "Find public pages by query with a search tool. Recalled or known URLs do not qualify."
       }
     ],
     "subcommand": "capability list",
@@ -394,9 +403,96 @@
     "issues": [],
     "summary": {
       "mode": "apply",
-      "planned_writes": 8
+      "planned_writes": 9
     },
     "legacy_manuals": [],
+    "overlay": {
+      "path": "<home>/.agents/local/tech-lead.md",
+      "status": "unresolved-placeholders"
+    }
+  },
+  "apply dry-run existing ledger": {
+    "schema_version": 3,
+    "command": "apply",
+    "version": "<release>",
+    "exit_code": 0,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "explicit",
+        "runtime": "explicit"
+      }
+    },
+    "issues": [],
+    "summary": {
+      "mode": "dry-run",
+      "planned_writes": 0
+    },
+    "legacy_manuals": [],
+    "notes": [
+      "Apply will sync the built-in catalogs in ledger.db."
+    ],
+    "overlay": {
+      "path": "<home>/.agents/local/tech-lead.md",
+      "status": "unresolved-placeholders"
+    }
+  },
+  "apply check existing ledger": {
+    "schema_version": 3,
+    "command": "apply",
+    "version": "<release>",
+    "exit_code": 0,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "explicit",
+        "runtime": "explicit"
+      }
+    },
+    "issues": [],
+    "summary": {
+      "mode": "check",
+      "planned_writes": 0
+    },
+    "legacy_manuals": [],
+    "notes": [
+      "Apply will sync the built-in catalogs in ledger.db."
+    ],
+    "overlay": {
+      "path": "<home>/.agents/local/tech-lead.md",
+      "status": "unresolved-placeholders"
+    }
+  },
+  "apply existing ledger old sqlite": {
+    "schema_version": 3,
+    "command": "apply",
+    "version": "<release>",
+    "exit_code": 0,
+    "selection": {
+      "harnesses": [
+        "codex"
+      ],
+      "runtime": "none",
+      "origin": {
+        "harnesses": "explicit",
+        "runtime": "explicit"
+      }
+    },
+    "issues": [],
+    "summary": {
+      "mode": "apply",
+      "planned_writes": 0
+    },
+    "legacy_manuals": [],
+    "notes": [
+      "Skipped the built-in catalog sync because ledger writes require SQLite 3.27 or newer."
+    ],
     "overlay": {
       "path": "<home>/.agents/local/tech-lead.md",
       "status": "unresolved-placeholders"

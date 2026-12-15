@@ -12,26 +12,42 @@ from threading import Thread
 
 
 @dataclass(frozen=True)
+class Lead:
+    argv: tuple[str, ...]
+    effort: str
+
+
+@dataclass(frozen=True)
 class Harness:
     key: str
     version_pattern: re.Pattern[bytes]
-    lead_argv: tuple[str, ...]
-    lead_effort: str
+    lead: Lead | None = None
+    worker_guard_argv: tuple[str, ...] = ()
+    nested_delegation: bool = False
+    hc_lifecycle: bool = False
 
 
 VERSION = (rb"v?([0-9]+\.[0-9]+\.[0-9]+"
            rb"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
            rb"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)")
+HC_LIFECYCLE = ("hc run", "hc exec", "hc kill", "hc rm", "hc send --force")
+CLAUDE_AGENT_DENY = ("--disallowedTools", "Agent")
 REGISTRY = {harness.key: harness for harness in (
     Harness("claude", re.compile(VERSION + rb" \(Claude Code\)"),
-            ("--agent", "tech-lead", "--model"), "--effort {}"),
+            Lead(("--agent", "tech-lead", *CLAUDE_AGENT_DENY, "--model"), "--effort {}"),
+            (*CLAUDE_AGENT_DENY, *(f"Bash({command} *)" for command in HC_LIFECYCLE)),
+            nested_delegation=True, hc_lifecycle=True),
     Harness("agy", re.compile(VERSION),
-            ("--agent", "tech-lead", "--model"), "--effort {}"),
+            Lead(("--agent", "tech-lead", "--model"), "--effort {}")),
     Harness("codex", re.compile(rb"codex-cli " + VERSION),
-            ("--no-daemon", "-p", "tech-lead", "-m"), "-c model_reasoning_effort={}"),
+            Lead(("--no-daemon", "-p", "tech-lead", "-m"), "-c model_reasoning_effort={}")),
     Harness("copilot", re.compile(rb"GitHub Copilot CLI " + VERSION + rb"\.?"),
-            ("--agent", "tech-lead", "--model"), "--reasoning-effort {}"),
+            Lead(("--agent", "tech-lead", "--model"), "--reasoning-effort {}"),
+            tuple(f"--deny-tool=shell({command}:*)" for command in HC_LIFECYCLE),
+            hc_lifecycle=True),
+    Harness("kimi", re.compile(VERSION)),
 )}
+LEAD_HARNESSES = tuple(key for key, harness in REGISTRY.items() if harness.lead is not None)
 VERSION_TIMEOUT = 5
 VERSION_OUTPUT_LIMIT = 4096
 

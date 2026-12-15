@@ -11,6 +11,42 @@ from tests import HostCase
 
 
 class LedgerV2Tests(HostCase):
+    def test_kimi_ledger_worker_lifecycle(self):
+        selector = ("--harness", "kimi", "--route", "default", "--model", "worker", "--effort", "default")
+        rejected = self.call("config", "lead", "--harness", "kimi", code=1)
+        self.assertEqual(rejected["error"]["code"], "invalid_state")
+        self.assertIn("Kimi is worker-only", rejected["error"]["message"])
+        self.assertEqual(list(self.home.iterdir()), [])
+
+        settings = self.call("config", "capabilities", "--harness", "kimi", "--set", "browser")["settings"]
+        self.assertEqual(settings["capabilities"], ["browser"])
+        with patch.object(harnesses, "probe_version", return_value="2.10.0") as probe:
+            assigned = self.assign("kimi-attempt", "--harness", "kimi")["assignment"]
+            acceptance = self.call("ledger", "acceptance", "record", "--harness", "kimi",
+                                   "--launch-mode", "worker", "--result", "pass", "--report", "drill.md")["acceptance"]
+            self.assertEqual([call.args for call in probe.call_args_list], [("kimi",), ("kimi",)])
+        self.assertEqual((assigned["harness"], assigned["harness_version"]), ("kimi", "2.10.0"))
+        self.assertEqual(self.call("ledger", "acceptance", "list", "--harness", "kimi")["acceptances"], [acceptance])
+        self.assess("kimi-attempt")
+        self.decide("cooldown", "--scope", "agent", "--expires-in", "1h", *selector)
+        rows = self.call("ledger", "matrix", "--capability", "browser")["rows"]
+        self.assertEqual([row["harness"] for row in rows], ["kimi"])
+        self.assertEqual(self.remove("--harness", "kimi", "--actor", "owner")["agent"]["harness"], "kimi")
+        self.assertFalse(self.call("ledger", "matrix")["rows"])
+
+    def test_config_show_reports_worker_launch_guards_and_lead_eligibility(self):
+        rows = self.call("config", "show")["harnesses"]
+        expected = {
+            "claude": (True, True, True),
+            "agy": (True, False, False),
+            "codex": (True, False, False),
+            "copilot": (True, False, True),
+            "kimi": (False, False, False),
+        }
+        self.assertEqual({row["harness"]: (
+            row["can_lead"], row["launch_guards"]["nested_delegation"], row["launch_guards"]["hc_lifecycle"]
+        ) for row in rows}, expected)
+
     def test_config_lead_requires_owner_explicit_tuple_and_receipt(self):
         lead = ("--harness", "codex", "--route", "private-route", "--model", "example", "--effort", "high")
         self.assertIsNone(self.call("config", "show")["primary_lead"])

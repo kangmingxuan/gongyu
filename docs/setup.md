@@ -21,7 +21,7 @@ Ledger writes require a Python installation linked to SQLite 3.27 or newer. With
 | `summary.state` | Default exit | `--strict` exit | Agent action |
 | --- | --- | --- | --- |
 | `fresh` | 0 | 1 | Confirm scope and preview the installation. |
-| `needs-onboarding` | 0 | 1 | Complete the overlay or set the Primary Tech Lead as indicated. |
+| `needs-onboarding` | 0 | 1 | Complete the overlay, add a lead-capable harness, or set the Primary Tech Lead as indicated. |
 | `needs-apply` | 0 | 1 | Preview the pending writes. |
 | `needs-attention` | 1 | 1 | Resolve the reported issues with the owner. |
 | `converged` | 0 | 0 | Verify ledger readiness and launch permissions. |
@@ -50,7 +50,8 @@ Gongyu no longer generates, links, or removes `hc` or `herdr-app` skills. Both `
 
 ## 2. Confirm the scope
 
-- For `fresh` or `needs-onboarding`, verify available harnesses and local model catalogs. Ask the owner which harnesses (`claude`, `agy`, `codex`, `copilot`) to configure and which verified agent identity to set as Primary Tech Lead.
+- For `fresh` or `needs-onboarding`, verify available harnesses and local model catalogs. Ask the owner which harnesses (`claude`, `agy`, `codex`, `copilot`, `kimi`) to configure and which verified agent identity to set as Primary Tech Lead.
+- Kimi is worker-only. Add a lead-capable harness to the installation scope before setting a Primary Tech Lead. For Kimi, Gongyu records the selection and provides a starter through `gongyu show`. Harness-specific roles, skill links, launcher entries, and live Herdr templates are outside that installation. Releases before 0.15.0 cannot read an installation record that selects Kimi. Before downgrading, run `gongyu apply --harnesses <lead-capable-harnesses>` with the same home flags.
 - Choose `--runtime herdr` for worker dispatch inside **Herdr GUI**. Both `hc` and `herdr-app` must be on `PATH`. See [advanced setup](advanced.md).
 - Choose `--runtime none` to skip Herdr checks and worker dispatch. Both runtimes install the same core assets, local scaffolding, selected roles, and bundled skills (`dispatch-brief` and `capability-probe`).
 - Confirm ownership of conflicting files with the owner when doctor reports `needs-attention`.

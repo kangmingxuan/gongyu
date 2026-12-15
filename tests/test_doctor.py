@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
-from gongyu import __version__, assets, doctor, herdr
+from gongyu import __version__, assets, doctor, harnesses, herdr
 from gongyu.cli import main
 from gongyu.guidance import powershell_literal, quote
 
@@ -155,7 +155,7 @@ class DoctorTests(HostCase):
 
     def test_launch_commands_use_explicit_effort_and_omit_harness_default(self):
         self.which.side_effect = lambda name: name
-        commands = {"claude": ('claude --agent tech-lead --model "example"', ' --effort "high"'),
+        commands = {"claude": ('claude --agent tech-lead --disallowedTools Agent --model "example"', ' --effort "high"'),
                     "agy": ('agy --agent tech-lead --model "example"', ' --effort "high"'),
                     "copilot": ('copilot --agent tech-lead --model "example"', ' --reasoning-effort "high"'),
                     "codex": ('codex --no-daemon -p tech-lead -m "example"', ' -c model_reasoning_effort="high"')}
@@ -216,7 +216,7 @@ class DoctorTests(HostCase):
         custom = home / "Owner's config"
         homes = SimpleNamespace(home=home, codex=custom, copilot=custom)
         commands = {
-            "claude": ('claude --agent tech-lead --model "example"', ' --effort "high"'),
+            "claude": ('claude --agent tech-lead --disallowedTools Agent --model "example"', ' --effort "high"'),
             "agy": ('agy --agent tech-lead --model "example"', ' --effort "high"'),
             "codex": ("$env:CODEX_HOME='D:\\Home\\Owner''s config'; codex --no-daemon -p tech-lead -m \"example\"",
                       ' -c model_reasoning_effort="high"'),
@@ -347,11 +347,29 @@ class DoctorTests(HostCase):
         self.assertFalse(list(self.home.rglob("__pycache__")))
 
     def test_versions_only_on_explicit_request(self):
-        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=b" \r\n", stderr=b"v1\n")) as run:
+        self.which.side_effect = lambda name: name if name in ("codex", "kimi", *herdr.TOOLS) else None
+        versions = {"codex": "0.177.4", "kimi": harnesses.VersionProbeError("unrecognized version output")}
+
+        def probe_version(name):
+            version = versions[name]
+            if isinstance(version, Exception):
+                raise version
+            return version
+
+        process = subprocess.CompletedProcess([], 0, stdout=b" \r\n", stderr=b"tool v1\nsecond line\n")
+        with (patch.object(harnesses, "probe_version", side_effect=probe_version) as probe,
+              patch("subprocess.run", return_value=process) as run):
             self.call("doctor")
+            probe.assert_not_called()
             run.assert_not_called()
-            self.assertEqual(self.call("doctor", "--probe-versions")["clis"]["codex"]["version"], "v1")
-            run.assert_called_once_with(["codex", "--version"], capture_output=True, stdin=subprocess.DEVNULL, timeout=5)
+            clis = self.call("doctor", "--probe-versions")["clis"]
+            self.assertEqual(clis["codex"]["version"], "0.177.4")
+            self.assertIsNone(clis["kimi"]["version"])
+            self.assertEqual(clis["kimi"]["version_error"], "unrecognized version output")
+            self.assertEqual([call.args for call in probe.call_args_list], [("codex",), ("kimi",)])
+            self.assertEqual([call.args[0] for call in run.call_args_list], [[tool, "--version"] for tool in herdr.TOOLS])
+            for tool in herdr.TOOLS:
+                self.assertEqual(clis[tool]["version"], "tool v1")
         self.assertEqual(list(self.home.iterdir()), [])
 
     def test_placeholder_check_uses_visible_markdown(self):

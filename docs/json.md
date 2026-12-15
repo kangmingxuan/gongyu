@@ -45,6 +45,7 @@ Doctor diagnostic objects:
 
 - `host` has string `os`, `arch`, and `python`, boolean `python_ok`, and integer (0 or 1) or null `windows_developer_mode`.
 - `clis` maps tool names to objects with boolean `installed`, string or null `path` and `version`, and optional string `version_error`.
+- With `--probe-versions`, installed registry harnesses use the same probe as the ledger. The `version` is canonical, for example `0.177.4` for a Codex version banner. A failed probe leaves `version` null and reports `version_error`. The non-registry tools (`hc` and `herdr-app`) keep the first-line version report.
 - With `--probe-versions`, each registry harness has a `clis.<name>.acceptances` array. Each object represents the highest acceptance ID for its route and launch mode. It contains integer `id`, strings `route`, `launch_mode`, `result`, `harness_version`, and `created_at`, and boolean `verified`. Verification requires a passing result and a successful probe matching the recorded version. A missing or invalid ledger yields empty arrays. Acceptance does not affect `summary.state` or the exit code.
 - `overlay` has string `path` and `status`. The status is `ok`, `missing`, `unverified`, `unresolved-placeholders`, or `invalid-sections`.
 - `overlay.problems` is an array of objects with string `reason` and `text`, and integer `line`. A legacy heading problem also has a string `migration_command`.
@@ -70,15 +71,15 @@ An **agent** contains string `harness`, `route`, `model`, and `effort`. A **bind
 | `ledger open` | `assignments` has objects with string `attempt_id`, `task_id`, `role`, `mode`, `trust_level`, `terminal_id`, `worktree`, and `created_at`, plus an `agent` object. `decisions` holds active decision objects. |
 | `ledger log` | `assignments`, `assessments`, `transitions`, and `decisions` are arrays. Each array is ordered by descending event ID. The limit applies across the arrays. |
 | `ledger role list` / `ledger role add NAME` | Array `roles` or object `role`. Each role has string `name`, `definition`, and `verification`, and boolean `builtin`. |
-| `ledger acceptance record` | Object `acceptance` contains integer `id` and strings `harness`, `harness_version`, `route`, `launch_mode` (`worker` or `lead`), `result` (`pass` or `fail`), `report`, `actor` (`owner` or `tech-lead`), and `created_at` (UTC). A required probe failure or a version mismatch on a pass returns `invalid_state`. |
+| `ledger acceptance record` | Object `acceptance` contains integer `id` and strings `harness`, `harness_version`, `route`, `launch_mode` (`worker` or `lead`), `result` (`pass` or `fail`), `report`, `actor` (`owner` or `tech-lead`), and `created_at` (UTC). A required probe failure, a version mismatch on a pass, or `--launch-mode lead` for a worker-only harness returns `invalid_state`. |
 | `ledger acceptance list` | Array `acceptances` contains the same objects in descending ID order. The optional `--harness` selects one harness. A missing ledger yields an empty array. |
 | `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
 | `config show` | Array `harnesses` of settings and `primary_lead` as an agent object or null. |
-| `config lead` | `primary_lead` as the selected agent object, or null after `--clear`. Requires `--actor owner`. An unselected harness returns `invalid_state`. |
+| `config lead` | `primary_lead` as the selected agent object, or null after `--clear`. Requires `--actor owner`. An unselected or worker-only harness returns `invalid_state`. |
 | `config route` / `config capabilities` | Object `settings` for the updated harness. |
 | `config capability list` / `config capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
 
-Settings have string `harness` and `default_route`, and a string array `capabilities`. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. With an existing ledger, these lists reflect its stored catalog. A successful `apply` synchronizes built-in entries when the linked SQLite supports ledger writes. Ledger and config writes also synchronize them. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with a null lead. These reads do not create files.
+Settings have string `harness` and `default_route`, a string array `capabilities`, and boolean `can_lead`. The `launch_guards` object has booleans `nested_delegation` and `hc_lifecycle` for the verified worker launch guards in the registry. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. With an existing ledger, these lists reflect its stored catalog. A successful `apply` synchronizes built-in entries when the linked SQLite supports ledger writes. Ledger and config writes also synchronize them. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with a null lead. These reads do not create files.
 
 ### Event Objects
 

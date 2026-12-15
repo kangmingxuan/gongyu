@@ -7,6 +7,7 @@ from copy import copy
 from pathlib import Path
 
 from . import assets
+from .harnesses import LEAD_HARNESSES
 
 
 def powershell_literal(value):
@@ -82,8 +83,16 @@ def doctor_next(args, report):
     if ledger.get("error"):
         step = ("Inspect the invalid ledger before recording new work. " + step).rstrip()
     elif report.get("primary_lead_problem") and (args.strict or state != "fresh"):
-        lead_help = follow(args, "config lead --help")
-        step = (step + ". " if step else "") + "To set a lead for an installed harness, run " + lead_help
+        selected = report["selection"]["harnesses"]
+        if selected and not any(key in LEAD_HARNESSES for key in selected):
+            expanded = copy(args)
+            expanded.harnesses = [*selected, "<lead-capable-harness>"]
+            lead_step = ("Add a lead-capable harness before setting the Primary Tech Lead. "
+                         "Replace <lead-capable-harness> with its name and preview with "
+                         + follow(expanded, "apply --dry-run"))
+        else:
+            lead_step = "To set a lead for an installed harness, run " + follow(args, "config lead --help")
+        step = (step + ". " if step else "") + lead_step
     return step
 
 

@@ -1,4 +1,6 @@
+import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -6,20 +8,77 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from gongyu import harnesses
+from gongyu import assets, harnesses, herdr
 from gongyu.scope import HARNESSES
 
 
 class HarnessRegistryTests(unittest.TestCase):
     def test_scope_order_matches_registry(self):
-        self.assertEqual(HARNESSES, ("claude", "agy", "codex", "copilot"))
+        self.assertEqual(HARNESSES, ("claude", "agy", "codex", "copilot", "kimi"))
         self.assertEqual(tuple(harnesses.REGISTRY), HARNESSES)
+        self.assertEqual(harnesses.LEAD_HARNESSES, HARNESSES[:-1])
+
+    def test_verified_worker_guards(self):
+        commands = ("hc run", "hc exec", "hc kill", "hc rm", "hc send --force")
+        expected = {
+            "claude": (("--disallowedTools", "Agent", *(f"Bash({cmd} *)" for cmd in commands)), True, True),
+            "agy": ((), False, False),
+            "codex": ((), False, False),
+            "copilot": (tuple(f"--deny-tool=shell({cmd}:*)" for cmd in commands), False, True),
+            "kimi": ((), False, False),
+        }
+        for name, (argv, nested, lifecycle) in expected.items():
+            with self.subTest(harness=name):
+                descriptor = harnesses.REGISTRY[name]
+                self.assertEqual(descriptor.worker_guard_argv, argv)
+                self.assertIs(descriptor.nested_delegation, nested)
+                self.assertIs(descriptor.hc_lifecycle, lifecycle)
+
+    def test_worker_template_guard_parity(self):
+        lifecycle_ban = "Never run `hc run`, `hc exec`, `hc kill`, `hc rm`, or `hc send --force`."
+        base_args = {
+            "claude": ["--model", "<claude-model>", "--effort", "<claude-effort>",
+                       "--permission-mode", "<claude-permission-mode>"],
+            "agy": ["--model", "<agy-model>", "<agy-effort-flags>", "<agy-mode-flags>"],
+            "codex": ["--no-daemon", "-m", "<codex-model>", "-c", "model_reasoning_effort=<codex-effort>"],
+            "copilot": ["--model", "<copilot-model>", "--reasoning-effort", "<copilot-effort>", "--mode", "interactive"],
+            "kimi": ["--yolo", "-m", "<kimi-model>"],
+        }
+        for name, args in base_args.items():
+            with self.subTest(harness=name):
+                template = assets.read(f"herdr/templates/{name}.md.template").decode()
+                fields = herdr.parse_herdr_template_frontmatter(template)
+                command = herdr.decode_herdr_scalar(fields["command"])
+                self.assertEqual(shlex.split(command), [name, *args, *harnesses.REGISTRY[name].worker_guard_argv])
+                self.assertIn("Never spawn subagents, agent swarms, workflows, or nested workers, for any reason.", template)
+                self.assertIn(lifecycle_ban, template)
+                if name == "kimi":
+                    self.assertIn("[thinking] effort", fields["description"])
+        brief = assets.read("skills/dispatch-brief/SKILL.md").decode()
+        guardrails = next(line for line in brief.splitlines() if line.startswith("1. **Orchestration guardrails**"))
+        self.assertIn(lifecycle_ban, guardrails)
+
+    def test_only_claude_lead_program_adds_an_agent_deny(self):
+        programs = json.loads(assets.read("herdr/programs.json.template"))["programs"]
+        self.assertEqual({entry["run"][0] for entry in programs.values()}, set(harnesses.LEAD_HARNESSES))
+        self.assertEqual(programs["claude-tech-lead"]["run"],
+                         ["claude", "--agent", "tech-lead", "--disallowedTools", "Agent",
+                          "--model", "<claude-lead-model>"])
+        self.assertEqual(programs["antigravity-tech-lead"]["run"],
+                         ["agy", "--agent", "tech-lead", "--model", "<agy-lead-model>"])
+        self.assertEqual(programs["copilot-tech-lead"]["run"],
+                         ["copilot", "--agent", "tech-lead", "--model", "<copilot-lead-model>",
+                          "--reasoning-effort", "<effort>"])
+        self.assertEqual(programs["codex-tech-lead"]["run"],
+                         ["codex", "--no-daemon", "-p", "tech-lead", "-m", "<codex-primary-model>",
+                          "-c", "model_reasoning_effort=<effort>"])
 
     def test_captured_version_banners_and_line_endings(self):
         cases = (
             ("claude", b"2.1.347 (Claude Code)\n", "2.1.347"),
             ("codex", b"codex-cli 0.177.4\n", "0.177.4"),
             ("agy", b"1.5.30\n", "1.5.30"),
+            ("kimi", b"2.10.0\n", "2.10.0"),
             ("copilot", b"GitHub Copilot CLI 1.0.125.\nRun 'copilot update' to check for updates.\n", "1.0.125"),
             ("copilot", b"GitHub Copilot CLI v1.0.125+abc.\n", "1.0.125+abc"),
             ("claude", b"v2.1.347-beta.1+build-2 (Claude Code)\n", "2.1.347-beta.1+build-2"),

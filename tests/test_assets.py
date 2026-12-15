@@ -42,7 +42,7 @@ class AssetTests(unittest.TestCase):
             self.assertIn("example-\u03a9", sink.getvalue().decode("utf-8"))
 
     def test_catalog_matches_source_bytes(self):
-        self.assertEqual(len(assets.CATALOG), 17)
+        self.assertEqual(len(assets.CATALOG), 18)
         for key in assets.CATALOG:
             self.assertEqual(assets.read(key), (ROOT / key).read_bytes())
 

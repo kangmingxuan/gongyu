@@ -328,7 +328,7 @@
       {
         "name": "computer-use",
         "builtin": true,
-        "description": "See the whole desktop and use input actions in native apps. Tab-only or app-only capture does not qualify."
+        "description": "Observe native OS apps through whole-desktop or window-scoped capture and use native input actions. Browser-tab-only, single-app-locked, and screenshot-only tools do not qualify."
       },
       {
         "name": "image-generation",

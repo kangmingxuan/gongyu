@@ -46,7 +46,7 @@ BUILTIN_CAPABILITIES = {
     "web-search": ("Find public pages by query with a search tool. Recalled or known URLs do not qualify.",),
     "web-fetch": ("Read the content of a public URL with a fetch tool. Search snippets and shell HTTP clients do not qualify.",),
     "browser": ("Navigate a real browser tab, read its rendered page, and click or type. Fetch tools and tab screenshots alone do not qualify.",),
-    "computer-use": ("See the whole desktop and use input actions in native apps. Tab-only or app-only capture does not qualify.",),
+    "computer-use": ("Observe native OS apps through whole-desktop or window-scoped capture and use native input actions. Browser-tab-only, single-app-locked, and screenshot-only tools do not qualify.",),
     "image-input": ("Interpret a supplied image file as visual input. Metadata, OCR alone, and pixel parsing in code do not qualify.",),
     "image-generation": ("Create a raster image file from a prompt with an image generation tool. SVG, HTML, canvas, and plotting code do not qualify.",),
 }

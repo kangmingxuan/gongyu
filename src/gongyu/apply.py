@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import assets, herdr, ledger, paths, roles
-from .scope import HARNESSES, Scope
+from .harnesses import LEAD_HARNESSES
+from .scope import Scope
 
 SKILLS = tuple(asset.split("/")[1] for asset in assets.CORE if asset.startswith("skills/"))
 RENDER = {"claude": roles.render_claude, "agy": roles.render_agy, "copilot": roles.render_copilot}
@@ -138,7 +139,7 @@ def load_overlay(homes):
     if info is None or info.st_nlink > 1:
         raise ValueError("Expected an independent regular file for the local overlay")
     data = path.read_bytes()
-    if any(roles.is_generated_file(key, data) for key in HARNESSES):
+    if any(roles.is_generated_file(key, data) for key in LEAD_HARNESSES):
         raise ValueError("A generated role cannot serve as the owner overlay")
     managed = [homes.agents / rel for rel in assets.CORE] + list(homes.roles().values())
     if paths.identity(path) in {paths.identity(p) for p in managed}:
@@ -240,6 +241,8 @@ def build(homes, scope, *, update=False, inspect=False):
         name, description, body = roles.parse_tech_lead_source(policy.decode("utf-8"))
         body = roles.compose_markdown(body, plan.overlay)
         for key in scope.harnesses:
+            if key not in LEAD_HARNESSES:
+                continue
             output = roles.render_codex(body) if key == "codex" else RENDER[key](name, description, body)
             path = homes.roles()[key]
             with plan.checking("role", path):

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gongyu"
-version = "0.14.0"
+version = "0.15.0"
 description = "Cross-family multi-agent orchestration for Claude Code, Codex CLI, Copilot CLI, and Antigravity"
 readme = "README.md"
 license = "MIT"
@@ -62,6 +62,7 @@ packages = ["src/gongyu"]
 "herdr/templates/claude.md.template" = "gongyu/_assets/herdr/templates/claude.md.template"
 "herdr/templates/codex.md.template" = "gongyu/_assets/herdr/templates/codex.md.template"
 "herdr/templates/copilot.md.template" = "gongyu/_assets/herdr/templates/copilot.md.template"
+"herdr/templates/kimi.md.template" = "gongyu/_assets/herdr/templates/kimi.md.template"
 "roles/tech-lead.md" = "gongyu/_assets/roles/tech-lead.md"
 "roles/local-tech-lead.md.template" = "gongyu/_assets/roles/local-tech-lead.md.template"
 "skills/capability-probe/SKILL.md" = "gongyu/_assets/skills/capability-probe/SKILL.md"

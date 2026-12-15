@@ -854,6 +854,11 @@ def validate_args(args, command):
             setattr(args, key, value.strip().lower())
     if getattr(args, "harness", None) is not None and args.harness not in HARNESSES:
         raise UsageError("Choose a supported --harness: " + ", ".join(HARNESSES))
+    lead_operation = (command == "lead" and not args.clear
+                      or command == "acceptance_record" and args.launch_mode == "lead")
+    if lead_operation and args.harness is not None and args.harness not in harnesses.LEAD_HARNESSES:
+        raise LedgerError("invalid_state", f"{args.harness.capitalize()} is worker-only.",
+                          "Run gongyu config show to find a lead-capable harness.")
     if getattr(args, "effort", None) == "unspecified":
         raise UsageError("--effort cannot be unspecified. Use default for the harness default.")
     for key in ("decision_id", "supersedes"):
@@ -938,8 +943,13 @@ def config_show(db):
         for row in db.execute("SELECT * FROM harness_capabilities ORDER BY capability"):
             capabilities.setdefault(row["harness"], []).append(row["capability"])
     return {"primary_lead": primary_lead(db),
-            "harnesses": [{"harness": harness, "default_route": routes.get(harness, "default"),
-                           "capabilities": capabilities.get(harness, [])} for harness in HARNESSES]}
+            "harnesses": [
+                {"harness": key, "default_route": routes.get(key, "default"),
+                 "capabilities": capabilities.get(key, []), "can_lead": descriptor.lead is not None,
+                 "launch_guards": {"nested_delegation": descriptor.nested_delegation,
+                                   "hc_lifecycle": descriptor.hc_lifecycle}}
+                for key, descriptor in harnesses.REGISTRY.items()
+            ]}
 
 
 def config_write(db, args, command, at):

@@ -582,8 +582,13 @@ def catalog_rows(view, rows):
 
 def harness_rows(view, rows):
     for row in rows:
-        view.line(f"{row['harness']} | route {row['default_route']} | capabilities "
-                  + (", ".join(row["capabilities"]) or "-"))
+        guards = row["launch_guards"]
+        nested = "launch" if guards["nested_delegation"] else "prompt"
+        lifecycle = "launch" if guards["hc_lifecycle"] else "prompt"
+        role = "lead and worker" if row["can_lead"] else "worker only"
+        capabilities = ", ".join(row["capabilities"]) or "-"
+        view.line(f"{row['harness']} | route {row['default_route']} | capabilities {capabilities} | "
+                  f"{role} | worker guards: nested delegation {nested}, hc lifecycle {lifecycle}")
 
 
 def catalog(view, report):

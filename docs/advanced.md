@@ -26,7 +26,10 @@ Gongyu targets the **Herdr GUI** app (`herdr-app` together with its bundled `hc`
 2. In `<herdr-app-dir>/settings.json`, leave `worktrees.directory` unset (defaults to `~/.herdr/worktrees`) or set a machine-appropriate absolute path.
 3. **Optional GUI launcher menu (`programs.json`):** read `gongyu show herdr/programs.json.template` and stage a local copy, adapt each `"run"` array to the owner-approved launch identity from `gongyu config show` (fill verified model IDs; include `"--effort", "<value>"` on Claude/`agy`, `"--reasoning-effort", "<value>"` on Copilot, or `"-c", "model_reasoning_effort=<value>"` on Codex when the configured effort differs from `default`, and remove the entire effort flag+value pair when the configured effort is `default`), verify every `"run"` array against [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) and the owner-approved identity, validate JSON syntax, and merge approved entries into `<herdr-app-dir>/programs.json`.
 4. **Optional reusable worker templates:** generate `<harness>-<model ID>-<effort>.md` files in `<herdr-core-dir>/templates/` from the corresponding asset listed by `gongyu show` (matching each file's `name:` frontmatter to its filename stem, replacing `/` and `:` in `<model ID>` with `-`, and filling verified model/effort values).
-   - Never add `--allow-tool="shell(hc send:*)"` to a template; pass `--allow-tool="shell(hc send <parent_id>:*)"` per dispatch on direct Copilot launches.
+   - After upgrading Gongyu, regenerate live worker templates from `gongyu show herdr/templates/<harness>.md.template`.
+   - Template command tokenization is unverified on Windows, so check the worker's argv after its first template launch.
+   - Never add `--allow-tool="shell(hc send:*)"` to a template. Copilot prompts once per callback send in manual permission mode.
+   - Kimi is worker-only. Use `gongyu show herdr/templates/kimi.md.template` for the starter. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). Read thinking effort from `[thinking] effort` in the Kimi config.
    - Verify `herdr/templates/` and `programs.json` with `gongyu doctor --runtime herdr --strict`.
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
@@ -37,7 +40,7 @@ Add shortcuts only for approved harnesses if the owner wants quick Tech Lead lau
 
 ```bash
 # Claude Code Tech Lead (verify permissions.defaultMode first; add --effort "<effort>" if set on the approved row)
-cltl() { claude --agent tech-lead --model "<claude-lead-model>" "$@"; }
+cltl() { claude --agent tech-lead --disallowedTools Agent --model "<claude-lead-model>" "$@"; }
 
 # Antigravity Tech Lead (verify agentMode/toolPermission first; add --effort "<effort>" if set on the approved row)
 atl()  { agy --agent tech-lead --model "<agy-lead-model>" "$@"; }
@@ -53,7 +56,7 @@ cxtl() { codex --no-daemon -p tech-lead -m "<codex-primary-model>" -c model_reas
 
 ```powershell
 # Verify effective harness permission settings per docs/permissions-and-safety.md; match each row's verified effort flag (omit if unset).
-function cltl { claude --agent tech-lead --model '<claude-lead-model>' @args }
+function cltl { claude --agent tech-lead --disallowedTools Agent --model '<claude-lead-model>' @args }
 function atl  { agy --agent tech-lead --model '<agy-lead-model>' @args }
 function ctl  { copilot --agent tech-lead --model '<copilot-lead-model>' --reasoning-effort '<effort>' @args }
 function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c model_reasoning_effort='<effort>' @args }

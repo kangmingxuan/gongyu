@@ -4,7 +4,7 @@
       "name": "Claude (Tech Lead)",
       "icon": "icons/claude.svg",
       "tint": false,
-      "run": ["claude", "--agent", "tech-lead", "--model", "<claude-lead-model>"]
+      "run": ["claude", "--agent", "tech-lead", "--disallowedTools", "Agent", "--model", "<claude-lead-model>"]
     },
     "antigravity-tech-lead": {
       "name": "Antigravity (Tech Lead)",

@@ -1,7 +1,6 @@
 """Exercise acceptance history and advisory version checks through the CLI."""
 
 import sqlite3
-import subprocess
 from contextlib import closing
 from unittest.mock import patch
 
@@ -55,6 +54,17 @@ class AcceptanceTests(HostCase):
             if not existing:
                 self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_worker_only_harness_rejects_lead_acceptance_before_probe(self):
+        with patch.object(harnesses, "probe_version", return_value="2.10.0") as probe:
+            for result in ("pass", "fail"):
+                with self.subTest(result=result):
+                    error = self.record("--harness", "kimi", "--launch-mode", "lead",
+                                        "--result", result, code=1)["error"]
+                    self.assertEqual(error["code"], "invalid_state")
+                    self.assertEqual(error["message"], "Kimi is worker-only.")
+            probe.assert_not_called()
+        self.assertEqual(list(self.home.iterdir()), [])
+
     def test_invalid_fields_fail_before_write(self):
         for flag, value in (("--harness", "other"), ("--launch-mode", "other"), ("--result", "other"),
                             ("--report", " \t"), ("--actor", "other"), ("--harness-version", " ")):
@@ -87,7 +97,7 @@ class AcceptanceTests(HostCase):
         for invalid in (False, True):
             if invalid:
                 self.put(".agents/local/ledger.db", b"invalid")
-            with patch("gongyu.doctor.subprocess.run", side_effect=OSError()):
+            with patch.object(harnesses, "probe_version", side_effect=harnesses.VersionProbeError("probe failed")):
                 report = self.call("doctor", *scope, "--probe-versions")
             self.assertEqual(report["ledger"]["exists"], invalid)
             self.assertEqual("error" in report["ledger"], invalid)
@@ -106,7 +116,7 @@ class AcceptanceTests(HostCase):
         with closing(sqlite3.connect(self.home / ".agents/local/ledger.db")) as db:
             db.execute("ALTER TABLE acceptances RENAME COLUMN harness_version TO invalid_column")
         baseline = self.call("doctor", "--strict")
-        with patch("gongyu.doctor.subprocess.run", side_effect=OSError()):
+        with patch.object(harnesses, "probe_version", side_effect=harnesses.VersionProbeError("probe failed")):
             probed = self.call("doctor", "--strict", "--probe-versions")
         self.assertEqual(probed["summary"], baseline["summary"])
         self.assertEqual(probed["primary_lead"], baseline["primary_lead"])
@@ -122,10 +132,10 @@ class AcceptanceTests(HostCase):
         scope = ("--harnesses", "codex", "--runtime", "none", "--strict")
         summary = self.call("doctor", *scope, code=1)["summary"]
         for probe_ok in (True, False):
-            process = subprocess.CompletedProcess([], int(not probe_ok), stdout=b"codex-cli 0.177.4\n", stderr=b"")
-            with patch("gongyu.doctor.subprocess.run", return_value=process) as probe:
+            error = None if probe_ok else harnesses.VersionProbeError("probe failed")
+            with patch.object(harnesses, "probe_version", return_value="0.177.4", side_effect=error) as probe:
                 report = self.call("doctor", *scope, "--probe-versions", code=1)
-                probe.assert_called_once()
+                probe.assert_called_once_with("codex")
             self.assertEqual(report["summary"], summary)
             rows = report["clis"]["codex"]["acceptances"]
             self.assertEqual({r["id"]: r["verified"] for r in rows},

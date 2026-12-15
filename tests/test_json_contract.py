@@ -59,9 +59,7 @@ class JsonContractTests(HostCase):
         capture("ledger acceptance record", "ledger", "acceptance", "record", "--harness", "codex",
                 "--launch-mode", "worker", "--result", "pass", "--report", "drill.md")
         capture("ledger acceptance list", "ledger", "acceptance", "list")
-        with patch("gongyu.doctor.cli_details", side_effect=lambda path, probe: {
-                "installed": bool(path), "path": path, "version": "codex-cli 0.177.4" if path else None}):
-            probed = self.call("doctor", "--probe-versions", "--strict")
+        probed = self.call("doctor", "--probe-versions", "--strict")
         command_reports["doctor probed acceptances"] = {
             "clis": {name: {"acceptances": info["acceptances"]} for name, info in probed["clis"].items()
                      if "acceptances" in info}, "version": probed["version"], "schema_version": probed["schema_version"]}

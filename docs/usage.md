@@ -13,10 +13,12 @@ Run `gongyu config show` to read the Primary Tech Lead. The launch arguments dep
 
 For `gongyu config lead`, the route and model use the launch command's identifier format. Use word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`. Use single spaces between words. Avoid a leading hyphen.
 
-- **Claude Code:** `claude --agent tech-lead --model "<claude-lead-model>" [--effort "<effort>"]`
+- **Claude Code:** `claude --agent tech-lead --disallowedTools Agent --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
 - **Codex CLI:** `codex --no-daemon -p tech-lead -m "<codex-primary-model>" [-c model_reasoning_effort="<effort>"]`
 - **Copilot CLI:** `copilot --agent tech-lead --model "<copilot-lead-model>" [--reasoning-effort "<effort>"]` *(always pass `--model`)*
+
+Kimi is worker-only. Read its starter with `gongyu show herdr/templates/kimi.md.template`.
 
 For terminal commands, waits, recovery, or window layout, the Tech Lead consults `hc --skill` or `herdr-app --skill` on demand. Gongyu's [safety rules](permissions-and-safety.md) and Tier-1 Hard Denies still apply. No global Herdr skill installation is required.
 
@@ -116,7 +118,9 @@ gongyu ledger matrix --refresh
 
 ### Harness acceptance
 
-After a supervised drill, record whether the harness followed the launch guardrails. Supply a path or reference to the drill evidence. The route defaults to the configured harness route. The actor defaults to `tech-lead`. Use `--actor owner` when the owner records the result.
+Use `gongyu doctor --probe-versions` to check worker acceptance for the intended route. If acceptance is missing or stale, use the next dispatch to that harness as the supervised drill. Confirm startup and trust handling, read back model and effort, verify the literal parent callback and the launch guards from `gongyu config show`, and check that the worker stayed in scope.
+
+Record the outcome with a path or reference to the drill evidence. The route defaults to the configured harness route. The actor defaults to `tech-lead`. Use `--actor owner` when the owner records the result.
 
 ```sh
 gongyu ledger acceptance record --harness codex --launch-mode worker --result pass --report drills/worker.md

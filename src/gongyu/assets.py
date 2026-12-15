@@ -28,6 +28,7 @@ CATALOG = {
     "herdr/templates/claude.md.template": "Claude worker template.",
     "herdr/templates/codex.md.template": "Codex worker template.",
     "herdr/templates/copilot.md.template": "Copilot worker template.",
+    "herdr/templates/kimi.md.template": "Kimi worker template.",
 }
 
 

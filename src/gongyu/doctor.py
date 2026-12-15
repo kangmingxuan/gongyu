@@ -9,9 +9,8 @@ import sys
 import subprocess
 from pathlib import Path
 
-from . import apply, assets, ledger, paths
+from . import apply, assets, harnesses, ledger, paths
 from .guidance import powershell_literal
-from .harnesses import REGISTRY
 from .herdr import PLACEHOLDER
 
 
@@ -124,7 +123,9 @@ def strip_markdown_comments_and_fences(text: str) -> str:
 
 def launch_command(binding, homes):
     harness, model, effort = binding["harness"], binding["model"], binding["effort"]
-    descriptor = REGISTRY[harness]
+    lead = harnesses.REGISTRY[harness].lead
+    if lead is None:
+        raise ValueError(f"{harness} is worker-only")
     if effort == "default":
         effort = None
 
@@ -150,13 +151,19 @@ def launch_command(binding, homes):
             value = str(harness_home)
             prefix = (f"$env:{variable}={powershell_literal(value)}; " if os.name == "nt"
                       else f"{variable}={shlex.quote(value)} ")
-    command = f"{prefix}{harness} {' '.join(descriptor.lead_argv)} {quote(model)}"
-    return command + (" " + descriptor.lead_effort.format(quote(effort)) if effort else "")
+    command = f"{prefix}{harness} {' '.join(lead.argv)} {quote(model)}"
+    return command + (" " + lead.effort.format(quote(effort)) if effort else "")
 
 
-def cli_details(executable, probe):
+def cli_details(name, executable, probe):
     result = {"installed": executable is not None, "path": executable, "version": None}
     if not probe or not executable:
+        return result
+    if name in harnesses.REGISTRY:
+        try:
+            result["version"] = harnesses.probe_version(name)
+        except harnesses.VersionProbeError as exc:
+            result["version_error"] = str(exc)
         return result
     try:
         proc = subprocess.run([executable, "--version"], capture_output=True, stdin=subprocess.DEVNULL, timeout=5)
@@ -391,23 +398,27 @@ def diagnose(homes, scope, probe=False):
     local = check_overlay(plan.overlay, checked=plan.overlay_checked)
     local["path"] = str(homes.overlay)
     history, lead, latest = ledger.diagnostics(homes.overlay.parent, include_acceptances=probe)
-    clis = {name: cli_details(path, probe) for name, path in scope.clis.items()}
+    clis = {name: cli_details(name, path, probe) for name, path in scope.clis.items()}
     if probe:
-        for name in REGISTRY:
+        for name in harnesses.REGISTRY:
             clis[name]["acceptances"] = []
         for row in latest:
             name = row.pop("harness")
-            if name in REGISTRY:
+            if name in harnesses.REGISTRY:
                 observed = clis[name].get("version")
                 row["verified"] = (row["result"] == "pass" and bool(observed)
                                    and not ledger.version_changed(row["harness_version"], observed))
                 clis[name]["acceptances"].append(row)
     lead_problem = None
-    if lead is None:
+    if scope.harnesses and not any(key in harnesses.LEAD_HARNESSES for key in scope.harnesses):
+        lead_problem = "The selected harnesses are worker-only."
+    elif lead is None:
         lead_problem = ("Could not read the Primary Tech Lead from the ledger." if history.get("error")
                         else "Primary Tech Lead is unset.")
     elif lead["harness"] not in scope.harnesses:
         lead_problem = f"Primary Tech Lead harness {lead['harness']} is outside the selected harnesses."
+    elif lead["harness"] not in harnesses.LEAD_HARNESSES:
+        lead_problem = f"Primary Tech Lead harness {lead['harness']} is worker-only."
     elif not scope.clis[lead["harness"]]:
         lead_problem = f"Primary Tech Lead CLI {lead['harness']} is missing from PATH."
     elif not ledger.launchable_lead(lead["model"], lead["effort"]):

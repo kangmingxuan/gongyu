@@ -27,6 +27,16 @@ Enforce two distinct mechanical tiers while keeping **worker-only orchestration 
 
 **Limits of command and path matching**: tool and prefix rules match literal command prefixes and tool patterns only. They do **not** provide a complete boundary against shell wrappers, inline scripts, unlisted credential locations, or every nested-agent mechanism. Pair command rules with active OS sandboxing or VM/WSL2/container isolation whenever untrusted inputs are in play.
 
+Run `gongyu config show` to see which worker guards the starter templates supply at launch. Check the live template's `command:` with `hc templates` before relying on its launch guards. The worker prompt prohibits all nested delegation and lifecycle escapes on every harness. When nested delegation is prompt-only, check `hc read` for subagent, swarm, or workflow activity before accepting the result.
+
+| Harness | Nested delegation | `hc` lifecycle commands |
+| --- | --- | --- |
+| **Claude** | `--disallowedTools Agent` blocks the built-in tool. The prompt also covers other delegation paths. | `--disallowedTools` with explicit `Bash` patterns. |
+| **Antigravity** | Prompt only. | Prompt only. |
+| **Codex** | Prompt only. | Prompt only. Owner-managed `default.rules` also apply to leads using the same home. |
+| **Copilot** | Prompt only. | Per-command `--deny-tool` patterns with the `:*` suffix. |
+| **Kimi** | Prompt only. | Prompt only. |
+
 ---
 
 ## 3. One-Way Authority Invariant & Delegated Prompt Approval
@@ -104,15 +114,15 @@ To let sandboxed workers report completion via `hc send` and write results under
 
 | Harness | Recommended callback & run-dir setup | Scope & residual risk |
 | --- | --- | --- |
-| **Copilot CLI** (per dispatch) | `--mode interactive --allow-tool="shell(hc send <parent_id>:*)" --add-dir "<run_dir>" --allow-tool="write(<abs_result_file>)"` | Scoped to one literal parent terminal ID and one result file for that dispatch only (never use wildcard `shell(hc send:*)`). |
+| **Copilot CLI** (per dispatch) | `--mode interactive --add-dir "<run_dir>" --allow-tool="write(<abs_result_file>)"` | In manual permission mode, Copilot prompts once per send. Verify the literal parent terminal ID before approving. Avoid wildcard `shell(hc send:*)` grants. |
 | **Codex CLI** (owner opt-in) | `prefix_rule(pattern = ["hc", "send"], decision = "allow")` in `<effective Codex home>/rules/default.rules` + `--add-dir "<run_dir>"` | Permits `hc send` across Codex sessions (combine with `["hc", "send", "--force"]` `forbidden`); verify `codex execpolicy check -r <effective-codex-home>/rules/default.rules hc run x` does **not** match `allow`. |
-| **Antigravity (`agy`)** (owner opt-in) | Add `"command(hc send)"` to `permissions.allow` and `"command(hc send --force)"` to `permissions.deny` in `~/.gemini/antigravity-cli/settings.json` | Permits normal `hc send` when terminal sandbox is enabled; decline any interactive prompt offering to allow bare `hc`. |
+| **Antigravity (`agy`)** (owner opt-in) | Add `"command(hc send)"` to `permissions.allow` and `"command(hc send --force)"` to `permissions.deny` in `~/.gemini/antigravity-cli/settings.json` | Verify that normal `hc send` reaches the parent with the active terminal sandbox. Decline any interactive prompt offering to allow bare `hc`. |
 
 ---
 
 ## User-Owned Reference Config Snippets
 
-> **Scope warning:** Gongyu **never** writes to your global harness configuration files, and shared user settings apply equally to a Tech Lead launched from that same home. Keep universal blocks (`hc exec`, `hc send --force`, secrets, global instructions) and Tier-2 human `ask`/`prompt` rules in **shared settings**, and apply `hc run`, `hc kill`, and `hc rm` hard denies on **worker launches** (per-dispatch flags, worker `--settings`, or dedicated worker homes) so you never block your own Tech Lead's `hc run` / `hc kill` / `hc rm`.
+> **Scope warning:** Gongyu **never** writes to your global harness configuration files, and shared user settings apply equally to a Tech Lead launched from that same home. Keep universal blocks (`hc exec`, `hc send --force`, secrets, global instructions) and Tier-2 human `ask`/`prompt` rules in **shared settings**, and apply `hc run`, `hc kill`, and `hc rm` hard denies on **worker launches** (per-dispatch flags, a Claude worker `--settings` file, or dedicated worker homes) so you never block your own Tech Lead's `hc run` / `hc kill` / `hc rm`.
 
 ### 1. Claude Code (Shared `~/.claude/settings.json` + Worker Launch Flags)
 
@@ -146,8 +156,11 @@ When launching a **Claude worker**, scope worker-only orchestration denies to th
 
 ```sh
 claude --permission-mode default --model "<claude-worker-model>" \
-  --disallowedTools "Bash(hc run *)" "Bash(hc kill *)" "Bash(hc rm *)"
+  --disallowedTools Agent "Bash(hc run *)" "Bash(hc exec *)" \
+  "Bash(hc kill *)" "Bash(hc rm *)" "Bash(hc send --force *)"
 ```
+
+For the Claude Tech Lead, pass `--disallowedTools Agent` and use the shared settings above for shell permissions.
 
 ### 2. Codex CLI (`<effective Codex home>/rules/default.rules`)
 
@@ -185,9 +198,10 @@ copilot --model "<copilot-model>" --reasoning-effort "<effort>" --mode interacti
   --deny-tool="shell(hc run:*)" --deny-tool="shell(hc exec:*)" \
   --deny-tool="shell(hc kill:*)" --deny-tool="shell(hc rm:*)" \
   --deny-tool="shell(hc send --force:*)" \
-  --allow-tool="shell(hc send <parent_id>:*)" \
   --add-dir "<run_dir>" --allow-tool="write(<abs_result_file>)"
 ```
+
+Keep the `:*` suffix on each lifecycle deny. In manual permission mode, approve each callback once under the One-Way Authority rules.
 
 ### 4. Antigravity CLI (`~/.gemini/antigravity-cli/settings.json`)
 
@@ -214,3 +228,5 @@ Shared settings (safe when `agy --agent tech-lead` runs as Tech Lead; add `"comm
   }
 }
 ```
+
+Antigravity inline `--settings` replaces arrays such as `permissions.deny`. Never use inline `--settings` for worker denies because it can remove the owner's existing denies.

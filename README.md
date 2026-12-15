@@ -23,7 +23,7 @@
 
 ---
 
-Gongyu installs a Tech Lead role, the `dispatch-brief` and `capability-probe` skills, and local routing records. It supports Claude Code, Codex CLI, GitHub Copilot CLI, and Antigravity, and installs roles only for the harnesses you select. It does not change your global instruction files.
+Gongyu installs a Tech Lead role, the `dispatch-brief` and `capability-probe` skills, and local routing records. It supports Claude Code, Codex CLI, GitHub Copilot CLI, Antigravity, and Kimi (worker only). It installs roles for selected lead-capable harnesses. It does not change your global instruction files.
 
 You launch the Tech Lead in one of those tools. The Tech Lead plans the work and hands scoped tasks to workers. For changes that meet the review criteria, a reviewer from a different model family than the last substantive editor checks the result. You approve risky actions such as pushes, pull requests, and releases.
 
@@ -62,7 +62,7 @@ After the owner approves the plan, run the exact `Next:` command. Set the verifi
 
 ```text
 $ gongyu doctor --strict
-╭─ gongyu doctor v0.14.0 ──────────────────────────────────────────────────────╮
+╭─ gongyu doctor v0.15.0 ──────────────────────────────────────────────────────╮
 │ Status: Ready (converged)                                                    │
 │ Harnesses          codex (saved)                                             │
 │ Runtime            none (no worker dispatch)                                 │

@@ -22,6 +22,7 @@ from gongyu.assets import CATALOG
 
 class WheelTests(unittest.TestCase):
     def test_wheel_inputs_are_exact_catalog_files(self):
+        self.assertIn("herdr/templates/kimi.md.template", CATALOG)
         config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         includes = config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
         self.assertEqual(includes, {name: "gongyu/_assets/" + name for name in CATALOG})
@@ -103,6 +104,8 @@ class WheelTests(unittest.TestCase):
                 return data
 
             self.assertEqual(len(report("show")["assets"]), len(CATALOG))
+            kimi = "herdr/templates/kimi.md.template"
+            self.assertEqual(report("show", kimi)["content"], (ROOT / kimi).read_text(encoding="utf-8"))
             self.assertEqual(report("show", "roles/tech-lead.md")["content"], (ROOT / "roles/tech-lead.md").read_text(encoding="utf-8"))
             probe = ROOT / "skills/capability-probe/SKILL.md"
             self.assertEqual(report("show", "capability-probe")["content"], probe.read_text(encoding="utf-8"))

@@ -180,6 +180,10 @@
       {
         "id": "herdr/templates/copilot.md.template",
         "description": "Copilot worker template."
+      },
+      {
+        "id": "herdr/templates/kimi.md.template",
+        "description": "Kimi worker template."
       }
     ],
     "next": "gongyu show docs/setup.md"
@@ -364,22 +368,52 @@
       {
         "harness": "claude",
         "default_route": "default",
-        "capabilities": []
+        "capabilities": [],
+        "can_lead": true,
+        "launch_guards": {
+          "nested_delegation": true,
+          "hc_lifecycle": true
+        }
       },
       {
         "harness": "agy",
         "default_route": "default",
-        "capabilities": []
+        "capabilities": [],
+        "can_lead": true,
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": false
+        }
       },
       {
         "harness": "codex",
         "default_route": "default",
-        "capabilities": []
+        "capabilities": [],
+        "can_lead": true,
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": false
+        }
       },
       {
         "harness": "copilot",
         "default_route": "default",
-        "capabilities": []
+        "capabilities": [],
+        "can_lead": true,
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": true
+        }
+      },
+      {
+        "harness": "kimi",
+        "default_route": "default",
+        "capabilities": [],
+        "can_lead": false,
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": false
+        }
       }
     ],
     "subcommand": "show",
@@ -539,22 +573,52 @@
       {
         "harness": "claude",
         "default_route": "default",
-        "capabilities": []
+        "capabilities": [],
+        "can_lead": true,
+        "launch_guards": {
+          "nested_delegation": true,
+          "hc_lifecycle": true
+        }
       },
       {
         "harness": "agy",
         "default_route": "default",
-        "capabilities": []
+        "capabilities": [],
+        "can_lead": true,
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": false
+        }
       },
       {
         "harness": "codex",
         "default_route": "default",
-        "capabilities": []
+        "capabilities": [],
+        "can_lead": true,
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": false
+        }
       },
       {
         "harness": "copilot",
         "default_route": "default",
-        "capabilities": []
+        "capabilities": [],
+        "can_lead": true,
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": true
+        }
+      },
+      {
+        "harness": "kimi",
+        "default_route": "default",
+        "capabilities": [],
+        "can_lead": false,
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": false
+        }
       }
     ],
     "subcommand": "show",
@@ -818,7 +882,12 @@
     "settings": {
       "harness": "codex",
       "default_route": "edge",
-      "capabilities": []
+      "capabilities": [],
+      "can_lead": true,
+      "launch_guards": {
+        "nested_delegation": false,
+        "hc_lifecycle": false
+      }
     },
     "subcommand": "route",
     "next": "gongyu config show --home <home>"
@@ -833,7 +902,12 @@
       "default_route": "edge",
       "capabilities": [
         "evidence"
-      ]
+      ],
+      "can_lead": true,
+      "launch_guards": {
+        "nested_delegation": false,
+        "hc_lifecycle": false
+      }
     },
     "subcommand": "capabilities",
     "next": "gongyu config show --home <home>"
@@ -1136,6 +1210,9 @@
         ]
       },
       "copilot": {
+        "acceptances": []
+      },
+      "kimi": {
         "acceptances": []
       }
     },

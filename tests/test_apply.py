@@ -4,10 +4,52 @@ import tomllib
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
-from gongyu import assets, paths
+from gongyu import assets, herdr, paths
+from gongyu.guidance import quote
 
 
 class ApplyTests(HostCase):
+    def test_kimi_worker_only_install_and_uninstall(self):
+        self.which.side_effect = lambda name: name if name in ("kimi", *herdr.TOOLS) else None
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        report = self.call("apply", "--harnesses", "kimi", "--runtime", "herdr")
+        self.assertEqual(report["selection"]["harnesses"], ["kimi"])
+        self.assertFalse({action["group"] for action in report["actions"]} & {"link", "role"})
+        self.assertEqual({path.name for path in self.home.iterdir()}, {".agents"})
+        self.call("apply", "--check")
+        custom_codex = str(self.root / "codex config")
+        for flags in ((), ("--harnesses", "kimi", "--runtime", "herdr", "--codex-home", custom_codex)):
+            with self.subTest(flags=flags):
+                diagnosed = self.call("doctor", "--strict", *flags, code=1)
+                self.assertEqual(diagnosed["summary"]["state"], "needs-onboarding")
+                step = diagnosed["next"]
+                self.assertIn("add a lead-capable harness", step.lower())
+                self.assertIn("gongyu apply --dry-run", step)
+                self.assertIn(f"--home {quote(str(self.home))}", step)
+                self.assertIn(f"--harnesses {quote('kimi,<lead-capable-harness>')}", step)
+                self.assertEqual(step.count("--harnesses"), 1)
+                if flags:
+                    self.assertIn("--runtime herdr", step)
+                    self.assertIn(f"--codex-home {quote(custom_codex)}", step)
+                self.assertNotIn("primary_launch_command", diagnosed)
+        rejected = self.call("config", "lead", "--actor", "owner", "--harness", "kimi",
+                             "--route", "default", "--model", "example", "--effort", "default", code=1)
+        self.assertEqual(rejected["error"]["code"], "invalid_state")
+        self.assertIn("Kimi is worker-only", rejected["error"]["message"])
+
+        self.which.side_effect = lambda name: name if name in ("kimi", "codex", *herdr.TOOLS) else None
+        mixed = self.call("apply", "--harnesses", "kimi,codex")
+        self.assertEqual(mixed["selection"]["harnesses"], ["kimi", "codex"])
+        roles = [action for action in mixed["actions"] if action["group"] == "role"]
+        self.assertEqual([action["path"] for action in roles], [str(self.home / ".codex/tech-lead.config.toml")])
+        self.set_lead()
+        self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+        self.call("uninstall")
+        self.assertFalse((self.home / ".codex/tech-lead.config.toml").exists())
+        self.assertFalse((self.home / ".agents/gongyu.json").exists())
+        self.assertFalse((self.home / ".kimi-code").exists())
+        self.assertEqual(self.call("doctor")["summary"]["state"], "fresh")
+
     def test_crlf_overlay_compiles_to_lf_only_roles(self):
         self.which.side_effect = lambda name: name if name in ("claude", "codex") else None
         source = self.put(".agents/local/tech-lead.md", OVERLAY.replace("\n", "\r\n").encode())

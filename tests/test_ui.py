@@ -16,7 +16,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY, ROOT
-from gongyu import __version__, assets, guidance, ledger, ui
+from gongyu import __version__, assets, guidance, harnesses, ledger, ui
 from gongyu.cli import main
 
 
@@ -480,29 +480,35 @@ assert 'rich' not in sys.modules
     def test_acceptance_receipt_history_and_doctor_summary(self):
         opts = ("--home", self.home, "--color=never")
         doctor = ("doctor", *opts, "--harnesses", "codex", "--runtime", "none", "--probe-versions")
-        with patch("gongyu.doctor.subprocess.run", return_value=subprocess.CompletedProcess(
-                [], 0, stdout=b"codex-cli 0.177.4", stderr=b"")):
-            self.assertIn("no acceptance", self.output(*doctor))
+        self.assertIn("no acceptance", self.output(*doctor))
         record = ("ledger", "acceptance", "record", *opts, "--harness", "codex", "--report", "evidence.md")
         self.assertIn("codex", self.output(*record, "--launch-mode", "worker", "--result", "pass"))
         self.output(*record, "--launch-mode", "lead", "--result", "fail")
         history = self.output("ledger", "acceptance", "list", *opts)
         for value in ("codex", "default", "worker", "lead", "fail", "pass", "0.177.4"):
             self.assertIn(value, history)
-        for version, state in (("codex-cli 0.177.4", "verified"), ("codex-cli 0.178.0", "stale")):
-            with patch("gongyu.doctor.subprocess.run", return_value=subprocess.CompletedProcess(
-                    [], 0, stdout=version.encode(), stderr=b"")):
-                line = next(line for line in self.output(*doctor).splitlines() if "codex-cli" in line)
+        for version, state in (("0.177.4", "verified"), ("0.178.0", "stale")):
+            with patch.object(harnesses, "probe_version", return_value=version):
+                line = next(line for line in self.output(*doctor).splitlines() if version in line)
             self.assertIn("worker: " + state, line)
             self.assertIn("lead: fail", line)
-        with patch("gongyu.doctor.subprocess.run", return_value=subprocess.CompletedProcess(
-                [], 1, stdout=b"", stderr=b"")):
+        with patch.object(harnesses, "probe_version", side_effect=harnesses.VersionProbeError("probe failed")):
             self.assertIn("default/worker: unverified", self.output(*doctor))
 
+    def test_config_show_reports_worker_launch_guards(self):
+        output = self.output("config", "show", "--home", self.home, "--color=never")
+        self.assertIn("claude | route default | capabilities - | lead and worker | "
+                      "worker guards: nested delegation launch, hc lifecycle launch", output)
+        self.assertIn("kimi | route default | capabilities - | worker only | "
+                      "worker guards: nested delegation prompt, hc lifecycle prompt", output)
+
     def test_selected_probe_results_and_ledger_health(self):
-        self.which.side_effect = lambda name: name
-        with patch("gongyu.doctor.cli_details", side_effect=lambda path, probe: {
-            "installed": True, "path": path, "version_error": "probe timeout on " + path}):
+        self.which.side_effect = lambda name: name if name in ("codex", "claude") else None
+
+        def timeout(name):
+            raise harnesses.VersionProbeError("probe timeout on " + name)
+
+        with patch.object(harnesses, "probe_version", side_effect=timeout):
             text = SGR.sub("", self.output("doctor", "--home", self.home, "--harnesses", "codex", "--runtime", "none", "--probe-versions"))
         self.assertIn("probe timeout on codex", text)
         self.assertNotIn("probe timeout on claude", text)
@@ -646,15 +652,15 @@ assert 'rich' not in sys.modules
             self.assertEqual(raised.exception.code, 0)
             return " ".join(out.getvalue().split())
 
-        self.assertIn("claude, agy, codex, copilot, or all", help_for("apply"))
+        self.assertIn("claude, agy, codex, copilot, kimi, or all", help_for("apply"))
         assign = help_for("ledger", "assign")
         self.assertIn("required for new", assign.lower())
         self.assertIn("--refresh", help_for("ledger", "matrix"))
         for flag in ("--expires-in", "--decision-id", "revoke"):
             self.assertIn(flag, help_for("ledger", "decide"))
         self.assertIn("--model example --effort default --trust-level trusted", assign)
-        self.assertEqual(__version__, "0.14.0")
-        self.assertIn('version = "0.14.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, "0.15.0")
+        self.assertIn('version = "0.15.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertIn("--raw", help_for("show"))
         for spelling in ("material_failure", "material-failure"):
             self.assertIn(spelling, help_for("ledger", "assess"))

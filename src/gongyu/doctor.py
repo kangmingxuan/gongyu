@@ -390,7 +390,18 @@ def diagnose(homes, scope, probe=False):
             plan.issues.append(f"Selected harness is missing from PATH: {key}")
     local = check_overlay(plan.overlay, checked=plan.overlay_checked)
     local["path"] = str(homes.overlay)
-    history, lead = ledger.diagnostics(homes.overlay.parent)
+    history, lead, latest = ledger.diagnostics(homes.overlay.parent, include_acceptances=probe)
+    clis = {name: cli_details(path, probe) for name, path in scope.clis.items()}
+    if probe:
+        for name in REGISTRY:
+            clis[name]["acceptances"] = []
+        for row in latest:
+            name = row.pop("harness")
+            if name in REGISTRY:
+                observed = clis[name].get("version")
+                row["verified"] = (row["result"] == "pass" and bool(observed)
+                                   and not ledger.version_changed(row["harness_version"], observed))
+                clis[name]["acceptances"].append(row)
     lead_problem = None
     if lead is None:
         lead_problem = ("Could not read the Primary Tech Lead from the ledger." if history.get("error")
@@ -420,7 +431,7 @@ def diagnose(homes, scope, probe=False):
         "host": {"os": platform.system(), "arch": platform.machine(), "python": platform.python_version(),
                  "python_ok": sys.version_info >= (3, 11), "windows_developer_mode": paths.read_windows_developer_mode()},
         "selection": scope.selection(),
-        "clis": {name: cli_details(path, probe) for name, path in scope.clis.items()},
+        "clis": clis,
         "actions": [a.report() for a in plan.actions],
         "legacy_manuals": plan.legacy_manuals,
         "legacy_suggestions": legacy_suggestions(homes, plan.legacy_manuals, local),

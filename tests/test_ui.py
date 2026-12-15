@@ -477,6 +477,28 @@ assert 'rich' not in sys.modules
         self.assertIn("binding created", receipt.lower())
         self.assertIn("code-review | codex / fast / example / high", receipt)
 
+    def test_acceptance_receipt_history_and_doctor_summary(self):
+        opts = ("--home", self.home, "--color=never")
+        doctor = ("doctor", *opts, "--harnesses", "codex", "--runtime", "none", "--probe-versions")
+        with patch("gongyu.doctor.subprocess.run", return_value=subprocess.CompletedProcess(
+                [], 0, stdout=b"codex-cli 0.177.4", stderr=b"")):
+            self.assertIn("no acceptance", self.output(*doctor))
+        record = ("ledger", "acceptance", "record", *opts, "--harness", "codex", "--report", "evidence.md")
+        self.assertIn("codex", self.output(*record, "--launch-mode", "worker", "--result", "pass"))
+        self.output(*record, "--launch-mode", "lead", "--result", "fail")
+        history = self.output("ledger", "acceptance", "list", *opts)
+        for value in ("codex", "default", "worker", "lead", "fail", "pass", "0.177.4"):
+            self.assertIn(value, history)
+        for version, state in (("codex-cli 0.177.4", "verified"), ("codex-cli 0.178.0", "stale")):
+            with patch("gongyu.doctor.subprocess.run", return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=version.encode(), stderr=b"")):
+                line = next(line for line in self.output(*doctor).splitlines() if "codex-cli" in line)
+            self.assertIn("worker: " + state, line)
+            self.assertIn("lead: fail", line)
+        with patch("gongyu.doctor.subprocess.run", return_value=subprocess.CompletedProcess(
+                [], 1, stdout=b"", stderr=b"")):
+            self.assertIn("default/worker: unverified", self.output(*doctor))
+
     def test_selected_probe_results_and_ledger_health(self):
         self.which.side_effect = lambda name: name
         with patch("gongyu.doctor.cli_details", side_effect=lambda path, probe: {

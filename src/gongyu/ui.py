@@ -286,7 +286,18 @@ def doctor(view, args, report):
         if args.verbose or name in selected and args.probe_versions:
             detail = info.get("version") or info.get("version_error") or ""
             executable = display_path(info["path"], args) if info["path"] else "missing"
-            grid.append((name, f"{executable} {detail}".rstrip()))
+            line = f"{executable} {detail}".rstrip()
+            if "acceptances" in info:
+                summaries = []
+                for row in info["acceptances"]:
+                    status = row["result"]
+                    if status == "pass":
+                        status = "stale" if info.get("version") else "unverified"
+                        if row["verified"]:
+                            status = "verified"
+                    summaries.append(f"{row['route']}/{row['launch_mode']}: {status}")
+                line += " | " + (", ".join(summaries) or "no acceptance")
+            grid.append((name, line))
     pending = counts["create"] + counts["update"]
     installed = "0 installed" if state == "fresh" else f"{counts['ok']} up to date"
     grid.append(("Files", f"{installed}, {pending} pending"))
@@ -688,6 +699,14 @@ def render(args, report, stream):
             harness_rows(view, report["harnesses"] if "harnesses" in report else [report["settings"]])
     elif args.ledger_command == "role":
         catalog_rows(view, report["roles"] if "roles" in report else [report["role"]])
+    elif args.ledger_command in ("acceptance_record", "acceptance_list"):
+        rows = [report["acceptance"]] if "acceptance" in report else report["acceptances"]
+        if rows:
+            view.show(view.table(["ID", "Harness", "Route", "Mode", "Version", "Result"],
+                                 [(str(r["id"]), r["harness"], r["route"], r["launch_mode"], r["harness_version"],
+                                   r["result"]) for r in rows]))
+        else:
+            view.line("No acceptance records.")
     elif args.ledger_command == "remove-agent":
         view.line("Removed agent: " + binding(report["agent"]), "bold green")
         view.line("Verified archive: " + report["archive"])

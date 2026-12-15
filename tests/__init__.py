@@ -31,7 +31,7 @@ class HostCase(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
             depth = int(cmd in ("ledger", "config"))
-            if depth and args[0] in ("role", "capability"):
+            if depth and args[0] in ("role", "capability", "acceptance"):
                 depth += 1
             home = [] if cmd == "show" else ["--home", str(self.home)]
             rc = main([cmd, *map(str, args[:depth]), *home, *map(str, args[depth:]), "--json"])

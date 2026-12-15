@@ -61,7 +61,7 @@ Open `https://example.com/` in a fresh browser tab. Read the rendered page and c
 
 ### `computer-use`
 
-Record `no-tool` if the harness lacks whole-desktop capture or native input. The owner approves the first probe grant for each harness and any renewal. Record that approval for 365 days. Use `computer-use probe: HARNESS` as the exact target and replace `HARNESS` with the harness name. For example, use this command after the owner approves a Codex probe grant.
+Record `no-tool` if the harness lacks native-app capture (whole-desktop or window-scoped across arbitrary native OS apps) or native input. The owner approves the first probe grant for each harness and any renewal. Record that approval for 365 days. Use `computer-use probe: HARNESS` as the exact target and replace `HARNESS` with the harness name. For example, use this command after the owner approves a Codex probe grant.
 
 ```sh
 gongyu ledger decide --action approve-grant --actor owner --target "computer-use probe: codex" --expires-in 365d --reason "Owner approved the Codex calculator probe"
@@ -69,7 +69,7 @@ gongyu ledger decide --action approve-grant --actor owner --target "computer-use
 
 Before each probe, the Tech Lead checks `gongyu ledger open --json` for an active `approve-grant` from the owner with the exact target for that harness. Use a matching grant without asking again. If the tool exists and there is no active grant, record `blocked`. Revoke the grant with `gongyu ledger decide --action revoke --decision-id ID --reason "End the computer-use probe grant"`. Use the decision ID from `ledger open` and verify that the ID disappears from the active list.
 
-The grant covers only desktop captures and the calculator actions below. Capture the whole desktop. Open the system calculator and enter `7` with an input action. Take a second capture to confirm the calculator displays `7`. Pass if the captures show the whole desktop and the second capture shows `7` on the calculator. Clear the display and close the calculator you opened. Do not save the captures. Report only the calculator state as evidence. Tab-only capture, app-only capture, and screenshot-only tools do not qualify.
+The grant covers only the native-app captures and calculator actions below. Open a fresh system calculator window and take a first capture (whole desktop or the calculator window) showing `0` before input; if the probe cannot open its own calculator window showing `0`, record `blocked` without modifying the owner's existing window. Enter `7` with a native input action. Take a second capture of the same window to confirm the calculator displays `7`. Pass if the tool targets the native calculator app and the captures confirm the display changed from `0` to `7`. Clear the display and close the calculator you opened. Do not save the captures. From the captures, report only the capture scope (whole-desktop or window-scoped) and calculator state (`0` to `7`) as evidence (plus the interactive confirmation note when applicable). Browser-tab-only tools, single-app-locked tools that cannot target other native OS apps, and screenshot-only tools do not qualify.
 
 ### `image-input`
 

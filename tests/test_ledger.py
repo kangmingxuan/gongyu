@@ -117,12 +117,15 @@ class LedgerTests(HostCase):
         with closing(sqlite3.connect(self.path)) as reader:
             reader.execute("BEGIN")
             reader.execute("SELECT attempt_id FROM assignments").fetchall()
-            pending = self.assign("pending")["attempt_id"]
+            pending = self.assign("pending", "--attempt-id", "pending")
             wal = self.path.with_suffix(".db-wal")
             before = wal.read_bytes()
             self.assertTrue(before)
+            with patch("gongyu.harnesses.probe_version") as probe:
+                self.assertEqual(self.assign("pending", "--attempt-id", "pending"), pending)
+                probe.assert_not_called()
             rows = self.call("ledger", "log", "--limit", 1)["assignments"]
-            self.assertEqual([row["attempt_id"] for row in rows], [pending])
+            self.assertEqual([row["attempt_id"] for row in rows], [pending["attempt_id"]])
             self.assertEqual(wal.read_bytes(), before)
 
     def test_log_rejects_invalid_limits(self):
@@ -477,8 +480,10 @@ class LedgerTests(HostCase):
             return run(args)[1]["assignment"]["attempt_id"]
 
         attempts = ["one", "two"] * 3
-        with ThreadPoolExecutor(max_workers=4) as workers:
+        with (patch("gongyu.harnesses.probe_version", return_value="0.177.4") as probe,
+              ThreadPoolExecutor(max_workers=4) as workers):
             self.assertEqual(list(workers.map(replay, attempts)), attempts)
+        self.assertEqual(probe.call_count, 2)
         self.assertEqual(len(self.call("ledger", "open")["assignments"]), 2)
 
     def test_three_distinct_passes_and_two_distinct_failures_in_each_epoch(self):
@@ -560,8 +565,10 @@ class LedgerTests(HostCase):
             self.assertEqual(db.execute("SELECT version_changed FROM bindings").fetchone(), (0,))
 
     def test_first_observed_version_does_not_invalidate_unversioned_verification(self):
-        for task in ("a", "b", "c"):
-            self.assess(self.assign(task)["attempt_id"], "pass")
+        with patch("gongyu.harnesses.probe_version", return_value=""):
+            # Seed assignments as stored before automatic version observation.
+            for task in ("a", "b", "c"):
+                self.assess(self.assign(task)["attempt_id"], "pass")
         attempt = self.assign("d", "--harness-version", "v1")["attempt_id"]
         self.assertFalse(self.rows()[0]["reverify"])
         self.assertEqual(self.assess(attempt, "material_failure")["state"], "qualified")
@@ -569,7 +576,8 @@ class LedgerTests(HostCase):
     def test_clean_pass_without_version_keeps_last_verified_version(self):
         for task in ("a", "b", "c"):
             self.score(task)
-        self.assess(self.assign("d")["attempt_id"], "pass")
+        with patch("gongyu.harnesses.probe_version", return_value=""):
+            self.assess(self.assign("d")["attempt_id"], "pass")
         self.assign("same-version", "--harness-version", "v1")
         self.assertFalse(self.rows()[0]["reverify"])
         attempt = self.assign("e", "--harness-version", "v2")["attempt_id"]

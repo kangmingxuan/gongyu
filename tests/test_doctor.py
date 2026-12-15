@@ -213,15 +213,23 @@ class DoctorTests(HostCase):
 
     def test_windows_custom_launch_escapes_powershell_single_quotes(self):
         home = PureWindowsPath("D:/Home")
-        for harness in ("codex", "copilot"):
-            with self.subTest(harness=harness):
-                custom = home / "Owner's config"
-                homes = SimpleNamespace(home=home, codex=custom, copilot=custom)
-                with (patch.object(doctor, "os", SimpleNamespace(name="nt", environ={})),
+        custom = home / "Owner's config"
+        homes = SimpleNamespace(home=home, codex=custom, copilot=custom)
+        commands = {
+            "claude": ('claude --agent tech-lead --model "example"', ' --effort "high"'),
+            "agy": ('agy --agent tech-lead --model "example"', ' --effort "high"'),
+            "codex": ("$env:CODEX_HOME='D:\\Home\\Owner''s config'; codex --no-daemon -p tech-lead -m \"example\"",
+                      ' -c model_reasoning_effort="high"'),
+            "copilot": ("$env:COPILOT_HOME='D:\\Home\\Owner''s config'; copilot --agent tech-lead --model \"example\"",
+                        ' --reasoning-effort "high"'),
+        }
+        for harness, (command, suffix) in commands.items():
+            for effort in ("default", "high"):
+                with (self.subTest(harness=harness, effort=effort),
+                      patch.object(doctor, "os", SimpleNamespace(name="nt", environ={})),
                       patch.object(Path, "home", return_value=home)):
-                    command = doctor.launch_command(dict(harness=harness, model="example", effort="high"), homes)
-                self.assertTrue(command.startswith(
-                    f"$env:{harness.upper()}_HOME='D:\\Home\\Owner''s config'; {harness} "))
+                    self.assertEqual(doctor.launch_command(dict(harness=harness, model="example", effort=effort), homes),
+                                     command + (suffix if effort == "high" else ""))
 
     def test_herdr_session_hint_is_nonblocking_and_ledger_diagnostics_are_readonly(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)

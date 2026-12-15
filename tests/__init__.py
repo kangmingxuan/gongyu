@@ -25,6 +25,7 @@ class HostCase(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         self.which = self.enterContext(patch("shutil.which", side_effect=lambda n: n if n == "codex" else None))
+        self.enterContext(patch("gongyu.harnesses.probe_version", return_value="0.177.4"))
 
     def call(self, cmd, *args, code=0):
         out = io.StringIO()

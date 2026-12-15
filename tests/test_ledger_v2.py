@@ -1,10 +1,12 @@
 import io
 import sqlite3
+import subprocess
 from contextlib import closing, redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from gongyu import ledger
+from gongyu import harnesses, ledger
 from gongyu.cli import main
+from gongyu.harnesses import probe_version
 from tests import HostCase
 
 
@@ -59,6 +61,84 @@ class LedgerV2Tests(HostCase):
     def assess(self, task, *flags, code=0):
         return self.call("ledger", "assess", "--attempt-id", task, "--outcome", "pass",
                          *flags, code=code)
+
+    def test_assign_probes_once_before_the_ledger_write(self):
+        def capture(argv):
+            self.assertEqual(argv, [str(self.root / "bin/codex"), "--version"])
+            if self.db_path.exists():
+                with closing(sqlite3.connect(self.db_path, timeout=0)) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.rollback()
+            else:
+                self.assertEqual(list(self.home.iterdir()), [])
+            return 0, b"codex-cli 0.177.4\n"
+
+        with (patch.object(harnesses, "probe_version", wraps=probe_version),
+              patch.object(harnesses, "resolve_executable", return_value=str(self.root / "bin/codex")) as resolve,
+              patch.object(harnesses, "capture_version", side_effect=capture) as run):
+            original = self.assign("fresh")["assignment"]
+            self.assertEqual(original["harness_version"], "0.177.4")
+            run.assert_called_once()
+            resolve.assert_called_once_with("codex")
+            run.reset_mock()
+            resolve.reset_mock()
+            self.assertEqual(self.assign("fresh")["assignment"], original)
+            run.assert_not_called()
+            resolve.assert_not_called()
+            self.assertEqual(self.assign("existing")["assignment"]["harness_version"], "0.177.4")
+            run.assert_called_once()
+            resolve.assert_called_once_with("codex")
+
+    def test_assign_explicit_version_skips_probe_and_blank_is_invalid(self):
+        with patch.object(harnesses, "probe_version") as probe:
+            for value in ("", " \t "):
+                with self.subTest(value=value):
+                    error = self.assign("blank", "--harness-version", value, code=2)["error"]
+                    self.assertEqual(error["code"], "invalid_usage")
+                    self.assertIn("--harness-version", error["message"])
+                    self.assertEqual(list(self.home.iterdir()), [])
+            assignment = self.assign("explicit", "--harness-version", " codex release 0.1 ")["assignment"]
+            self.assertEqual(assignment["harness_version"], " codex release 0.1 ")
+            self.assertEqual(self.assign("explicit")["assignment"], assignment)
+            self.assertEqual(self.assign("explicit", "--harness-version", "", code=2)["error"]["code"], "invalid_usage")
+            probe.assert_not_called()
+
+    def test_assign_without_attempt_id_does_not_read_for_replay(self):
+        self.assign("seed", "--harness-version", "0.177.4")
+        with patch.object(ledger, "read_database", wraps=ledger.read_database) as read:
+            report = self.call("ledger", "assign", "--task-id", "new", "--role", "implementation",
+                               "--harness", "codex", "--model", "worker", "--effort", "default",
+                               "--trust-level", "trusted")
+            read.assert_not_called()
+        self.assertEqual(report["assignment"]["harness_version"], "0.177.4")
+
+    def test_assign_probe_failures_leave_files_and_events_untouched(self):
+        executable = str(self.root / "bin/codex")
+        cases = (
+            (None, Mock(), "not found"),
+            (executable, Mock(return_value=(7, b"codex-cli 0.177.4\n")), "exit status 7"),
+            (executable, Mock(side_effect=subprocess.TimeoutExpired([executable, "--version"], 5)), "timed out"),
+            (executable, Mock(return_value=(0, b"other-cli 0.177.4\n")), "unrecognized"),
+            (executable, Mock(side_effect=OSError("cannot start")), "could not run"),
+        )
+        for existing_ledger in (False, True):
+            if existing_ledger:
+                self.assign("seed", "--harness-version", "0.177.4")
+            before = {path: path.read_bytes() if path.is_file() else None for path in self.home.rglob("*")}
+            for path, capture, cause in cases:
+                with (self.subTest(existing_ledger=existing_ledger, cause=cause),
+                      patch.object(harnesses, "probe_version", wraps=probe_version),
+                      patch.object(harnesses, "resolve_executable", return_value=path),
+                      patch.object(harnesses, "capture_version", capture)):
+                    error = self.assign("probe-failed", code=1)["error"]
+                    self.assertEqual(error["code"], "invalid_state")
+                    self.assertIn("codex", error["message"])
+                    self.assertIn(cause, error["message"])
+                    self.assertIn("--harness-version", error["hint"])
+                    self.assertEqual({p: p.read_bytes() if p.is_file() else None for p in self.home.rglob("*")}, before)
+                    if existing_ledger:
+                        with ledger.read_database(self.db_path) as db:
+                            self.assertEqual(db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 1)
 
     def remove(self, *flags, code=0):
         return self.call("ledger", "remove-agent", "--harness", "codex", "--route", "default",
@@ -322,6 +402,14 @@ class LedgerV2Tests(HostCase):
         repaired = self.assess("three", "--supersedes", corrected["assessment_id"])
         self.assertEqual(repaired["state"], "qualified")
         self.assertFalse(self.call("ledger", "matrix")["rows"][0]["is_primary"])
+
+    def test_version_drift_compares_decorated_banners_with_bare_versions(self):
+        for banner, version in (("2.1.347 (Claude Code)", "2.1.347"),
+                                ("GitHub Copilot CLI 1.0.125.", "1.0.125")):
+            with self.subTest(banner=banner):
+                self.assertFalse(ledger.version_changed(banner, version))
+                self.assertFalse(ledger.version_changed(version, banner))
+                self.assertTrue(ledger.version_changed(banner, version + "-beta.1"))
 
     def test_canonical_harness_versions_and_sticky_drift(self):
         for attempt in ("one", "two", "three"):

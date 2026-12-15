@@ -82,7 +82,7 @@ class WheelTests(unittest.TestCase):
             tools = work / "bin"
             tools.mkdir()
             stub = tools / ("codex.cmd" if os.name == "nt" else "codex")
-            stub.write_bytes(b"@echo fixture\r\n" if os.name == "nt" else b"#!/bin/sh\necho fixture\n")
+            stub.write_bytes(b"@echo codex-cli 0.177.4\r\n" if os.name == "nt" else b"#!/bin/sh\necho codex-cli 0.177.4\n")
             stub.chmod(0o755)
             home = work / "owner"
             home.mkdir()
@@ -118,6 +118,7 @@ class WheelTests(unittest.TestCase):
             self.assertEqual(list(home.iterdir()), [])
             assignment = report("ledger", "assign", "--harness", "codex", "--role", "code-review",
                                 "--task-id", "fixture", "--model", "example", "--effort", "default", "--trust-level", "trusted")["assignment"]
+            self.assertEqual(assignment["harness_version"], "0.177.4")
             self.assertEqual(report("ledger", "open")["assignments"][0]["attempt_id"], assignment["attempt_id"])
             self.assertEqual(report("doctor")["ledger"]["open_attempts"], 1)
             self.assertEqual(report("apply")["legacy_manuals"], [])

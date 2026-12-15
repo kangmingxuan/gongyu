@@ -848,7 +848,7 @@
       "task_id": "task",
       "mode": "primary",
       "trust_level": "trusted",
-      "harness_version": "",
+      "harness_version": "0.177.4",
       "brief": "",
       "reason": "",
       "terminal_id": "",

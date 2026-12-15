@@ -1,0 +1,119 @@
+"""Describe the supported harnesses and observe CLI versions for new assignments."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import Future, wait
+from dataclasses import dataclass
+from threading import Thread
+
+
+@dataclass(frozen=True)
+class Harness:
+    key: str
+    version_pattern: re.Pattern[bytes]
+    lead_argv: tuple[str, ...]
+    lead_effort: str
+
+
+VERSION = (rb"v?([0-9]+\.[0-9]+\.[0-9]+"
+           rb"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+           rb"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)")
+REGISTRY = {harness.key: harness for harness in (
+    Harness("claude", re.compile(VERSION + rb" \(Claude Code\)"),
+            ("--agent", "tech-lead", "--model"), "--effort {}"),
+    Harness("agy", re.compile(VERSION),
+            ("--agent", "tech-lead", "--model"), "--effort {}"),
+    Harness("codex", re.compile(rb"codex-cli " + VERSION),
+            ("--no-daemon", "-p", "tech-lead", "-m"), "-c model_reasoning_effort={}"),
+    Harness("copilot", re.compile(rb"GitHub Copilot CLI " + VERSION + rb"\.?"),
+            ("--agent", "tech-lead", "--model"), "--reasoning-effort {}"),
+)}
+VERSION_TIMEOUT = 5
+VERSION_OUTPUT_LIMIT = 4096
+
+
+class VersionProbeError(ValueError):
+    pass
+
+
+def parse_version(key, stdout):
+    lines = stdout.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
+    first = next((line.strip(b" \t") for line in lines if line.strip(b" \t")), b"")
+    match = REGISTRY[key].version_pattern.fullmatch(first)
+    return match[1].decode("ascii") if match else None
+
+
+def resolve_executable(key):
+    directories = [part for part in os.get_exec_path() if os.path.isabs(part)]
+    if os.name != "nt":
+        return shutil.which(key, path=os.pathsep.join(directories))
+
+    # Bare names can search the current directory on Windows even with an explicit PATH.
+    # Qualified names avoid that search. Python 3.11 also needs the suffix explicitly.
+    suffixes = ("",)
+    if sys.version_info < (3, 12):
+        pathext = os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC"
+        suffixes = tuple(ext for ext in pathext.split(os.pathsep) if ext)
+    return next((path for directory in directories for suffix in suffixes
+                 if (path := shutil.which(os.path.join(directory, key + suffix)))), None)
+
+
+def capture_version(argv):
+    """Read a bounded stdout prefix and discard any remaining output before waiting."""
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            shell=False)
+    deadline = time.monotonic() + VERSION_TIMEOUT
+    output = Future()
+
+    def read_stdout():
+        try:
+            with proc.stdout as stream:
+                prefix = stream.read(VERSION_OUTPUT_LIMIT + 1)
+                if len(prefix) > VERSION_OUTPUT_LIMIT:
+                    # Keep complete lines only if the capture ends partway through a line.
+                    prefix = prefix[:VERSION_OUTPUT_LIMIT]
+                    end = max(prefix.rfind(b"\r"), prefix.rfind(b"\n"))
+                    prefix = prefix[:end + 1]
+                    while stream.read(VERSION_OUTPUT_LIMIT):
+                        pass
+            output.set_result(prefix)
+        except Exception as exc:
+            output.set_exception(exc)
+
+    try:
+        # The reader owns stdout so inherited handles cannot stall timeout cleanup.
+        Thread(target=read_stdout, daemon=True).start()
+        completed, _ = wait((output,), timeout=max(0, deadline - time.monotonic()))
+        if not completed:
+            raise subprocess.TimeoutExpired(argv, VERSION_TIMEOUT)
+        try:
+            stdout = output.result()
+        except Exception as exc:
+            raise VersionProbeError("could not read probe output") from exc
+        return proc.wait(timeout=max(0, deadline - time.monotonic())), stdout
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def probe_version(key):
+    try:
+        executable = resolve_executable(key)
+        if executable is None:
+            raise VersionProbeError("executable not found on PATH")
+        status, stdout = capture_version([executable, "--version"])
+    except subprocess.TimeoutExpired as exc:
+        raise VersionProbeError(f"probe timed out after {VERSION_TIMEOUT} seconds") from exc
+    except OSError as exc:
+        raise VersionProbeError("could not run the executable") from exc
+    if status:
+        raise VersionProbeError(f"probe returned exit status {status}")
+    version = parse_version(key, stdout)
+    if version is None:
+        raise VersionProbeError("unrecognized version output")
+    return version

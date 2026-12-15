@@ -150,6 +150,8 @@ To start a fresh ledger on 0.13:
 
 Run `gongyu ledger role list` to choose a declared role. Run `gongyu config show` to check the harness's default route. For a new attempt, provide `--effort` and `--trust-level`. The effort `default` uses the harness default. When you omit `--route`, the CLI uses the configured default. Replay an assignment with its exact ID. Omitted identity fields such as route and effort keep the recorded values. A conflicting value fails. An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, `decide`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. Use `gongyu ledger open -v` or `--json` for full pending IDs.
 
+`assign` probes the harness CLI version for each new attempt. If the probe fails, pass `--harness-version` with the version number you observed, for example `1.2.3`. Exact replay returns the original version without probing.
+
 ```sh
 # Register an attempt before launch (does not rebuild matrix.md; always pass --trust-level)
 gongyu ledger assign --task-id fix-retry --role implementation \

@@ -6,10 +6,11 @@ import shutil
 from dataclasses import dataclass
 
 from . import __version__
+from .harnesses import REGISTRY
 from .herdr import TOOLS
 from .paths import regular
 
-HARNESSES = ("claude", "agy", "codex", "copilot")
+HARNESSES = tuple(REGISTRY)
 
 
 class UsageError(ValueError):

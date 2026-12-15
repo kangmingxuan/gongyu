@@ -499,6 +499,8 @@ assert 'rich' not in sys.modules
         output = self.output("config", "show", "--home", self.home, "--color=never")
         self.assertIn("claude | route default | capabilities - | lead and worker | "
                       "worker guards: nested delegation launch, hc lifecycle launch", output)
+        self.assertIn("copilot | route default | capabilities - | lead and worker | "
+                      "worker guards: nested delegation launch, hc lifecycle launch", output)
         self.assertIn("kimi | route default | capabilities - | worker only | "
                       "worker guards: nested delegation prompt, hc lifecycle prompt", output)
 

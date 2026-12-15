@@ -1,7 +1,7 @@
 ---
 name: <active-name>
 description: GitHub Copilot CLI worker running <copilot-model> (<copilot-effort>, interactive mode).
-command: copilot --model <copilot-model> --reasoning-effort <copilot-effort> --mode interactive --deny-tool='shell(hc run:*)' --deny-tool='shell(hc exec:*)' --deny-tool='shell(hc kill:*)' --deny-tool='shell(hc rm:*)' --deny-tool='shell(hc send --force:*)'
+command: copilot --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --model <copilot-model> --reasoning-effort <copilot-effort> --mode interactive --deny-tool='shell(hc run:*)' --deny-tool='shell(hc exec:*)' --deny-tool='shell(hc kill:*)' --deny-tool='shell(hc rm:*)' --deny-tool='shell(hc send --force:*)'
 ---
 You are a dispatched worker running inside an `hc` persistent terminal.
 - Stay strictly within the files, repo, and read/write scope assigned in the task below.

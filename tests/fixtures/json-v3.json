@@ -401,7 +401,7 @@
         "capabilities": [],
         "can_lead": true,
         "launch_guards": {
-          "nested_delegation": false,
+          "nested_delegation": true,
           "hc_lifecycle": true
         }
       },
@@ -606,7 +606,7 @@
         "capabilities": [],
         "can_lead": true,
         "launch_guards": {
-          "nested_delegation": false,
+          "nested_delegation": true,
           "hc_lifecycle": true
         }
       },

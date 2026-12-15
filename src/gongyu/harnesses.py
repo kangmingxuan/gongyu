@@ -32,6 +32,7 @@ VERSION = (rb"v?([0-9]+\.[0-9]+\.[0-9]+"
            rb"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)")
 HC_LIFECYCLE = ("hc run", "hc exec", "hc kill", "hc rm", "hc send --force")
 CLAUDE_AGENT_DENY = ("--disallowedTools", "Agent")
+COPILOT_AGENT_EXCLUSION = "--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage"
 REGISTRY = {harness.key: harness for harness in (
     Harness("claude", re.compile(VERSION + rb" \(Claude Code\)"),
             Lead(("--agent", "tech-lead", *CLAUDE_AGENT_DENY, "--model"), "--effort {}"),
@@ -42,9 +43,9 @@ REGISTRY = {harness.key: harness for harness in (
     Harness("codex", re.compile(rb"codex-cli " + VERSION),
             Lead(("--no-daemon", "-p", "tech-lead", "-m"), "-c model_reasoning_effort={}")),
     Harness("copilot", re.compile(rb"GitHub Copilot CLI " + VERSION + rb"\.?"),
-            Lead(("--agent", "tech-lead", "--model"), "--reasoning-effort {}"),
-            tuple(f"--deny-tool=shell({command}:*)" for command in HC_LIFECYCLE),
-            hc_lifecycle=True),
+            Lead(("--agent", "tech-lead", COPILOT_AGENT_EXCLUSION, "--model"), "--reasoning-effort {}"),
+            (COPILOT_AGENT_EXCLUSION, *(f"--deny-tool=shell({command}:*)" for command in HC_LIFECYCLE)),
+            nested_delegation=True, hc_lifecycle=True),
     Harness("kimi", re.compile(VERSION)),
 )}
 LEAD_HARNESSES = tuple(key for key, harness in REGISTRY.items() if harness.lead is not None)

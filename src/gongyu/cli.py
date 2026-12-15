@@ -101,6 +101,25 @@ def config_parser(commands):
     catalog_parser(subs, "config", "capability", ("description",))
 
 
+def acceptance_parser(subs):
+    group = command(subs, "acceptance", "Record or list supervised harness drills.", "ledger acceptance list")
+    ops = group.add_subparsers(required=True)
+    record = command(ops, "record", "Append a harness acceptance result.",
+                     "ledger acceptance record --harness codex --launch-mode worker --result pass --report drill.md")
+    listing = command(ops, "list", "List acceptance records, newest first.", "ledger acceptance list --harness codex")
+    record.set_defaults(ledger_command="acceptance_record")
+    listing.set_defaults(ledger_command="acceptance_list")
+    for sub in (record, listing):
+        ledger_options(sub)
+        harness_option(sub, required=sub is record)
+    record.add_argument("--launch-mode", required=True, choices=("worker", "lead"), help="Mode used in the drill.")
+    record.add_argument("--result", required=True, choices=("pass", "fail"), help="Observed drill result.")
+    record.add_argument("--report", required=True, help="Path or reference to the drill evidence.")
+    record.add_argument("--route", help="Route used in the drill (default: configured harness route).")
+    record.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead", help="Who recorded the result.")
+    record.add_argument("--harness-version", help="Version tested (default: probe). A pass requires an installed match.")
+
+
 def ledger_parser(commands):
     root = command(commands, "ledger", "Record assignments and manage the local routing matrix.", "ledger matrix")
     subs = root.add_subparsers(dest="ledger_command", required=True)
@@ -173,6 +192,7 @@ def ledger_parser(commands):
 
     decide.add_argument("--scope", choices=("binding", "agent", "pool"), help="Cooldown scope (default: binding).")
     catalog_parser(subs, "ledger", "role", ("definition", "verification"))
+    acceptance_parser(subs)
     remove = command(subs, "remove-agent", "Archive and delete an agent and its owned routing history.",
                      "ledger remove-agent --harness codex --route default --model example --effort default "
                      "--actor owner --reason 'Model withdrawn'")

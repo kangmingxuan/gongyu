@@ -250,10 +250,19 @@ PENDING = "NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_
 EVENTS = {"assignment": "assignments", "assessment": "assessments", "transition": "transitions", "decision": "decisions"}
 
 
-def diagnostics(local):
+def latest_acceptances(db):
+    return [dict(row) for row in db.execute("""
+        SELECT id, harness, route, launch_mode, result, harness_version, created_at
+        FROM acceptances WHERE id IN (
+            SELECT MAX(id) FROM acceptances GROUP BY harness, route, launch_mode)
+        ORDER BY harness, route, launch_mode""")]
+
+
+def diagnostics(local, *, include_acceptances=False):
     path = local / "ledger.db"
     result = dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0, active_decisions=0)
     lead = None
+    latest = []
     try:
         result["exists"] = paths.regular(path) is not None
         matrix = paths.regular(local / "matrix.md")
@@ -270,10 +279,17 @@ def diagnostics(local):
                     raise ValueError(check)
                 lead = primary_lead(db)
                 result["valid"] = True
+                if include_acceptances:
+                    try:
+                        latest = latest_acceptances(db)
+                    except sqlite3.Error as exc:
+                        # An unreadable drill history does not invalidate an independently verified lead.
+                        result.update(valid=False, error=str(exc).split("\n", 1)[0][:256])
     except (OSError, sqlite3.Error, ValueError) as exc:
         result.update(valid=False, open_attempts=0, active_decisions=0, error=str(exc).split("\n", 1)[0][:256])
         lead = None
-    return result, lead
+        latest = []
+    return result, lead, latest
 
 
 def insert(db, table, values):
@@ -378,17 +394,34 @@ def require_new_attempt(args):
         raise UsageError("--effort is required for new attempts. Use default for the harness default.")
 
 
+def probe_ledger_version(harness, hint):
+    try:
+        return harnesses.probe_version(harness)
+    except harnesses.VersionProbeError as exc:
+        raise LedgerError("invalid_state", f"Cannot probe the {harness} version: {exc}.", hint) from exc
+
+
 def observe_new_attempt(path, database, args):
     if database and args.attempt_id is not None:
         with read_database(path) as db:
             if assignment(db, args.attempt_id) is not None:
                 return
     require_new_attempt(args)
-    try:
-        args.harness_version = harnesses.probe_version(args.harness)
-    except harnesses.VersionProbeError as exc:
-        raise LedgerError("invalid_state", f"Cannot probe the {args.harness} version: {exc}.",
-                          "Pass --harness-version with the version number you observed, for example 1.2.3.") from exc
+    args.harness_version = probe_ledger_version(args.harness,
+        "Pass --harness-version with the version number you observed, for example 1.2.3.")
+
+
+def observe_acceptance(args):
+    if args.result == "fail" and args.harness_version is not None:
+        return
+    observed = probe_ledger_version(args.harness,
+        "Retry with the tested CLI on PATH. For a failed drill, pass --harness-version with the "
+        "version number you observed, for example 1.2.3.")
+    if version_changed(args.harness_version, observed):
+        raise LedgerError("invalid_state", f"The installed {args.harness} version ({observed}) differs from "
+                          f"--harness-version ({args.harness_version}).",
+                          "Run the drill with the installed version before recording a pass.")
+    args.harness_version = observed
 
 
 def assign(db, args, at):
@@ -803,9 +836,10 @@ def validate_args(args, command):
     text_fields = {"task_id", "attempt_id", "harness", "model", "role", "route", "effort", "mode", "trust_level",
                    "reason", "harness_version", "brief", "terminal_id", "worktree", "outcome", "assessor",
                    "evidence", "target_rev", "scope_clean", "lesson", "actor", "target", "expires_at",
-                   "expires_in", "evidence_ids", "scope", "name", "definition", "verification", "description", "set"}
+                   "expires_in", "evidence_ids", "scope", "name", "definition", "verification", "description", "set",
+                   "report"}
     required_text = {"task_id", "attempt_id", "model", "role", "route", "effort", "assessor", "harness_version",
-                     "definition", "verification", "description"}
+                     "definition", "verification", "description", "report"}
     for key, value in vars(args).items():
         if key not in text_fields or value is None:
             continue
@@ -1021,6 +1055,15 @@ def delete_agent(db, agent_id):
 
 
 def read_report(db, args, command):
+    if command == "acceptance_list":
+        if db is None:
+            return {"acceptances": []}
+        query = "SELECT * FROM acceptances"
+        params = ()
+        if args.harness is not None:
+            query += " WHERE harness=?"
+            params = (args.harness,)
+        return {"acceptances": [dict(row) for row in db.execute(query + " ORDER BY id DESC", params)]}
     if command == "show":
         return config_show(db)
     if command in ("role_list", "capability_list"):
@@ -1066,6 +1109,12 @@ def remove_agent(db, args, at, path, matrix, info):
 
 
 def write_report(db, args, command, at):
+    if command == "acceptance_record":
+        row = dict(harness=args.harness, harness_version=args.harness_version,
+                   route=args.route or default_route(db, args.harness), launch_mode=args.launch_mode,
+                   result=args.result, report=args.report, actor=args.actor, created_at=at)
+        row["id"] = insert(db, "acceptances", row)
+        return {"acceptance": row}
     if command == "assign":
         return assign(db, args, at)
     if command == "assess":
@@ -1088,7 +1137,8 @@ def run(home, args):
     validate_args(args, command)
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
-    if command in ("open", "log", "show", "role_list", "capability_list") or (command == "matrix" and not args.refresh):
+    if command in ("open", "log", "show", "role_list", "capability_list", "acceptance_list") or (
+            command == "matrix" and not args.refresh):
         if database_info(path) is None:
             return read_report(None, args, command)
         with read_database(path) as db:
@@ -1107,6 +1157,8 @@ def run(home, args):
         database = check_database_creation(path)
         if command == "assign" and args.harness_version is None:
             observe_new_attempt(path, database, args)
+        elif command == "acceptance_record":
+            observe_acceptance(args)
         if not database:
             # Validate against the same fresh schema before publishing a ledger or matrix.
             with closing(sqlite3.connect(":memory:")) as empty:

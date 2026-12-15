@@ -1073,5 +1073,73 @@
       "hint": "Run 'gongyu config capability add --help'."
     },
     "subcommand": "capability add"
+  },
+  "ledger acceptance record": {
+    "schema_version": 3,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "acceptance": {
+      "harness": "codex",
+      "harness_version": "0.177.4",
+      "route": "default",
+      "launch_mode": "worker",
+      "result": "pass",
+      "report": "drill.md",
+      "actor": "tech-lead",
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "id": 1
+    },
+    "subcommand": "acceptance record",
+    "next": "gongyu ledger acceptance list --harness codex --home <home>"
+  },
+  "ledger acceptance list": {
+    "schema_version": 3,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "acceptances": [
+      {
+        "id": 1,
+        "harness": "codex",
+        "harness_version": "0.177.4",
+        "route": "default",
+        "launch_mode": "worker",
+        "result": "pass",
+        "report": "drill.md",
+        "actor": "tech-lead",
+        "created_at": "2026-01-01T00:00:00.000000Z"
+      }
+    ],
+    "subcommand": "acceptance list",
+    "next": "gongyu doctor --probe-versions --home <home>"
+  },
+  "doctor probed acceptances": {
+    "clis": {
+      "claude": {
+        "acceptances": []
+      },
+      "agy": {
+        "acceptances": []
+      },
+      "codex": {
+        "acceptances": [
+          {
+            "id": 1,
+            "route": "default",
+            "launch_mode": "worker",
+            "result": "pass",
+            "harness_version": "0.177.4",
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "verified": true
+          }
+        ]
+      },
+      "copilot": {
+        "acceptances": []
+      }
+    },
+    "version": "<release>",
+    "schema_version": 3
   }
 }

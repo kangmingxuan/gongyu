@@ -114,6 +114,24 @@ gongyu ledger matrix --role code-review
 gongyu ledger matrix --refresh
 ```
 
+### Harness acceptance
+
+After a supervised drill, record whether the harness followed the launch guardrails. Supply a path or reference to the drill evidence. The route defaults to the configured harness route. The actor defaults to `tech-lead`. Use `--actor owner` when the owner records the result.
+
+```sh
+gongyu ledger acceptance record --harness codex --launch-mode worker --result pass --report drills/worker.md
+```
+
+Gongyu probes the installed version when you omit `--harness-version`. A pass requires a successful probe, including when you supply a version. The supplied version must match the installed version. For a failed drill, you can supply the tested version even after the CLI changes.
+
+List the records newest first. Omit `--harness` to include all harnesses. Append a record to correct an earlier result.
+
+```sh
+gongyu ledger acceptance list --harness codex
+```
+
+`gongyu doctor --probe-versions` compares the installed version with the latest result for each route and launch mode. Acceptance is advisory.
+
 ## Upgrade from 0.13
 
 1. Use `gongyu config lead` to set the owner-approved Primary Tech Lead. Use the exact harness, route, model, and effort. Pass `--actor owner` and the existing `--home` if specified.

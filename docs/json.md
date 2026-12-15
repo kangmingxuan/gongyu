@@ -45,13 +45,14 @@ Doctor diagnostic objects:
 
 - `host` has string `os`, `arch`, and `python`, boolean `python_ok`, and integer (0 or 1) or null `windows_developer_mode`.
 - `clis` maps tool names to objects with boolean `installed`, string or null `path` and `version`, and optional string `version_error`.
+- With `--probe-versions`, each registry harness has a `clis.<name>.acceptances` array. Each object represents the highest acceptance ID for its route and launch mode. It contains integer `id`, strings `route`, `launch_mode`, `result`, `harness_version`, and `created_at`, and boolean `verified`. Verification requires a passing result and a successful probe matching the recorded version. A missing or invalid ledger yields empty arrays. Acceptance does not affect `summary.state` or the exit code.
 - `overlay` has string `path` and `status`. The status is `ok`, `missing`, `unverified`, `unresolved-placeholders`, or `invalid-sections`.
 - `overlay.problems` is an array of objects with string `reason` and `text`, and integer `line`. A legacy heading problem also has a string `migration_command`.
 - `overlay.warnings` is a string array. It covers size, tables, legacy delegation wording, and content outside a listed entry under Owner-Approved Deviations. Warnings do not block strict doctor. `overlay.deviations` is an array of objects with integer `line` and string `text`. Line numbers are one-based.
 - `primary_lead` is an agent object from SQLite or null. It replaces `overlay.primary` from report schema 2. String `primary_lead_problem` appears when the lead is unset, unreadable, or cannot launch. String `primary_launch_command` appears when converged.
 - `legacy_suggestions` is an array of objects with string `path` and `command`. A legacy heading suggestion also has integer `line`. Doctor suggests removal only for a dispatch log with the exact old scaffold. It suggests moving other dispatch logs into the runs directory for the owner to preserve.
 - `runtime_session` has boolean `in_herdr_session` and string or null `terminal_id`. `herdr` is null or an object with string array `issues`.
-- `ledger` has boolean `exists` and `valid`, integer `open_attempts`, `active_decisions`, and `matrix_bytes`, and optional string `error`.
+- `ledger` has boolean `exists` and `valid`, integer `open_attempts`, `active_decisions`, and `matrix_bytes`, and optional string `error`. With `--probe-versions`, an unreadable acceptance history sets `ledger.valid` to false without changing `summary.state` or the strict exit code.
 - `summary` has boolean `converged` and string `state` with one of `fresh`, `needs-onboarding`, `needs-apply`, `needs-attention`, or `converged`.
 
 ## Ledger and Config
@@ -69,6 +70,8 @@ An **agent** contains string `harness`, `route`, `model`, and `effort`. A **bind
 | `ledger open` | `assignments` has objects with string `attempt_id`, `task_id`, `role`, `mode`, `trust_level`, `terminal_id`, `worktree`, and `created_at`, plus an `agent` object. `decisions` holds active decision objects. |
 | `ledger log` | `assignments`, `assessments`, `transitions`, and `decisions` are arrays. Each array is ordered by descending event ID. The limit applies across the arrays. |
 | `ledger role list` / `ledger role add NAME` | Array `roles` or object `role`. Each role has string `name`, `definition`, and `verification`, and boolean `builtin`. |
+| `ledger acceptance record` | Object `acceptance` contains integer `id` and strings `harness`, `harness_version`, `route`, `launch_mode` (`worker` or `lead`), `result` (`pass` or `fail`), `report`, `actor` (`owner` or `tech-lead`), and `created_at` (UTC). A required probe failure or a version mismatch on a pass returns `invalid_state`. |
+| `ledger acceptance list` | Array `acceptances` contains the same objects in descending ID order. The optional `--harness` selects one harness. A missing ledger yields an empty array. |
 | `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
 | `config show` | Array `harnesses` of settings and `primary_lead` as an agent object or null. |
 | `config lead` | `primary_lead` as the selected agent object, or null after `--clear`. Requires `--actor owner`. An unselected harness returns `invalid_state`. |

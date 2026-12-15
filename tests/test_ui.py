@@ -830,7 +830,8 @@ assert 'rich' not in sys.modules
         # Non-ASCII ledger assignment and error JSON also emit pure ASCII.
         assign_argv = ["ledger", "assign", "--home", str(special_home), "--task-id", "\u4efb\u52a1-1",
                        "--attempt-id", "att'\u6d4b\u8bd5 50%", "--role", "code-review", "--harness", "codex",
-                       "--model", "example-\u03a9", "--effort", "default", "--trust-level", "trusted", "--json"]
+                       "--model", "example-\u03a9", "--effort", "default", "--trust-level", "trusted",
+                       "--harness-version", "0.177.4", "--json"]
         assigned = self.output(*assign_argv, stream=io.StringIO())
         self.assertTrue(assigned.isascii())
         self.assertEqual(json.loads(assigned)["assignment"]["attempt_id"], "att'\u6d4b\u8bd5 50%")

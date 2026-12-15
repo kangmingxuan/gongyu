@@ -62,7 +62,7 @@ An **agent** contains string `harness`, `route`, `model`, and `effort`. A **bind
 
 | Command | Success fields |
 | --- | --- |
-| `ledger assign` | `assignment` has binding fields and string `attempt_id`, `task_id`, `created_at`, `mode`, `trust_level`, `harness_version`, `reason`, `brief`, `terminal_id`, and `worktree`. Optional input text can be empty. Exact replay returns the original assignment. |
+| `ledger assign` | `assignment` has binding fields and string `attempt_id`, `task_id`, `created_at`, `mode`, `trust_level`, `harness_version`, `reason`, `brief`, `terminal_id`, and `worktree`. The CLI probes `harness_version` for new attempts. If the probe fails, it returns `invalid_state`. Pass a nonblank `--harness-version` with the version number you observed, for example `1.2.3`. The `reason`, `brief`, `terminal_id`, and `worktree` can be empty. Exact replay returns the original assignment without probing. |
 | `ledger assess` | Integer `assessment_id`, string `attempt_id` and `state`. An exact assessment replay reports the state at the original event. |
 | `ledger decide` | Integer `decision_id`, string `action`, string or null `attempt_id`, binding or null `binding`, and boolean `binding_created`. A revoke adds integer `revoked_decision_id`. A cooldown adds string `scope` with value `binding`, `agent`, or `pool`. An agent or pool cooldown also includes its target in `agent` or `pool`. A pool has string `route` and string or null `harness`. |
 | `ledger matrix` | String `markdown` and array `rows`. Each row contains the binding fields, string `state`, string or null `last_verified_at`, and booleans `active`, `cooldown`, `is_primary`, `owner_excluded`, and `reverify`. |

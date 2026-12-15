@@ -135,8 +135,8 @@ def ledger_parser(commands):
                         help="Assignment mode (default: primary).")
     assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"),
                         help="Required for new attempts. Omit on exact replay to keep the stored level.")
-    for name, help_text in (("harness-version", "Observed CLI version."),
-                            ("brief", "Assignment brief reference."), ("reason", "Reason for this assignment."),
+    assign.add_argument("--harness-version", help="Manually observed CLI version. Omit to probe on new attempts.")
+    for name, help_text in (("brief", "Assignment brief reference."), ("reason", "Reason for this assignment."),
                             ("terminal-id", "Worker terminal ID."), ("worktree", "Worker checkout path.")):
         assign.add_argument("--" + name, default="", help=help_text)
     assess.add_argument("--attempt-id", required=True, help=attempt_help)

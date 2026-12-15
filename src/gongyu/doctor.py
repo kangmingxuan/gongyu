@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import apply, assets, ledger, paths
 from .guidance import powershell_literal
+from .harnesses import REGISTRY
 from .herdr import PLACEHOLDER
 
 
@@ -123,6 +124,7 @@ def strip_markdown_comments_and_fences(text: str) -> str:
 
 def launch_command(binding, homes):
     harness, model, effort = binding["harness"], binding["model"], binding["effort"]
+    descriptor = REGISTRY[harness]
     if effort == "default":
         effort = None
 
@@ -148,12 +150,8 @@ def launch_command(binding, homes):
             value = str(harness_home)
             prefix = (f"$env:{variable}={powershell_literal(value)}; " if os.name == "nt"
                       else f"{variable}={shlex.quote(value)} ")
-    if harness == "codex":
-        command = f"{prefix}codex --no-daemon -p tech-lead -m {quote(model)}"
-        return command + (f" -c model_reasoning_effort={quote(effort)}" if effort else "")
-    command = f"{prefix}{harness} --agent tech-lead --model {quote(model)}"
-    flag = "--reasoning-effort" if harness == "copilot" else "--effort"
-    return command + (f" {flag} {quote(effort)}" if effort else "")
+    command = f"{prefix}{harness} {' '.join(descriptor.lead_argv)} {quote(model)}"
+    return command + (" " + descriptor.lead_effort.format(quote(effort)) if effort else "")
 
 
 def cli_details(executable, probe):

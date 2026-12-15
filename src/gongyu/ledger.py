@@ -16,7 +16,7 @@ from difflib import get_close_matches
 from itertools import islice
 from pathlib import Path
 
-from . import paths
+from . import harnesses, paths
 from .guidance import follow
 from .scope import HARNESSES, UsageError, saved_record
 from .text import printable
@@ -359,20 +359,43 @@ def resolve_attempt(db, args):
 
 def version_changed(verified, observed):
     def canonical(value):
-        match = re.fullmatch(r"(?:[\w.-]+\s+)?v?(\d+\.\d+\.\d+[^\s]*)", value.strip())
-        return match[1] if match else value.strip()
+        value = value.strip()
+        banner = value.encode("utf-8")
+        for descriptor in harnesses.REGISTRY.values():
+            match = descriptor.version_pattern.fullmatch(banner)
+            if match:
+                return match[1].decode("ascii")
+        match = re.fullmatch(r"(?:[\w.-]+\s+)?v?(\d+\.\d+\.\d+[^\s]*)", value)
+        return match[1] if match else value
 
     return bool(verified and observed and canonical(verified) != canonical(observed))
+
+
+def require_new_attempt(args):
+    if args.trust_level is None:
+        raise UsageError("--trust-level is required for new attempts")
+    if args.effort is None:
+        raise UsageError("--effort is required for new attempts. Use default for the harness default.")
+
+
+def observe_new_attempt(path, database, args):
+    if database and args.attempt_id is not None:
+        with read_database(path) as db:
+            if assignment(db, args.attempt_id) is not None:
+                return
+    require_new_attempt(args)
+    try:
+        args.harness_version = harnesses.probe_version(args.harness)
+    except harnesses.VersionProbeError as exc:
+        raise LedgerError("invalid_state", f"Cannot probe the {args.harness} version: {exc}.",
+                          "Pass --harness-version with the version number you observed, for example 1.2.3.") from exc
 
 
 def assign(db, args, at):
     attempt_id = args.attempt_id if args.attempt_id is not None else uuid.uuid4().hex
     row = assignment(db, attempt_id)
     if row is None:
-        if args.trust_level is None:
-            raise UsageError("--trust-level is required for new attempts")
-        if args.effort is None:
-            raise UsageError("--effort is required for new attempts. Use default for the harness default.")
+        require_new_attempt(args)
         if args.route is None:
             args.route = default_route(db, args.harness)
         args.mode = args.mode or "primary"
@@ -781,7 +804,7 @@ def validate_args(args, command):
                    "reason", "harness_version", "brief", "terminal_id", "worktree", "outcome", "assessor",
                    "evidence", "target_rev", "scope_clean", "lesson", "actor", "target", "expires_at",
                    "expires_in", "evidence_ids", "scope", "name", "definition", "verification", "description", "set"}
-    required_text = {"task_id", "attempt_id", "model", "role", "route", "effort", "assessor",
+    required_text = {"task_id", "attempt_id", "model", "role", "route", "effort", "assessor", "harness_version",
                      "definition", "verification", "description"}
     for key, value in vars(args).items():
         if key not in text_fields or value is None:
@@ -1081,7 +1104,10 @@ def run(home, args):
                     raise LedgerError("invalid_state", f"Primary Tech Lead harness {args.harness} is not selected in the installation receipt.",
                                       "Run gongyu apply to select the harness, then retry gongyu config lead.")
         require_writer_sqlite()
-        if not check_database_creation(path):
+        database = check_database_creation(path)
+        if command == "assign" and args.harness_version is None:
+            observe_new_attempt(path, database, args)
+        if not database:
             # Validate against the same fresh schema before publishing a ledger or matrix.
             with closing(sqlite3.connect(":memory:")) as empty:
                 empty.row_factory = sqlite3.Row

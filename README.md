@@ -62,7 +62,7 @@ After the owner approves the plan, run the exact `Next:` command. Set the verifi
 
 ```text
 $ gongyu doctor --strict
-╭─ gongyu doctor v0.15.0 ──────────────────────────────────────────────────────╮
+╭─ gongyu doctor v0.15.1 ──────────────────────────────────────────────────────╮
 │ Status: Ready (converged)                                                    │
 │ Harnesses          codex (saved)                                             │
 │ Runtime            none (no worker dispatch)                                 │

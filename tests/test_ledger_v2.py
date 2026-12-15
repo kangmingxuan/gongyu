@@ -40,7 +40,7 @@ class LedgerV2Tests(HostCase):
             "claude": (True, True, True),
             "agy": (True, False, False),
             "codex": (True, False, False),
-            "copilot": (True, False, True),
+            "copilot": (True, True, True),
             "kimi": (False, False, False),
         }
         self.assertEqual({row["harness"]: (

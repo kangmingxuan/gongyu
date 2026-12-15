@@ -34,7 +34,7 @@ Run `gongyu config show` to see which worker guards the starter templates supply
 | **Claude** | `--disallowedTools Agent` blocks the built-in tool. The prompt also covers other delegation paths. | `--disallowedTools` with explicit `Bash` patterns. |
 | **Antigravity** | Prompt only. | Prompt only. |
 | **Codex** | Prompt only. | Prompt only. Owner-managed `default.rules` also apply to leads using the same home. |
-| **Copilot** | Prompt only. | Per-command `--deny-tool` patterns with the `:*` suffix. |
+| **Copilot** | `--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage` disables the listed launch tools. | Per-command `--deny-tool` patterns with the `:*` suffix. |
 | **Kimi** | Prompt only. | Prompt only. |
 
 ---
@@ -191,10 +191,13 @@ prefix_rule(pattern = ["hc", "rm"],   decision = "forbidden", justification = "W
 
 ### 3. GitHub Copilot CLI (Worker Per-Dispatch Flags & `~/.copilot/settings.json`)
 
+For both Tech Lead and worker launches, pass `--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage` as one argument before `--model`. The exclusion was verified with Copilot CLI 1.0.126 on macOS. Check the startup message for all three disabled tools on the target host.
+
 Keep `defaultPermissionMode` human-prompt-based in `~/.copilot/settings.json` (verify it is **not** `allow-all`, `assisted`, or `autopilot` without explicit owner opt-in). Leave Tier-2 actions (`git push`, `gh pr create`, `gh pr merge`, `gh release`, `git reset --hard`, `rm -rf`) in that verified human-prompt mode—do **not** pass `--deny-tool="shell(git push:*)"` or `--deny-tool="shell(gh pr:*)"`, because `--deny-tool` hard-blocks instead of prompting the human and blocks read-only commands such as `gh pr view`. Use `--deny-tool` strictly for **Tier-1 Hard Deny** on worker launches:
 
 ```sh
-copilot --model "<copilot-model>" --reasoning-effort "<effort>" --mode interactive \
+copilot --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage \
+  --model "<copilot-model>" --reasoning-effort "<effort>" --mode interactive \
   --deny-tool="shell(hc run:*)" --deny-tool="shell(hc exec:*)" \
   --deny-tool="shell(hc kill:*)" --deny-tool="shell(hc rm:*)" \
   --deny-tool="shell(hc send --force:*)" \

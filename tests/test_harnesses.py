@@ -12,6 +12,9 @@ from gongyu import assets, harnesses, herdr
 from gongyu.scope import HARNESSES
 
 
+COPILOT_AGENT_EXCLUSION = "--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage"
+
+
 class HarnessRegistryTests(unittest.TestCase):
     def test_scope_order_matches_registry(self):
         self.assertEqual(HARNESSES, ("claude", "agy", "codex", "copilot", "kimi"))
@@ -24,7 +27,7 @@ class HarnessRegistryTests(unittest.TestCase):
             "claude": (("--disallowedTools", "Agent", *(f"Bash({cmd} *)" for cmd in commands)), True, True),
             "agy": ((), False, False),
             "codex": ((), False, False),
-            "copilot": (tuple(f"--deny-tool=shell({cmd}:*)" for cmd in commands), False, True),
+            "copilot": ((COPILOT_AGENT_EXCLUSION, *(f"--deny-tool=shell({cmd}:*)" for cmd in commands)), True, True),
             "kimi": ((), False, False),
         }
         for name, (argv, nested, lifecycle) in expected.items():
@@ -33,6 +36,12 @@ class HarnessRegistryTests(unittest.TestCase):
                 self.assertEqual(descriptor.worker_guard_argv, argv)
                 self.assertIs(descriptor.nested_delegation, nested)
                 self.assertIs(descriptor.hc_lifecycle, lifecycle)
+
+    def test_copilot_excludes_agent_launchers_before_model_selection(self):
+        copilot = harnesses.REGISTRY["copilot"]
+        model_index = copilot.lead.argv.index("--model")
+        self.assertEqual(copilot.lead.argv[model_index - 1], COPILOT_AGENT_EXCLUSION)
+        self.assertEqual(copilot.worker_guard_argv[0], COPILOT_AGENT_EXCLUSION)
 
     def test_worker_template_guard_parity(self):
         lifecycle_ban = "Never run `hc run`, `hc exec`, `hc kill`, `hc rm`, or `hc send --force`."
@@ -49,7 +58,11 @@ class HarnessRegistryTests(unittest.TestCase):
                 template = assets.read(f"herdr/templates/{name}.md.template").decode()
                 fields = herdr.parse_herdr_template_frontmatter(template)
                 command = herdr.decode_herdr_scalar(fields["command"])
-                self.assertEqual(shlex.split(command), [name, *args, *harnesses.REGISTRY[name].worker_guard_argv])
+                guards = harnesses.REGISTRY[name].worker_guard_argv
+                if name == "copilot":
+                    exclusion, *guards = guards
+                    args = [exclusion, *args]
+                self.assertEqual(shlex.split(command), [name, *args, *guards])
                 self.assertIn("Never spawn subagents, agent swarms, workflows, or nested workers, for any reason.", template)
                 self.assertIn(lifecycle_ban, template)
                 if name == "kimi":
@@ -58,7 +71,7 @@ class HarnessRegistryTests(unittest.TestCase):
         guardrails = next(line for line in brief.splitlines() if line.startswith("1. **Orchestration guardrails**"))
         self.assertIn(lifecycle_ban, guardrails)
 
-    def test_only_claude_lead_program_adds_an_agent_deny(self):
+    def test_lead_program_launch_arguments(self):
         programs = json.loads(assets.read("herdr/programs.json.template"))["programs"]
         self.assertEqual({entry["run"][0] for entry in programs.values()}, set(harnesses.LEAD_HARNESSES))
         self.assertEqual(programs["claude-tech-lead"]["run"],
@@ -67,7 +80,7 @@ class HarnessRegistryTests(unittest.TestCase):
         self.assertEqual(programs["antigravity-tech-lead"]["run"],
                          ["agy", "--agent", "tech-lead", "--model", "<agy-lead-model>"])
         self.assertEqual(programs["copilot-tech-lead"]["run"],
-                         ["copilot", "--agent", "tech-lead", "--model", "<copilot-lead-model>",
+                         ["copilot", "--agent", "tech-lead", COPILOT_AGENT_EXCLUSION, "--model", "<copilot-lead-model>",
                           "--reasoning-effort", "<effort>"])
         self.assertEqual(programs["codex-tech-lead"]["run"],
                          ["codex", "--no-daemon", "-p", "tech-lead", "-m", "<codex-primary-model>",

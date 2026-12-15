@@ -15,7 +15,7 @@
     "copilot-tech-lead": {
       "name": "Copilot (Tech Lead)",
       "icon": "icons/copilot.svg",
-      "run": ["copilot", "--agent", "tech-lead", "--model", "<copilot-lead-model>", "--reasoning-effort", "<effort>"]
+      "run": ["copilot", "--agent", "tech-lead", "--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage", "--model", "<copilot-lead-model>", "--reasoning-effort", "<effort>"]
     },
     "codex-tech-lead": {
       "name": "Codex (Tech Lead)",

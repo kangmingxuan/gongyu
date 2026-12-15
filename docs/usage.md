@@ -16,7 +16,7 @@ For `gongyu config lead`, the route and model use the launch command's identifie
 - **Claude Code:** `claude --agent tech-lead --disallowedTools Agent --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
 - **Codex CLI:** `codex --no-daemon -p tech-lead -m "<codex-primary-model>" [-c model_reasoning_effort="<effort>"]`
-- **Copilot CLI:** `copilot --agent tech-lead --model "<copilot-lead-model>" [--reasoning-effort "<effort>"]` *(always pass `--model`)*
+- **Copilot CLI:** `copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --model "<copilot-lead-model>" [--reasoning-effort "<effort>"]` *(always pass `--model`)*
 
 Kimi is worker-only. Read its starter with `gongyu show herdr/templates/kimi.md.template`.
 

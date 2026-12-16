@@ -4,12 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
@@ -34,9 +40,48 @@ ALLOWED_README_CJK_PHRASES = (
 )
 
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+GIT_REPOSITORY_ENV = {
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_SUPER_PREFIX",
+    "GIT_WORK_TREE",
+}
 
 
 def iter_repo_files(root: pathlib.Path) -> list[pathlib.Path]:
+    if (root / ".git").exists():
+        try:
+            # Pin the Git directory and work tree so Git cannot discover a parent checkout.
+            result = subprocess.run(
+                ["git", "-C", root, "--git-dir=.git", "--work-tree=.",
+                 "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                env={key: value for key, value in os.environ.items() if key not in GIT_REPOSITORY_ENV},
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=True,
+            )
+        except FileNotFoundError:
+            pass
+        else:
+            paths = {pathlib.Path(name) for name in os.fsdecode(result.stdout).split("\0") if name}
+            # Check directories from the root down before following the file itself.
+            return sorted(
+                root / path for path in paths
+                if path.name != ".git" and not path.name.endswith(".pyc")
+                and not any((root / parent).is_symlink() for parent in reversed(path.parents[:-1]))
+                and (root / path).is_file()
+            )
+
     files: list[pathlib.Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in {".git", "__pycache__", ".pytest_cache", ".venv", "build", "dist"}
@@ -92,7 +137,15 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     extra_terms = load_denylist(args.denylist)
     errors: list[str] = []
-    files = iter_repo_files(root)
+    try:
+        files = iter_repo_files(root)
+    except subprocess.CalledProcessError as exc:
+        message = f"git ls-files failed (exit {exc.returncode})"
+        detail = os.fsdecode(exc.stderr or b"").strip()
+        if detail:
+            message = f"{message}: {detail}"
+        print(message, file=sys.stderr)
+        return 1
 
     for path in files:
         rel = path.relative_to(root).as_posix()
@@ -120,6 +173,11 @@ def main(argv: list[str] | None = None) -> int:
         if CJK_RE.search(cleaned):
             errors.append(f"{rel}: unexpected CJK text found outside allowed README proverb")
 
+        if path.relative_to(root).parts[0] == "herdr" and herdr.WILDCARD.search(text):
+            errors.append(f"{rel}: wildcard 'shell(hc send:*)' grant not allowed")
+        if rel == "roles/tech-lead.md" and herdr.PLACEHOLDER.search(text):
+            errors.append("roles/tech-lead.md: active policy contains a placeholder")
+
         # Validate Markdown relative file links.
         if path.suffix == ".md":
             in_fence = False
@@ -143,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Validate herdr/programs.json.template JSON structure.
     programs_path = root / "herdr" / "programs.json.template"
-    if not programs_path.is_file():
+    if programs_path not in files:
         errors.append("herdr/programs.json.template: file missing")
     else:
         try:
@@ -159,22 +217,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             errors.append(f"herdr/programs.json.template: invalid JSON ({exc})")
 
-    # Verify zero wildcard hc send grants in herdr templates/config.
-    herdr_dir = root / "herdr"
-    if herdr_dir.is_dir():
-        for tpl in sorted(herdr_dir.rglob("*")):
-            if tpl.is_file():
-                content = tpl.read_text(encoding="utf-8")
-                if herdr.WILDCARD.search(content):
-                    errors.append(f"{tpl.relative_to(root).as_posix()}: wildcard 'shell(hc send:*)' grant not allowed")
-
     actual = {f.relative_to(root).as_posix() for f in files
               if f.relative_to(root).parts[0] in {"herdr", "roles", "skills", "docs"}}
     if actual != set(assets.CATALOG):
         errors.append(f"Asset catalog mismatch: {sorted(actual ^ set(assets.CATALOG))}")
-    role = root / "roles/tech-lead.md"
-    if role.is_file() and herdr.PLACEHOLDER.search(role.read_text(encoding="utf-8")):
-        errors.append("roles/tech-lead.md: active policy contains a placeholder")
     for error in errors:
         print(error, file=sys.stderr)
     print(f"HYGIENE {'FAILED' if errors else 'OK'} ({len(files)} files checked, {len(errors)} issues)")
@@ -182,8 +228,178 @@ def main(argv: list[str] | None = None) -> int:
 
 
 class HygieneTests(unittest.TestCase):
+    def setUp(self):
+        self.git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.enterContext(patch.dict(os.environ, self.git_env, clear=True))
+
+    def temp_root(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        return pathlib.Path(directory).resolve()
+
+    def git(self, root, *args):
+        # The fixtures initialize repositories without templates or hooks.
+        result = subprocess.run(
+            ["git", "-C", root, "-c", "core.hooksPath=.git/hooks", *args],
+            env=self.git_env,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def git_root(self):
+        if shutil.which("git") is None:
+            self.skipTest("Git is unavailable")
+        root = self.temp_root()
+        self.git(root, "init", "--quiet", "--template=")
+        self.git(root, "config", "core.excludesFile", "")
+        return root
+
+    def put(self, root, name, data):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
     def test_public_tree(self):
         self.assertEqual(main([]), 0)
+
+    def test_git_ignores_local_files_but_checks_untracked_leaks(self):
+        root = self.git_root()
+        template = self.put(root, "herdr/programs.json.template", b'{"programs":{"example":{"run":["echo"]}}}\n')
+        ignore = self.put(root, ".gitignore", b"local.txt\nherdr/local.template\n")
+        leak = b"/Users/" + b"example/project\n"
+        self.put(root, "local.txt", leak)
+        self.put(root, ".git/info/exclude", b"cache/\n")
+        self.put(root, "cache/binary", b"\x00")
+        self.put(root, "cache/crlf.txt", b"first line\r\n")
+        self.put(root, "herdr/local.template", b"shell(hc send:*)\n")
+        self.assertEqual(iter_repo_files(root), [ignore, template])
+
+        errors = io.StringIO()
+        with patch.object(assets, "CATALOG", {template.relative_to(root).as_posix(): "Example"}), \
+                redirect_stdout(io.StringIO()), redirect_stderr(errors):
+            self.assertEqual(main(["--root", str(root)]), 0, errors.getvalue())
+            self.assertEqual(errors.getvalue(), "")
+            self.put(root, "untracked.txt", leak)
+            self.assertEqual(main(["--root", str(root)]), 1, errors.getvalue())
+            self.assertIn("untracked.txt: macOS user home path detected", errors.getvalue())
+
+    def test_git_checks_tracked_files_even_if_ignored_and_skips_deleted_files(self):
+        root = self.git_root()
+        tracked = self.put(root, "caf\u00e9 notes.txt", b"tracked\n")
+        deleted = self.put(root, "deleted.txt", b"deleted\n")
+        self.git(root, "update-index", "--add", "--info-only", "--", tracked.name, deleted.name)
+        ignore = self.put(root, ".gitignore", b"*.txt\n")
+        deleted.unlink()
+
+        self.assertEqual(iter_repo_files(root), [ignore, tracked])
+
+    def test_git_ignores_repository_overrides(self):
+        root = self.git_root()
+        tracked = self.put(root, "tracked.txt", b"tracked\n")
+        untracked = self.put(root, "untracked.txt", b"untracked\n")
+        ignore = self.put(root, ".gitignore", b"tracked.txt\n")
+        self.git(root, "update-index", "--add", "--info-only", "--", tracked.name)
+
+        sentinel = self.git_root()
+        self.git(sentinel, "config", "core.excludesFile", "sentinel-excludes")
+        foreign = self.put(sentinel, "foreign.txt", b"foreign\n")
+        self.git(sentinel, "update-index", "--add", "--info-only", "--", foreign.name)
+        self.put(sentinel, ".git/info/exclude", b"untracked.txt\n")
+        sentinel_git = sentinel / ".git"
+        before = {path: path.read_bytes() for path in sentinel_git.rglob("*") if path.is_file()}
+        with patch.dict(os.environ, {
+            "GIT_DIR": str(sentinel_git),
+            "GIT_INDEX_FILE": str(sentinel_git / "index"),
+            "GIT_COMMON_DIR": str(sentinel_git),
+            "GIT_CONFIG": str(sentinel_git / "config"),
+        }):
+            self.assertEqual(iter_repo_files(root), [ignore, tracked, untracked])
+            self.assertTrue((self.git_root() / ".git").is_dir())
+        after = {path: path.read_bytes() for path in sentinel_git.rglob("*") if path.is_file()}
+        self.assertEqual(after, before)
+
+    def test_git_skips_cached_descendants_of_symlink_directories(self):
+        root = self.git_root()
+        tracked = self.put(root, "tree/nested/file.txt", b"tracked\n")
+        self.git(root, "update-index", "--add", "--info-only", "--", tracked.relative_to(root))
+        shutil.rmtree(root / "tree")
+        external = self.temp_root()
+        external_file = self.put(external, "nested/file.txt", b"external\n")
+        direct = root / "direct.txt"
+        try:
+            (root / "tree").symlink_to(external, target_is_directory=True)
+            direct.symlink_to(external_file)
+        except OSError as exc:
+            if isinstance(exc, PermissionError) or getattr(exc, "winerror", None) == 1314:
+                self.skipTest(f"Symlink creation is unavailable: {exc}")
+            raise
+
+        self.assertEqual(iter_repo_files(root), [direct])
+
+    def test_linked_worktree_uses_git_ignores(self):
+        root = self.git_root()
+        linked = root / "linked checkout"
+        self.git(root, "-c", "user.name=Test", "-c", "user.email=test@localhost",
+                 "commit", "--quiet", "--allow-empty", "--no-gpg-sign", "-m", "Fixture")
+        self.git(root, "worktree", "add", "--quiet", "--detach", linked)
+        self.assertTrue((linked / ".git").is_file())
+        self.put(root, ".git/info/exclude", b"local.txt\n")
+        self.put(linked, "local.txt", b"\x00")
+        untracked = self.put(linked, "untracked file.txt", b"untracked\n")
+
+        self.assertEqual(iter_repo_files(linked), [untracked])
+
+    def test_non_git_root_inside_checkout_uses_walk(self):
+        repo = self.git_root()
+        self.put(repo, ".gitignore", b"/unpacked/\n")
+        root = repo / "unpacked"
+        regular = self.put(root, "regular.txt", b"regular\n")
+        self.put(root, ".venv/local.txt", b"\x00")
+        self.put(root, "__pycache__/local.txt", b"\x00")
+        self.assertEqual(iter_repo_files(root), [regular])
+
+    def test_git_unavailable_uses_walk(self):
+        root = self.temp_root()
+        self.put(root, ".git/HEAD", b"ref: refs/heads/main\n")
+        regular = self.put(root, "regular.txt", b"regular\n")
+        self.put(root, "__pycache__/local.txt", b"\x00")
+        with patch.object(subprocess, "run", side_effect=FileNotFoundError) as run:
+            self.assertEqual(iter_repo_files(root), [regular])
+        run.assert_called_once()
+
+    def test_git_failure_does_not_walk(self):
+        if shutil.which("git") is None:
+            self.skipTest("Git is unavailable")
+        root = self.temp_root()
+        self.put(root, ".git", b"invalid gitfile\n")
+        self.put(root, "regular.txt", b"regular\n")
+        errors = io.StringIO()
+        with patch.object(os, "walk") as walk, redirect_stderr(errors):
+            with self.assertRaises(subprocess.CalledProcessError) as failure:
+                iter_repo_files(root)
+            self.assertTrue(failure.exception.stderr)
+            self.assertEqual(main(["--root", str(root)]), 1)
+        walk.assert_not_called()
+        self.assertIn(f"git ls-files failed (exit {failure.exception.returncode})", errors.getvalue())
+        self.assertIn(os.fsdecode(failure.exception.stderr).strip(), errors.getvalue())
+
+    def test_selected_assets_fail_policy_checks(self):
+        root = self.git_root()
+        self.put(root, "herdr/programs.json.template", b'{"programs":{"example":{"run":["echo"]}}}\n')
+        self.put(root, "herdr/example.template", b"shell(hc send:*)\n")
+        self.put(root, "roles/tech-lead.md", b"<EXAMPLE>\n")
+        catalog = {
+            "herdr/programs.json.template": "Programs",
+            "herdr/example.template": "Example",
+            "roles/tech-lead.md": "Tech lead",
+        }
+        errors = io.StringIO()
+        with patch.object(assets, "CATALOG", catalog), redirect_stdout(io.StringIO()), redirect_stderr(errors):
+            self.assertEqual(main(["--root", str(root)]), 1)
+        self.assertEqual(errors.getvalue().splitlines(), [
+            "herdr/example.template: wildcard 'shell(hc send:*)' grant not allowed",
+            "roles/tech-lead.md: active policy contains a placeholder",
+        ])
 
 
 if __name__ == "__main__":

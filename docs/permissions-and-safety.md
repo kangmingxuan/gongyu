@@ -104,7 +104,7 @@ Specifically:
 - **Antigravity (`agy`):** Check `agentMode`, `toolPermission`, terminal sandbox settings, `allowNonWorkspaceAccess`, and `permissions.allow` / `permissions.deny` in `~/.gemini/antigravity-cli/settings.json`. Require explicit owner opt-in before using `accept-edits` or `auto`.
 - **Claude (`claude`):** Inspect user (`~/.claude/settings.json`), project, local, and managed settings for active `sandbox` configuration (off by default; check unsandboxed-fallback behavior) and `permissions.defaultMode`, `permissions.allow`, `permissions.ask`, and `permissions.deny`. Interactive sessions omitting `--permission-mode` can default to `auto` (automated classifier review) where eligible; set a verified human-prompt `defaultMode` or pass `--permission-mode default` with explicit `ask`/`deny` rules.
 - **Copilot (`copilot`):** Inspect `~/.copilot/settings.json` (or `$COPILOT_HOME/settings.json`), managed policy, and `permissions-config.json` for `defaultPermissionMode`—specifically checking whether it is set to **`allow-all`**, `assisted`, or `autopilot`—and verify active sandbox support. Note `--mode interactive` sets agent mode, not permission mode; require a verified human-prompt permission mode unless the owner explicitly opted in.
-- **Codex (`codex`):** Inspect `<effective Codex home>/config.toml` (`sandbox_mode`, `approval_policy`) and `<effective Codex home>/rules/default.rules` (default `~/.codex/`), confirming active sandboxing and human `prompt` gates.
+- **Codex (`codex`):** Inspect `<effective Codex home>/config.toml` (`sandbox_mode`, `approval_policy`) and `<effective Codex home>/rules/default.rules` (default `~/.codex/`), confirming active sandboxing and human `prompt` gates. Verify `--no-daemon` isolation behavior on the installed Codex version; template text alone is not proof.
 
 ---
 
@@ -159,6 +159,8 @@ claude --permission-mode default --model "<claude-worker-model>" \
   --disallowedTools Agent "Bash(hc run *)" "Bash(hc exec *)" \
   "Bash(hc kill *)" "Bash(hc rm *)" "Bash(hc send --force *)"
 ```
+
+When a direct Claude worker launch uses variadic `--add-dir` and a positional prompt, put `--` after the directories and before the prompt so the prompt is not parsed as a directory.
 
 For the Claude Tech Lead, pass `--disallowedTools Agent` and use the shared settings above for shell permissions.
 

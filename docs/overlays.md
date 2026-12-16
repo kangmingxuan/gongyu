@@ -20,7 +20,7 @@ Use these optional second-level headings. Use each heading at most once.
 - **Harness Notes** for local launch behavior and permission checks.
 - **Dispatch Preferences** for how to choose, brief, and verify a worker.
 - **Herdr Templates & Delegation** for local launcher and delegation practice.
-- **Pending Upstream** for portable changes still under review.
+- **Pending Upstream** for portable changes still under review. Stage candidate rules only after consistent evidence, such as three consistent runs or one prevented wrong change. Drain candidates periodically to keep the overlay at or below 8 KiB.
 - **Owner-Approved Deviations** for each approved widening. Record the owner decision date and scope in a heading or bullet.
 
 Use third-level and deeper headings freely. Doctor ignores headings inside fenced code blocks. Strict doctor rejects unknown or repeated second-level headings and unresolved starter placeholders. Overlays above 8 KiB and Markdown tables generate warnings. Doctor lists third-level headings and bullets from Owner-Approved Deviations. It warns on visible content outside those entries.

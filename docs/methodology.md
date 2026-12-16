@@ -107,12 +107,12 @@ Parallelism increases speed or assurance only when tasks are decoupled or intent
 
 Gongyu standardizes on **`Shadow Trials`** because each run is a controlled, hypothesis-driven **qualification trial** of a candidate `(harness, route, model, effort, role)` tuple against pre-declared evaluation criteria, rather than unverified background busywork:
 
-1. Pick a verifiable medium-scope task (clear tests, factual check, review precision, or scope discipline) and write evaluation criteria before inspecting outputs.
+1. Pick a verifiable medium-scope task (clear tests, factual check, review precision, or scope discipline) and write evaluation criteria before inspecting outputs. Skip extra shadows by default when co-reviewers are already active. Reuse the primary task and evaluation criteria for the shadow, updating routing, mode, isolated paths, and the stricter shadow write or plan-only boundaries in step 3.
 2. Register the primary worker (`--mode primary`) and shadow candidate (`--mode shadow-trial`) via `gongyu ledger assign` with explicit `--effort` and `--trust-level`.
 3. Match write boundaries to the role under trial:
    - **Writing `Shadow Trial`** (candidate implementer or doc writer): runs in its **own isolated `git worktree`** with a distinct result file (`TASK-WORKER-r1.md`), edits only in-scope files inside **that isolated worktree** plus its result file to build and test its candidate change, and **never commits, pushes, merges, edits shared/global configs, or mutates live systems**.
    - **Read-only or live-ops `Shadow Trial`** (candidate reviewer, auditor, or live-ops planner): writes **only its own result file** with zero repository/config edits or live mutations (for live ops, the shadow writes an execution plan only).
-4. Score both attempts with `gongyu ledger assess` (`--true-catches`, `--false-positives`, `--rework`, `--scope-clean`). The primary worker ships by default; selectively adopt verified review findings or standalone test cases from the shadow, or adopt the shadow's verified isolated worktree **whole** only if replacing a failed primary—never splice code hunks.
+4. Compare live-ops shadow plans against verified primary actions. Score both attempts with `gongyu ledger assess` (`--true-catches`, `--false-positives`, `--rework`, `--scope-clean`). The primary worker ships by default; selectively adopt verified review findings or standalone test cases from the shadow, or adopt the shadow's verified isolated worktree **whole** only if replacing a failed primary—never splice code hunks.
 
 ---
 

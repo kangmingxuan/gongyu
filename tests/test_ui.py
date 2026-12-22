@@ -661,8 +661,8 @@ assert 'rich' not in sys.modules
         for flag in ("--expires-in", "--decision-id", "revoke"):
             self.assertIn(flag, help_for("ledger", "decide"))
         self.assertIn("--model example --effort default --trust-level trusted", assign)
-        self.assertEqual(__version__, "0.15.1")
-        self.assertIn('version = "0.15.1"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, "0.15.2")
+        self.assertIn('version = "0.15.2"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertIn("--raw", help_for("show"))
         for spelling in ("material_failure", "material-failure"):
             self.assertIn(spelling, help_for("ledger", "assess"))

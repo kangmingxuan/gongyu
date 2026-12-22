@@ -227,6 +227,10 @@ jobs:
     needs: [prepare, build, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # A tag push and a manual run for one tag must not interleave their uploads.
+    concurrency:
+      group: release-publish-${{ needs.prepare.outputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:

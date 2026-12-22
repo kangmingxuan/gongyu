@@ -23,7 +23,12 @@ jobs:
         # The package is pure Python. Hosted Apple Silicon runners are scarce, and
         # GitHub cancels a job that gets none.
         os: [ubuntu-latest, macos-26-intel, windows-latest]
-        python-version: ['3.11', '3.13']
+        # The oldest supported version and the newest release. Linux and Windows
+        # cover the oldest one.
+        python-version: ['3.11', '3.14']
+        exclude:
+          - os: macos-26-intel
+            python-version: '3.11'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -105,7 +105,8 @@ def check_text_file(path: pathlib.Path, rel: str, errors: list[str]) -> str | No
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        errors.append(f"{rel}: invalid UTF-8 ({exc})")
+        lineno = raw.count(b"\n", 0, exc.start) + 1
+        errors.append(f"{rel}:{lineno}: invalid UTF-8")
         return None
     if text and not text.endswith("\n"):
         errors.append(f"{rel}: missing trailing newline")
@@ -140,11 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         files = iter_repo_files(root)
     except subprocess.CalledProcessError as exc:
-        message = f"git ls-files failed (exit {exc.returncode})"
-        detail = os.fsdecode(exc.stderr or b"").strip()
-        if detail:
-            message = f"{message}: {detail}"
-        print(message, file=sys.stderr)
+        print(f"git ls-files failed (exit {exc.returncode})", file=sys.stderr)
         return 1
 
     for path in files:
@@ -155,28 +152,36 @@ def main(argv: list[str] | None = None) -> int:
 
         # Apply generic leak patterns, external denylist, and CJK policy to EVERY file (no self-exemption).
         for label, pat in GENERIC_LEAK_PATTERNS:
-            m = pat.search(text)
-            if m:
-                errors.append(f"{rel}: {label} detected ({m.group(0)!r})")
+            match = pat.search(text)
+            if match:
+                lineno = text.count("\n", 0, match.start()) + 1
+                errors.append(f"{rel}:{lineno}: {label} detected")
 
-        # Apply external denylist and CJK policy to EVERY file, including this checker itself.
         if extra_terms:
             low = text.lower()
             for term in extra_terms:
-                if term in low:
-                    errors.append(f"{rel}: matched external denylist term '{term}'")
+                start = low.find(term)
+                if start != -1:
+                    lineno = low.count("\n", 0, start) + 1
+                    errors.append(f"{rel}:{lineno}: external denylist term detected")
 
         cleaned = text
         if rel == "README.md":
             for phrase in ALLOWED_README_CJK_PHRASES:
                 cleaned = cleaned.replace(phrase, "")
-        if CJK_RE.search(cleaned):
-            errors.append(f"{rel}: unexpected CJK text found outside allowed README proverb")
+        match = CJK_RE.search(cleaned)
+        if match:
+            lineno = cleaned.count("\n", 0, match.start()) + 1
+            errors.append(f"{rel}:{lineno}: unexpected CJK text found outside allowed README proverb")
 
-        if path.relative_to(root).parts[0] == "herdr" and herdr.WILDCARD.search(text):
-            errors.append(f"{rel}: wildcard 'shell(hc send:*)' grant not allowed")
-        if rel == "roles/tech-lead.md" and herdr.PLACEHOLDER.search(text):
-            errors.append("roles/tech-lead.md: active policy contains a placeholder")
+        match = herdr.WILDCARD.search(text) if rel.startswith("herdr/") else None
+        if match:
+            lineno = text.count("\n", 0, match.start()) + 1
+            errors.append(f"{rel}:{lineno}: wildcard hc send grant not allowed")
+        match = herdr.PLACEHOLDER.search(text) if rel == "roles/tech-lead.md" else None
+        if match:
+            lineno = text.count("\n", 0, match.start()) + 1
+            errors.append(f"{rel}:{lineno}: active policy contains a placeholder")
 
         # Validate Markdown relative file links.
         if path.suffix == ".md":
@@ -197,25 +202,29 @@ def main(argv: list[str] | None = None) -> int:
                         continue
                     resolved = (path.parent / target_path).resolve()
                     if not resolved.exists():
-                        errors.append(f"{rel}:{lineno}: broken relative link '{target}'")
+                        errors.append(f"{rel}:{lineno}: broken relative link")
 
     # Validate herdr/programs.json.template JSON structure.
-    programs_path = root / "herdr" / "programs.json.template"
+    programs_rel = "herdr/programs.json.template"
+    programs_path = root / programs_rel
     if programs_path not in files:
-        errors.append("herdr/programs.json.template: file missing")
+        errors.append(f"{programs_rel}: file missing")
     else:
         try:
             data = json.loads(programs_path.read_text(encoding="utf-8"))
-            programs = data.get("programs")
+        except json.JSONDecodeError as exc:
+            errors.append(f"{programs_rel}:{exc.lineno}: invalid JSON")
+        except UnicodeDecodeError:
+            pass  # The text check already reported the invalid UTF-8.
+        else:
+            programs = data.get("programs") if isinstance(data, dict) else None
             if not isinstance(programs, dict) or not programs:
-                errors.append("herdr/programs.json.template: missing non-empty 'programs' object")
+                errors.append(f"{programs_rel}: missing non-empty 'programs' object")
             else:
-                for key, entry in programs.items():
+                for index, entry in enumerate(programs.values(), 1):
                     run = entry.get("run") if isinstance(entry, dict) else None
                     if not isinstance(run, list) or not run:
-                        errors.append(f"herdr/programs.json.template: entry '{key}' missing non-empty 'run' array")
-        except Exception as exc:
-            errors.append(f"herdr/programs.json.template: invalid JSON ({exc})")
+                        errors.append(f"{programs_rel}: entry {index} missing non-empty 'run' array")
 
     actual = {f.relative_to(root).as_posix() for f in files
               if f.relative_to(root).parts[0] in {"herdr", "roles", "skills", "docs"}}
@@ -281,7 +290,28 @@ class HygieneTests(unittest.TestCase):
             self.assertEqual(errors.getvalue(), "")
             self.put(root, "untracked.txt", leak)
             self.assertEqual(main(["--root", str(root)]), 1, errors.getvalue())
-            self.assertIn("untracked.txt: macOS user home path detected", errors.getvalue())
+            self.assertEqual(errors.getvalue().splitlines(), [
+                "untracked.txt:1: macOS user home path detected",
+            ])
+
+    def test_external_denylist_redacts_terms(self):
+        root = self.temp_root()
+        term = "Private" + "Fixture"
+        denylist = self.put(self.temp_root(), "denylist.txt", term.lower().encode("utf-8") + b"\n")
+        self.put(root, "notes.md", f"First line\n[Link]({term})\n".encode("utf-8"))
+        template = "herdr/programs.json.template"
+        self.put(root, template, (json.dumps({"programs": {term: {}}}) + "\n").encode("utf-8"))
+
+        errors = io.StringIO()
+        with patch.object(assets, "CATALOG", {template: "Programs"}), \
+                redirect_stdout(io.StringIO()), redirect_stderr(errors):
+            self.assertEqual(main(["--root", str(root), "--denylist", str(denylist)]), 1)
+        self.assertEqual(errors.getvalue().splitlines(), [
+            f"{template}:1: external denylist term detected",
+            "notes.md:2: external denylist term detected",
+            "notes.md:2: broken relative link",
+            f"{template}: entry 1 missing non-empty 'run' array",
+        ])
 
     def test_git_checks_tracked_files_even_if_ignored_and_skips_deleted_files(self):
         root = self.git_root()
@@ -380,8 +410,9 @@ class HygieneTests(unittest.TestCase):
             self.assertTrue(failure.exception.stderr)
             self.assertEqual(main(["--root", str(root)]), 1)
         walk.assert_not_called()
-        self.assertIn(f"git ls-files failed (exit {failure.exception.returncode})", errors.getvalue())
-        self.assertIn(os.fsdecode(failure.exception.stderr).strip(), errors.getvalue())
+        self.assertEqual(errors.getvalue().splitlines(), [
+            f"git ls-files failed (exit {failure.exception.returncode})",
+        ])
 
     def test_selected_assets_fail_policy_checks(self):
         root = self.git_root()
@@ -397,8 +428,8 @@ class HygieneTests(unittest.TestCase):
         with patch.object(assets, "CATALOG", catalog), redirect_stdout(io.StringIO()), redirect_stderr(errors):
             self.assertEqual(main(["--root", str(root)]), 1)
         self.assertEqual(errors.getvalue().splitlines(), [
-            "herdr/example.template: wildcard 'shell(hc send:*)' grant not allowed",
-            "roles/tech-lead.md: active policy contains a placeholder",
+            "herdr/example.template:1: wildcard hc send grant not allowed",
+            "roles/tech-lead.md:1: active policy contains a placeholder",
         ])
 
 

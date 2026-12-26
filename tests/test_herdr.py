@@ -1,14 +1,33 @@
+import io
 import json
 import os
+import shlex
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
-from gongyu import herdr, paths
+from gongyu import assets, harnesses, herdr, paths
+from gongyu.cli import main
+
+
+def starter(name):
+    return herdr.PLACEHOLDER.sub("example", assets.read(f"herdr/templates/{name}.md.template").decode())
+
+
+CLAUDE = harnesses.REGISTRY["claude"].worker_guard_argv
+EXCLUSION, *DENIES = harnesses.REGISTRY["copilot"].worker_guard_argv
+CLAUDE_GUARDS = shlex.join(CLAUDE)
+COPILOT_GUARDS = f"{EXCLUSION} --model x {shlex.join(DENIES)}"
+
+
+def template(command):
+    return f"---\nname: custom\ncommand: {json.dumps(command)}\n---\n"
 
 
 class HerdrTests(HostCase):
     def setUp(self):
         super().setUp()
+        self.core = self.home / ("AppData/Roaming/herdr-core" if os.name == "nt" else ".config/herdr-core")
         self.which.side_effect = lambda name: name if name in ("codex", *herdr.TOOLS) else None
 
     def test_preview_carries_auto_selection_into_apply(self):
@@ -57,6 +76,152 @@ class HerdrTests(HostCase):
             self.call("doctor", "--strict")
             self.call("uninstall")
 
+    def test_filled_starters_and_unrelated_commands(self):
+        core = self.root / "core"
+        args = ("--herdr-core-home", core)
+        empty = {"issues": [], "warnings": []}
+        self.assertEqual(self.call("doctor", *args)["herdr"], empty)
+        for name in harnesses.REGISTRY:
+            self.put(core / f"templates/{name}.md", starter(name).replace("\n", "\r\n"))
+        self.put(core / "templates/claude-example.md", template("example --model custom").replace("custom", "claude"))
+        self.put(core / "templates/other.md", template("codex -p tech-lead --model $MODEL"))
+        self.put(core / "templates/custom.md", template("custom --config $CONFIG"))
+        self.put(".config/herdr-app/programs.json", json.dumps({"programs": {"lead": {"run": ["claude"]}}}))
+        with patch("subprocess.Popen", side_effect=AssertionError("unexpected subprocess")):
+            self.assertEqual(self.call("doctor", *args)["herdr"], empty)
+
+    def test_each_required_guard_is_checked(self):
+        for name in ("claude", "copilot"):
+            argv = shlex.split(herdr.parse_herdr_template_frontmatter(starter(name))["command"])
+            for guard in harnesses.REGISTRY[name].worker_guard_argv:
+                values = guard.split("=", 1)[1].split(",") if guard.startswith("--excluded-tools=") else [guard]
+                for value in values:
+                    with self.subTest(name=name, value=value):
+                        changed = argv.copy()
+                        if guard == value:
+                            changed.remove(guard)
+                        else:
+                            changed[changed.index(guard)] = guard.replace(value, "extra")
+                        with self.assertRaises(ValueError) as caught:
+                            herdr.check_template(template(shlex.join(changed)) + starter(name))
+                        self.assertIn(value.removeprefix("--deny-tool="), str(caught.exception))
+
+    def test_canonical_guards_match_literal_tokens(self):
+        for command in (rf'"C:\Program Files\Claude.EXE" {CLAUDE_GUARDS}', f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
+                        rf"C:\Tools\copilot.bat {COPILOT_GUARDS}", f"VAR=1 copilot.com {COPILOT_GUARDS}",
+                        f"claude --agent tech-lead {CLAUDE_GUARDS} -- prompt", f"claude -p {CLAUDE_GUARDS}",
+                        f'claude --model "$MODEL" {CLAUDE_GUARDS}', f"copilot {COPILOT_GUARDS} {EXCLUSION}",
+                        f"copilot {EXCLUSION} --model=x {shlex.join(reversed(DENIES))}"):
+            with self.subTest(command=command):
+                self.assertIsNone(herdr.check_template(template(command)))
+                scalar = "'" + command.replace("'", "''") + "'"
+                self.assertIsNone(herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n"))
+
+    def test_canonical_check_does_not_infer_other_option_arities(self):
+        # Exact guard tokens can double as option values. Doctor cannot prove how a CLI binds them.
+        for command in (f"copilot -i {COPILOT_GUARDS}", f"copilot {EXCLUSION} --model x -n {shlex.join(DENIES)}",
+                        f"claude --settings {CLAUDE_GUARDS}", f"claude -n {CLAUDE_GUARDS}"):
+            with self.subTest(command=command):
+                self.assertIsNone(herdr.check_template(template(command)))
+
+    def test_literal_text_and_home_paths_do_not_hide_omissions(self):
+        for option in ('--append-system-prompt "Stay in scope!"', '--append-system-prompt "100% coverage"',
+                       '--debug="!hooks"', '--add-dir ~/runs', r'--add-dir ~\runs'):
+            with self.subTest(option=option):
+                command = f"claude --model x {option}"
+                with self.assertRaisesRegex(ValueError, "--disallowedTools"):
+                    herdr.check_template(template(command))
+                self.assertIsNone(herdr.check_template(template(f"{command} {CLAUDE_GUARDS}")))
+
+    def test_definite_omissions_and_misplaced_exclusion_block(self):
+        for command, missing in (
+            (f"claude --prompt {shlex.quote(CLAUDE_GUARDS)}", "--disallowedTools"),
+            (f"claude -- {CLAUDE_GUARDS}", "--disallowedTools"),
+            ('claude --model "$MODEL"', "--disallowedTools"),
+            (f"copilot -- {COPILOT_GUARDS}", "--excluded-tools"),
+            (f"copilot --model first {COPILOT_GUARDS}", "before --model"),
+            (f"copilot --model=first {COPILOT_GUARDS}", "before --model"),
+            (f"copilot --prompt --model {COPILOT_GUARDS}", "before --model"),
+            ("copilot " + COPILOT_GUARDS.replace("hc run:*", "hc run *"), "shell(hc run:*)"),
+        ):
+            with self.subTest(command=command):
+                with self.assertRaises(ValueError) as caught:
+                    herdr.check_template(template(command))
+                self.assertIn(missing, str(caught.exception))
+
+    def test_noncanonical_guards_recommend_the_starter_form(self):
+        rules = shlex.join(CLAUDE[1:])
+        variadic = shlex.join(arg.split("=", 1)[1] for arg in DENIES)
+        for command in (
+            f"claude --disallowedTools=Extra {rules}", f"claude --disallowed-tools=Extra {rules}",
+            "claude --disallowedTools " + shlex.quote(",".join(CLAUDE[1:])),
+            "claude --disallowedTools " + shlex.join(reversed(CLAUDE[1:])),
+            "claude --model Agent --disallowed-tools " + shlex.join(CLAUDE[2:]),
+            f"copilot --excluded-tools task run_dynamic_workflow dynamic_workflows_manage --model x {shlex.join(DENIES)}",
+            f"copilot {EXCLUSION} --model x --deny-tool {variadic}",
+            "copilot " + COPILOT_GUARDS.replace("--deny-tool=", "--allow-tool=", 1),
+            "copilot " + COPILOT_GUARDS.replace("--excluded-tools=", "--excluded-tools=extra,"),
+        ):
+            with self.subTest(command=command):
+                self.assertIn("starter form", herdr.check_template(template(command)) or "")
+
+    def test_known_wrappers_warn_only_for_guarded_harness_tokens(self):
+        for prefix in ("env VAR=1", "nohup", "timeout 600", "nice -n 10", "caffeinate -i", "arch -arm64",
+                       "direnv exec .", "uv run", "bunx --bun", "pnpx", "npx", "wsl -d Ubuntu", "start",
+                       "sh -c", "bash -c", "zsh -c", "pwsh -c", "cmd /c", "mise exec --"):
+            with self.subTest(prefix=prefix):
+                for target in ("claude", "copilot", r"C:\Tools\CLAUDE.ps1"):
+                    self.assertIn("wrapper", herdr.check_template(template(f"{prefix} {target}")) or "")
+                for target in ("codex", "other", "claude-helper"):
+                    self.assertIsNone(herdr.check_template(template(f"{prefix} {target}")))
+
+    def test_missing_guards_block_only_active_runtime_before_writes(self):
+        for exe in (r"C:\Tools\COPILOT.exe", '"/opt/bin/claude"', r'"C:\Program Files\claude.cmd"',
+                    r"C:\Tools\npm\claude.ps1", "C:claude.exe", "C:copilot.PS1", "~/bin/claude"):
+            with self.subTest(exe=exe):
+                self.put(self.core / "templates/custom.md", template(f"{exe} --model private-value"))
+                for flags in ((), ("--strict",)):
+                    report = self.call("doctor", *flags, code=1)
+                    self.assertEqual(report["summary"]["state"], "needs-attention")
+                    issue, = report["herdr"]["issues"]
+                    self.assertIn("custom.md", issue)
+                    self.assertNotIn("private-value", issue)
+                    self.assertIn(issue, self.call("apply", code=1)["issues"])
+                self.assertIsNone(self.call("doctor", "--runtime", "none")["herdr"])
+                self.call("apply", "--runtime", "none", "--dry-run")
+                self.assertFalse((self.home / ".agents").exists())
+
+    def test_unverifiable_commands_warn_without_changing_convergence(self):
+        commands = ("claude && other", "copilot | other", "claude > file", "$BIN --model x",
+                    "claude $(other)", "claude *.txt", "claude %MODEL%", "sh -c 'claude'",
+                    "claude # --disallowedTools Agent", "echo starting && claude",
+                    "claude 'unfinished", "copilot\n--model example",
+                    f"claude {CLAUDE_GUARDS} -- prompt && claude --model x",
+                    f"copilot {COPILOT_GUARDS} -- prompt | sh", f"claude {CLAUDE_GUARDS} -- 'unterminated",
+                    f'claude {CLAUDE_GUARDS} -- "$(other)"', "codex --no-daemon && claude --model x",
+                    "agy --model x; copilot --model x", "kimi --yolo 'unterminated", "kimi | sh",
+                    'codex "$(other)"', "agy `other`", "claude --disallowedTools=Extra " + shlex.join(CLAUDE[1:]))
+        for index, command in enumerate(commands):
+            self.put(self.core / f"templates/worker-{index}.md", template(command + " private-value"))
+        self.put(self.core / "templates/block.md", "---\nname: example\ncommand: >-\n  claude\n  --model example\n---\n")
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        with patch("subprocess.Popen", side_effect=AssertionError("unexpected subprocess")):
+            self.call("apply")
+            self.set_lead()
+            report = self.call("doctor", "--strict")
+            self.call("apply", "--check")
+            self.assertEqual(report["summary"]["state"], "converged")
+            self.assertEqual(report["schema_version"], 3)
+            self.assertEqual(report["herdr"]["issues"], [])
+            warnings = report["herdr"]["warnings"]
+            self.assertEqual(len(warnings), len(commands) + 1)
+            self.assertNotIn("private-value", str(warnings))
+            self.assertIsNone(self.call("doctor", "--runtime", "none")["herdr"])
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["doctor", "--home", str(self.home), "--color=never"]), 0)
+            self.assertIn("Warning:", out.getvalue())
+            self.assertIn("worker-0.md", out.getvalue())
+
     def test_switch_to_herdr_only_installs_and_links_bundled_skills(self):
         self.which.side_effect = lambda name: name
         self.call("apply", "--runtime", "none", "--harnesses", "codex")
@@ -104,12 +269,11 @@ class HerdrTests(HostCase):
     def test_owner_configuration_and_templates_can_be_linked(self):
         if os.name == "nt" and not paths.can_create_symlinks():
             self.skipTest("Host cannot create symlinks")
-        core = self.home / ("AppData/Roaming/herdr-core" if os.name == "nt" else ".config/herdr-core")
         app = self.home / ".config/herdr-app"
         real = self.root / "dotfiles"
         real.mkdir()
-        core.parent.mkdir(parents=True, exist_ok=True)
-        core.symlink_to(real, target_is_directory=True)
+        self.core.parent.mkdir(parents=True, exist_ok=True)
+        self.core.symlink_to(real, target_is_directory=True)
         app.mkdir(parents=True)
         settings = self.put(real / "owner.json", "{}")
         (app / "settings.json").symlink_to(settings)
@@ -120,6 +284,8 @@ class HerdrTests(HostCase):
         self.call("apply")
         self.set_lead()
         self.call("doctor", "--strict")
+        template.write_text("---\nname: worker\ncommand: claude\n---\n", encoding="utf-8")
+        self.assertIn("worker.md", str(self.call("doctor", "--strict", code=1)["herdr"]["issues"]))
         template.write_bytes(b"not a template\n")
         self.assertIn("frontmatter", str(self.call("apply", code=1)["issues"]))
         template.unlink()

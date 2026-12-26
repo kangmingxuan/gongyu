@@ -453,7 +453,7 @@ def diagnose(homes, scope, probe=False):
         "runtime_session": {"in_herdr_session": bool(terminal), "terminal_id": terminal},
         "ledger": history,
         "shadows": plan.shadows,
-        "herdr": {"issues": plan.herdr_issues} if scope.runtime == "herdr" else None,
+        "herdr": {"issues": plan.herdr_issues, "warnings": plan.herdr_warnings} if scope.runtime == "herdr" else None,
         "issues": plan.issues,
         "summary": {"state": state, "converged": state == "converged"},
     }

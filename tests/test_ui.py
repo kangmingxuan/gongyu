@@ -462,6 +462,20 @@ assert 'rich' not in sys.modules
             raw = self.output("ledger", "matrix", "--home", self.home, stream=io.StringIO())
             self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
 
+    def test_worker_note_management_receipts(self):
+        def note(operation, *flags):
+            return self.output("ledger", "note", operation, "--home", self.home, "--color=never", *flags)
+
+        self.assertIn("No worker notes.", note("list"))
+        target = ("--harness", "codex", "--model", "example")
+        saved = note("set", *target, "--note", "Check the diff")
+        self.assertIn("Saved note (codex / example).", saved)
+        self.assertIn("Unknown model 'example' for codex.", saved)
+        self.assertNotIn("Did you mean", saved)
+        self.assertIn("Note (codex / example): Check the diff", note("list"))
+        self.assertIn("Cleared note (codex / example).", note("clear", *target))
+        self.assertIn("No note found (codex / example).", note("clear", *target))
+
     def test_worker_note_receipts_and_legacy_code_pages(self):
         assign = ["ledger", "assign", "--home", str(self.home), "--task-id", "task", "--attempt-id", "attempt",
                   "--role", "code-review", "--harness", "codex", "--model", "example.1", "--effort", "default",

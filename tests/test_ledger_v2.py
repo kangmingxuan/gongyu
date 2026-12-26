@@ -2,6 +2,7 @@ import io
 import sqlite3
 import subprocess
 from contextlib import closing, redirect_stderr, redirect_stdout
+from hashlib import sha256
 from unittest.mock import Mock, patch
 
 from gongyu import harnesses, ledger
@@ -241,12 +242,22 @@ class LedgerV2Tests(HostCase):
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("DROP TABLE IF EXISTS worker_notes")
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
-        before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.local.iterdir()}
+
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, sha256(p.read_bytes()).hexdigest() if p.is_file() else None)
+                    for p in self.home.rglob("*")}
+
+        before = snapshot()
         self.assertEqual(self.call("ledger", "open")["assignments"][0]["notes"], [])
         self.assertEqual(self.call("ledger", "note", "list")["notes"], [])
         self.call("ledger", "matrix")
         self.call("config", "show")
-        self.assertEqual({p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.local.iterdir()}, before)
+        self.assertEqual(snapshot(), before)
+        scope = ("--harnesses", "codex", "--runtime", "none")
+        self.assertTrue(self.call("doctor", *scope)["ledger"]["valid"])
+        self.assertEqual(snapshot(), before)
+        self.call("apply", "--dry-run", *scope)
+        self.assertEqual(snapshot(), before)
 
         self.call("config", "route", "--harness", "codex", "--route", "edge")
         with ledger.read_database(self.db_path) as db:
@@ -255,11 +266,27 @@ class LedgerV2Tests(HostCase):
         note = self.call("ledger", "note", "set", "--harness", "codex", "--note", "Check test output")["note"]
         self.assertEqual(self.call("ledger", "open")["assignments"][0]["notes"], [note])
 
+    def test_apply_upgrades_worker_notes_on_existing_v2_database(self):
+        scope = ("--harnesses", "codex", "--runtime", "none")
+        self.call("apply", *scope)
+        self.assign("before-upgrade")
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("DROP TABLE worker_notes")
+
+        self.call("apply", *scope)
+
+        with ledger.read_database(self.db_path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM worker_notes").fetchone()[0], 0)
+        opened = self.call("ledger", "open")["assignments"]
+        self.assertEqual([(row["attempt_id"], row["notes"]) for row in opened], [("before-upgrade", [])])
+
     def test_worker_note_input_validation_and_unknown_model_hint(self):
         set_note = ("ledger", "note", "set", "--harness", "codex")
         for value, extra, message in (
             ("password=fixture-sensitive", (), "Remove the credential from --note"),
             ("x" * 501, (), "500"),
+            ("Check\x00tests", (), "--note must be text without NUL characters"),
             (" ", (), "--note must contain text"),
             ("Check tests", ("--model", ""), "--model must contain text"),
             ("Check tests", ("--model", " "), "--model must contain text"),
@@ -459,6 +486,21 @@ class LedgerV2Tests(HostCase):
             self.assertEqual(db.execute("SELECT count(*) FROM assessments WHERE event_id=?", (score,)).fetchone(), (1,))
         self.assign("new")
         self.assertGreater(self.call("ledger", "log")["assignments"][0]["event_id"], before)
+
+    def test_remove_agent_on_existing_v2_database_without_worker_notes(self):
+        self.assign("one")
+        score = self.assess("one")["assessment_id"]
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("DROP TABLE worker_notes")
+
+        removed = self.remove("--actor", "owner")
+
+        with ledger.read_database(self.db_path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM worker_notes").fetchone()[0], 0)
+        with closing(sqlite3.connect(removed["archive"])) as archive:
+            self.assertFalse(ledger.has_worker_notes(archive))
+            self.assertEqual(archive.execute("SELECT COUNT(*) FROM assessments WHERE event_id=?", (score,)).fetchone()[0], 1)
 
     def test_removal_lists_surviving_evidence(self):
         self.assign("one")

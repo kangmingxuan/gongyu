@@ -12,7 +12,10 @@ TOOLS = ("hc", "herdr-app")
 PLACEHOLDER = re.compile(r"<(?!(?i:br\s*/?>|(?:https?|mailto):))[A-Za-z][A-Za-z0-9 _./:-]*>")
 WILDCARD = re.compile(r"shell\(\s*hc\s+send\s*:\s*\*\s*\)", re.I)
 BLOCK_COMMAND = re.compile(r"[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+#.*)?")
-WRAPPERS = {"sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh", "env", "sudo", "npx", "mise"}
+WINDOWS_VARIABLE = re.compile(r"%[^%\s]+%")
+# Common shell, environment, process, and package launchers. Do not interpret their arguments.
+WRAPPERS = {"sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh", "env", "sudo", "mise", "direnv",
+            "nohup", "timeout", "nice", "caffeinate", "arch", "uv", "bunx", "pnpx", "npx", "wsl", "start"}
 
 
 def parse_herdr_template_frontmatter(text: str) -> dict[str, str] | None:
@@ -111,7 +114,7 @@ def check_fields(values):
 
 
 def command_words(command):
-    """Yield literal arguments or None for expansions. Keep Windows path separators."""
+    """Keep Windows separators. Mark globs and Windows variable references with None."""
     if "\n" in command or "\r" in command:
         raise ValueError("multiline command")
     word = []
@@ -137,8 +140,10 @@ def command_words(command):
             i += 1
         elif not quote and (ch in "|&;<>()" or (ch == "#" and not word)):
             raise ValueError("shell operator or comment")
+        elif quote != "'" and (ch == "`" or command.startswith("$(", i - 1)):
+            raise ValueError("command substitution")
         else:
-            if (not quote and ch in "*?[]{}~") or (quote != "'" and ch in "$%!`"):
+            if (not quote and ch in "*?[]{}") or (quote != "'" and WINDOWS_VARIABLE.match(command, i - 1)):
                 dynamic = True
             word.append(ch)
     if quote:
@@ -148,82 +153,60 @@ def command_words(command):
 
 
 def executable_name(token):
-    return re.sub(r"\.(exe|cmd|bat|com)$", "", re.split(r"[/\\]", token)[-1].lower())
+    basename = re.split(r"[/\\]", token)[-1].lower()
+    return re.sub(r"^[a-z]:|\.(exe|cmd|bat|com|ps1)$", "", basename)
 
 
 def worker_command(command):
     words = command_words(command)
     executable = next((word for word in words if not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word or "")), None)
-    if not executable:
+    # Scan even prompt text and unguarded harnesses for shell syntax before selecting options.
+    args = tuple(words)
+    if not executable or "$" in executable:
         raise ValueError("unknown executable or expansion")
     name = executable_name(executable)
-    harness = harnesses.REGISTRY.get(name)
-    if harness is None:
-        if name in WRAPPERS:
-            raise ValueError("wrapper command")
-        candidate = True
-        for word in words:
-            if candidate and word and executable_name(word) in harnesses.REGISTRY:
+    if name in WRAPPERS:
+        for word in args:
+            target = harnesses.REGISTRY.get(executable_name(word or ""))
+            if target and target.worker_guard_argv:
                 raise ValueError("wrapper command")
-            candidate = word == "--"
-        return None, []
-    if not harness.worker_guard_argv:
-        return None, []
-    args = []
-    for word in words:
-        if word == "--":
-            break
-        if word is None:
-            raise ValueError("shell expansion")
-        args.append(word)
+    harness = harnesses.REGISTRY.get(name)
+    if not harness or not harness.worker_guard_argv:
+        return None, ()
+    if "--" in args:
+        args = args[:args.index("--")]
+    if None in args:
+        raise ValueError("shell expansion")
     return harness, args
 
 
-def check_worker_guards(harness, args):
+def check_worker_guards(harness, args, command):
+    """Recognize starter tokens without interpreting unrelated harness options."""
     required = harness.worker_guard_argv
-    disallowed = set()
-    excluded = set()
-    denied = set()
-    late_exclusion = False
-    model = next((i for i, arg in enumerate(args) if arg.partition("=")[0] == "--model"), len(args))
-    options = enumerate(args)
-    collecting = False
-    for index, arg in options:
-        if collecting and not arg.startswith("-"):
-            disallowed.add(arg)
-            continue
-        flag, equals, value = arg.partition("=")
-        collecting = flag in ("--disallowedTools", "--disallowed-tools")
-        if collecting:
-            if equals:
-                disallowed.add(value)
-        elif flag in ("--excluded-tools", "--deny-tool"):
-            if not equals:
-                _, value = next(options, (None, ""))
-            if flag == "--deny-tool":
-                denied.add(value)
-            elif index < model:
-                excluded.update(value.split(","))
-            else:
-                late_exclusion = True
-        elif flag in ("--model", "--effort", "--permission-mode", "--reasoning-effort", "--mode",
-                      "--agent", "--prompt", "-p", "--allow-tool", "--add-dir", "--system-prompt",
-                      "--append-system-prompt"):
-            if not equals:
-                next(options, None)  # A flag used as another option's value is not a guard.
-
     if harness.key == "claude":
-        flag, *rules = required
-        for rule in rules:
-            if rule not in disallowed:
-                raise ValueError(f"missing worker launch guard: {flag} {rule}")
+        if any(args[i:i + len(required)] == required for i in range(len(args))):
+            return
+        flags = (required[0], "--disallowed-tools")
+        items = required[1:]
     elif harness.key == "copilot":
-        exclusion, *rules = required
-        if late_exclusion or not excluded.issuperset(exclusion.split("=", 1)[1].split(",")):
-            raise ValueError(f"required worker launch guard before --model: {exclusion}")
-        for rule in rules:
-            if rule.split("=", 1)[1] not in denied:
-                raise ValueError(f"missing worker launch guard: {rule}")
+        exclusion, *denies = required
+        model = next((i for i, arg in enumerate(args) if arg.partition("=")[0] == "--model"), len(args))
+        if exclusion in args:
+            if args.index(exclusion) > model:
+                raise ValueError(f"required worker launch guard before --model: {exclusion}")
+            if all(deny in args for deny in denies):
+                return
+        flag, _, tools = exclusion.partition("=")
+        flags = (flag, denies[0].partition("=")[0])
+        items = tools.split(",") + [deny.partition("=")[2] for deny in denies]
+    else:
+        return "Cannot verify worker launch guards for this harness."
+    if not any(arg.partition("=")[0] in flags for arg in args):
+        raise ValueError(f"missing worker launch guard: {flags[0]}")
+    for item in items:
+        if item not in command:
+            raise ValueError(f"missing worker launch guard: {item}")
+    return "Cannot verify nonstandard worker launch guards. Use the starter form."
 
 
 def check_template(text):
@@ -240,7 +223,7 @@ def check_template(text):
     except ValueError as exc:
         return f"Cannot verify worker launch guards ({exc})."
     if harness:
-        check_worker_guards(harness, args)
+        return check_worker_guards(harness, args, fields["command"])
 
 
 def check_programs(text):

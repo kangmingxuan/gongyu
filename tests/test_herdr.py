@@ -14,6 +14,12 @@ def starter(name):
     return herdr.PLACEHOLDER.sub("example", assets.read(f"herdr/templates/{name}.md.template").decode())
 
 
+CLAUDE = harnesses.REGISTRY["claude"].worker_guard_argv
+EXCLUSION, *DENIES = harnesses.REGISTRY["copilot"].worker_guard_argv
+CLAUDE_GUARDS = shlex.join(CLAUDE)
+COPILOT_GUARDS = f"{EXCLUSION} --model x {shlex.join(DENIES)}"
+
+
 def template(command):
     return f"---\nname: custom\ncommand: {json.dumps(command)}\n---\n"
 
@@ -98,47 +104,80 @@ class HerdrTests(HostCase):
                             changed[changed.index(guard)] = guard.replace(value, "extra")
                         with self.assertRaises(ValueError) as caught:
                             herdr.check_template(template(shlex.join(changed)) + starter(name))
-                        self.assertIn(value, str(caught.exception))
+                        self.assertIn(value.removeprefix("--deny-tool="), str(caught.exception))
 
-    def test_guard_quoting_paths_and_supersets(self):
-        _, *rules = harnesses.REGISTRY["claude"].worker_guard_argv
-        claude = "--disallowed-tools=Extra " + shlex.join(list(reversed(rules)))
-        _, *denies = harnesses.REGISTRY["copilot"].worker_guard_argv
-        copilot = ("--excluded-tools extra,dynamic_workflows_manage,task,run_dynamic_workflow --model=example "
-                   "--deny-tool extra " + " ".join(f'--deny-tool "{arg.split("=", 1)[1]}"' for arg in reversed(denies)))
-        for command in (rf'"C:\Program Files\Claude.EXE" {claude}', f"/opt/bin/claude.cmd {claude}",
-                        rf"C:\Tools\copilot.bat {copilot}", f"VAR=1 copilot.com {copilot}",
-                        f"claude --agent tech-lead {claude} -- prompt"):
+    def test_canonical_guards_match_literal_tokens(self):
+        for command in (rf'"C:\Program Files\Claude.EXE" {CLAUDE_GUARDS}', f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
+                        rf"C:\Tools\copilot.bat {COPILOT_GUARDS}", f"VAR=1 copilot.com {COPILOT_GUARDS}",
+                        f"claude --agent tech-lead {CLAUDE_GUARDS} -- prompt", f"claude -p {CLAUDE_GUARDS}",
+                        f'claude --model "$MODEL" {CLAUDE_GUARDS}', f"copilot {COPILOT_GUARDS} {EXCLUSION}",
+                        f"copilot {EXCLUSION} --model=x {shlex.join(reversed(DENIES))}"):
             with self.subTest(command=command):
                 self.assertIsNone(herdr.check_template(template(command)))
                 scalar = "'" + command.replace("'", "''") + "'"
                 self.assertIsNone(herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n"))
 
-    def test_misplaced_guards_and_decoys(self):
-        claude = herdr.parse_herdr_template_frontmatter(starter("claude"))["command"]
-        copilot = herdr.parse_herdr_template_frontmatter(starter("copilot"))["command"]
-        exclusion = harnesses.COPILOT_AGENT_EXCLUSION
+    def test_canonical_check_does_not_infer_other_option_arities(self):
+        # Exact guard tokens can double as option values. Doctor cannot prove how a CLI binds them.
+        for command in (f"copilot -i {COPILOT_GUARDS}", f"copilot {EXCLUSION} --model x -n {shlex.join(DENIES)}",
+                        f"claude --settings {CLAUDE_GUARDS}", f"claude -n {CLAUDE_GUARDS}"):
+            with self.subTest(command=command):
+                self.assertIsNone(herdr.check_template(template(command)))
+
+    def test_literal_text_and_home_paths_do_not_hide_omissions(self):
+        for option in ('--append-system-prompt "Stay in scope!"', '--append-system-prompt "100% coverage"',
+                       '--debug="!hooks"', '--add-dir ~/runs', r'--add-dir ~\runs'):
+            with self.subTest(option=option):
+                command = f"claude --model x {option}"
+                with self.assertRaisesRegex(ValueError, "--disallowedTools"):
+                    herdr.check_template(template(command))
+                self.assertIsNone(herdr.check_template(template(f"{command} {CLAUDE_GUARDS}")))
+
+    def test_definite_omissions_and_misplaced_exclusion_block(self):
         for command, missing in (
-            (claude.replace(" Agent ", " ").replace("--model example", "--model Agent"), "Agent"),
-            (claude.replace("--disallowedTools", "-- --disallowedTools"), "--disallowedTools"),
-            (claude.replace("--disallowedTools", "--model '--disallowedTools'"), "--disallowedTools"),
-            (claude.replace("--disallowedTools", "--append-system-prompt '--disallowedTools'"), "--disallowedTools"),
-            (copilot.replace(exclusion, "--model=first " + exclusion), "before --model"),
-            (copilot.replace(exclusion, "--model first " + exclusion), "before --model"),
-            (copilot.replace(exclusion, "--deny-tool --model first " + exclusion), "before --model"),
-            (copilot + " --excluded-tools=extra", "before --model"),
-            (copilot.replace("hc run:*", "hc run *"), "shell(hc run:*)"),
-            (copilot.replace("--deny-tool=", "--allow-tool=", 1), "shell(hc run:*)"),
-            (copilot.replace("--deny-tool=", "-- --deny-tool=", 1), "shell(hc run:*)"),
-            (copilot.replace("--deny-tool=", "--prompt --deny-tool=", 1), "shell(hc run:*)"),
+            (f"claude --prompt {shlex.quote(CLAUDE_GUARDS)}", "--disallowedTools"),
+            (f"claude -- {CLAUDE_GUARDS}", "--disallowedTools"),
+            ('claude --model "$MODEL"', "--disallowedTools"),
+            (f"copilot -- {COPILOT_GUARDS}", "--excluded-tools"),
+            (f"copilot --model first {COPILOT_GUARDS}", "before --model"),
+            (f"copilot --model=first {COPILOT_GUARDS}", "before --model"),
+            (f"copilot --prompt --model {COPILOT_GUARDS}", "before --model"),
+            ("copilot " + COPILOT_GUARDS.replace("hc run:*", "hc run *"), "shell(hc run:*)"),
         ):
             with self.subTest(command=command):
                 with self.assertRaises(ValueError) as caught:
                     herdr.check_template(template(command))
                 self.assertIn(missing, str(caught.exception))
 
+    def test_noncanonical_guards_recommend_the_starter_form(self):
+        rules = shlex.join(CLAUDE[1:])
+        variadic = shlex.join(arg.split("=", 1)[1] for arg in DENIES)
+        for command in (
+            f"claude --disallowedTools=Extra {rules}", f"claude --disallowed-tools=Extra {rules}",
+            "claude --disallowedTools " + shlex.quote(",".join(CLAUDE[1:])),
+            "claude --disallowedTools " + shlex.join(reversed(CLAUDE[1:])),
+            "claude --model Agent --disallowed-tools " + shlex.join(CLAUDE[2:]),
+            f"copilot --excluded-tools task run_dynamic_workflow dynamic_workflows_manage --model x {shlex.join(DENIES)}",
+            f"copilot {EXCLUSION} --model x --deny-tool {variadic}",
+            "copilot " + COPILOT_GUARDS.replace("--deny-tool=", "--allow-tool=", 1),
+            "copilot " + COPILOT_GUARDS.replace("--excluded-tools=", "--excluded-tools=extra,"),
+        ):
+            with self.subTest(command=command):
+                self.assertIn("starter form", herdr.check_template(template(command)) or "")
+
+    def test_known_wrappers_warn_only_for_guarded_harness_tokens(self):
+        for prefix in ("env VAR=1", "nohup", "timeout 600", "nice -n 10", "caffeinate -i", "arch -arm64",
+                       "direnv exec .", "uv run", "bunx --bun", "pnpx", "npx", "wsl -d Ubuntu", "start",
+                       "sh -c", "bash -c", "zsh -c", "pwsh -c", "cmd /c", "mise exec --"):
+            with self.subTest(prefix=prefix):
+                for target in ("claude", "copilot", r"C:\Tools\CLAUDE.ps1"):
+                    self.assertIn("wrapper", herdr.check_template(template(f"{prefix} {target}")) or "")
+                for target in ("codex", "other", "claude-helper"):
+                    self.assertIsNone(herdr.check_template(template(f"{prefix} {target}")))
+
     def test_missing_guards_block_only_active_runtime_before_writes(self):
-        for exe in (r"C:\Tools\COPILOT.exe", '"/opt/bin/claude"', r'"C:\Program Files\claude.cmd"'):
+        for exe in (r"C:\Tools\COPILOT.exe", '"/opt/bin/claude"', r'"C:\Program Files\claude.cmd"',
+                    r"C:\Tools\npm\claude.ps1", "C:claude.exe", "C:copilot.PS1", "~/bin/claude"):
             with self.subTest(exe=exe):
                 self.put(self.core / "templates/custom.md", template(f"{exe} --model private-value"))
                 for flags in ((), ("--strict",)):
@@ -153,11 +192,15 @@ class HerdrTests(HostCase):
                 self.assertFalse((self.home / ".agents").exists())
 
     def test_unverifiable_commands_warn_without_changing_convergence(self):
-        commands = ("claude && other", "copilot | other", "claude > file", 'claude "$MODEL"', "$BIN --model x",
-                    "claude $(other)", "claude *.txt", "claude %MODEL%", "sh -c 'claude'", "wrapper copilot",
-                    "env VAR=1 claude", "mise exec -- claude", "claude # --disallowedTools Agent",
-                    "echo starting && claude", "wrapper --verbose -- copilot",
-                    "claude 'unfinished", "copilot\n--model example")
+        commands = ("claude && other", "copilot | other", "claude > file", "$BIN --model x",
+                    "claude $(other)", "claude *.txt", "claude %MODEL%", "sh -c 'claude'",
+                    "claude # --disallowedTools Agent", "echo starting && claude",
+                    "claude 'unfinished", "copilot\n--model example",
+                    f"claude {CLAUDE_GUARDS} -- prompt && claude --model x",
+                    f"copilot {COPILOT_GUARDS} -- prompt | sh", f"claude {CLAUDE_GUARDS} -- 'unterminated",
+                    f'claude {CLAUDE_GUARDS} -- "$(other)"', "codex --no-daemon && claude --model x",
+                    "agy --model x; copilot --model x", "kimi --yolo 'unterminated", "kimi | sh",
+                    'codex "$(other)"', "agy `other`", "claude --disallowedTools=Extra " + shlex.join(CLAUDE[1:]))
         for index, command in enumerate(commands):
             self.put(self.core / f"templates/worker-{index}.md", template(command + " private-value"))
         self.put(self.core / "templates/block.md", "---\nname: example\ncommand: >-\n  claude\n  --model example\n---\n")

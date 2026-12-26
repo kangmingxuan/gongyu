@@ -329,7 +329,7 @@ class UITests(HostCase):
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), HOME=str(self.home), USERPROFILE=str(self.home))
         argv = [sys.executable, "-B", "-m", "gongyu", "doctor", "--strict", "--home", str(self.home),
                 "--runtime", "none", "--harnesses", "codex", "--json"]
-        proc = subprocess.run(argv, env=env, capture_output=True)
+        proc = subprocess.run(argv, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["exit_code"], 1)
         self.assertEqual(list(self.home.iterdir()), [])

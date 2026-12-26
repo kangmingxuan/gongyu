@@ -120,6 +120,23 @@ def acceptance_parser(subs):
     record.add_argument("--harness-version", help="Version tested (default: probe). A pass requires an installed match.")
 
 
+def note_parser(subs):
+    group = command(subs, "note", "Manage local standing worker notes.", "ledger note list")
+    ops = group.add_subparsers(dest="note_command", required=True)
+    listing = command(ops, "list", "List standing worker notes.", "ledger note list --harness codex")
+    setting = command(ops, "set", "Set or replace a standing worker note.",
+                      "ledger note set --harness codex --model example --note 'Check test output'")
+    clearing = command(ops, "clear", "Clear a standing worker note.",
+                       "ledger note clear --harness codex --model example")
+    for operation, sub in (("list", listing), ("set", setting), ("clear", clearing)):
+        sub.set_defaults(note_command="note_" + operation)
+        ledger_options(sub)
+        harness_option(sub, required=sub is not listing)
+        if sub is not listing:
+            sub.add_argument("--model", help="Exact model ID. Omit for a harness-wide note.")
+    setting.add_argument("--note", required=True, metavar="TEXT", help=f"Check text (up to {ledger.NOTE_LIMIT} characters).")
+
+
 def ledger_parser(commands):
     root = command(commands, "ledger", "Record assignments and manage the local routing matrix.", "ledger matrix")
     subs = root.add_subparsers(dest="ledger_command", required=True)
@@ -193,6 +210,7 @@ def ledger_parser(commands):
     decide.add_argument("--scope", choices=("binding", "agent", "pool"), help="Cooldown scope (default: binding).")
     catalog_parser(subs, "ledger", "role", ("definition", "verification"))
     acceptance_parser(subs)
+    note_parser(subs)
     remove = command(subs, "remove-agent", "Archive and delete an agent and its owned routing history.",
                      "ledger remove-agent --harness codex --route default --model example --effort default "
                      "--actor owner --reason 'Model withdrawn'")

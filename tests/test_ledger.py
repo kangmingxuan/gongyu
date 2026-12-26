@@ -333,7 +333,7 @@ class LedgerTests(HostCase):
         self.assertEqual(len(opened), 1)
         self.assertEqual(opened[0], dict(attempt_id=first["attempt_id"], task_id="work", role="code-review",
             agent=dict(harness="codex", route="batch", effort="high", model="example"), mode="shadow-trial",
-            trust_level="untrusted-external", terminal_id="t1", worktree="work", created_at=first["created_at"]))
+            trust_level="untrusted-external", terminal_id="t1", worktree="work", created_at=first["created_at"], notes=[]))
         self.assertEqual(self.call("doctor")["ledger"]["open_attempts"], 1)
         self.assess(first["attempt_id"], "inconclusive")
         self.assertEqual(self.call("ledger", "open")["assignments"], [])

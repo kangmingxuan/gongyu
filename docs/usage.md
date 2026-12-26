@@ -188,6 +188,19 @@ gongyu ledger assess --attempt-id "<attempt-id>" --outcome pass \
   --scope-clean true --rework 0 --lesson "Clean root-cause fix and regression test"
 ```
 
+### Standing Worker Notes
+
+Store recurring launch and verification checks in the local ledger. Use one note per harness and one per exact, case-sensitive model ID within that harness. Omit `--model` to set or clear the harness-wide note. Setting a note replaces the previous text for that target. A note must contain text and can contain up to 500 characters. Keep credentials out of notes. Gongyu warns when the model has no agent in that harness and still saves the note.
+
+```sh
+gongyu ledger note set --harness codex --note "Review the diff against the assigned scope"
+gongyu ledger note set --harness codex --model "<model>" --note "Check the exit status of each test command"
+gongyu ledger note list --harness codex
+gongyu ledger note clear --harness codex --model "<model>"
+```
+
+`ledger assign` and exact replays show the current matching notes. `ledger open` shows them for each unassessed assignment. The harness-wide note comes first. The model-specific note applies across routes, efforts, and roles. Verify each listed check before recording an assessment. Listing notes is read-only. Note commands leave the routing matrix unchanged.
+
 ### Governance Decisions (`gongyu ledger decide`)
 
 `decide` rebuilds `matrix.md` and defaults `--actor` to `tech-lead`. Pass `--actor tech-lead` explicitly on routine governance and require `--actor owner` for owner overrides (`approve-grant`, owner `retire` exclusions, owner-excluded `retest`, or promoting a non-`qualified` row). Each binding decision requires `--attempt-id <id>` or `--harness <harness> --model "<model>" --role <role>` (plus matching `--route` and `--effort` when set) and a non-empty `--reason`.
@@ -255,7 +268,7 @@ gongyu ledger matrix --capability browser --capability image-input
 
 ### Remove an Agent
 
-Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for open attempts. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has open attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Keep the archive path from the receipt.
+Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for open attempts. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has open attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Removing the last agent for a harness and model also deletes that model's note. Keep the archive path from the receipt.
 
 ```sh
 gongyu ledger remove-agent --harness codex --route default --model "<model>" --effort default \

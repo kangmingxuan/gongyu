@@ -462,6 +462,42 @@ assert 'rich' not in sys.modules
             raw = self.output("ledger", "matrix", "--home", self.home, stream=io.StringIO())
             self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
 
+    def test_worker_note_receipts_and_legacy_code_pages(self):
+        assign = ["ledger", "assign", "--home", str(self.home), "--task-id", "task", "--attempt-id", "attempt",
+                  "--role", "code-review", "--harness", "codex", "--model", "example.1", "--effort", "default",
+                  "--trust-level", "trusted"]
+        self.assertNotIn("Note (", self.output(*assign))
+        set_note = ("ledger", "note", "set", "--home", self.home, "--harness", "codex")
+        warning = SGR.sub("", self.output(*set_note, "--model", "example.2", "--note", "Unrelated check"))
+        self.assertIn("Unknown model", warning)
+        self.assertIn("Did you mean 'example.1'?", warning)
+        self.output(*set_note, "--note", "Check the diff")
+        note = "Check [literal] output \u6d4b\u8bd5\r\nConfirm exit status"
+        self.output(*set_note, "--model", "example.1", "--note", note)
+        for argv in (assign, ["ledger", "open", "--home", str(self.home)]):
+            for enc in ("cp936", "cp1252"):
+                with self.subTest(command=argv[1], encoding=enc):
+                    with io.TextIOWrapper(io.BytesIO(), encoding=enc, newline="\r\n") as stream:
+                        stream.isatty = lambda: True
+                        with redirect_stdout(stream):
+                            self.assertEqual(main(argv), 0)
+                        stream.flush()
+                        human = SGR.sub("", stream.buffer.getvalue().decode(enc))
+                    common = "Note (codex): Check the diff"
+                    specific = "Note (codex / example.1): Check [literal] output"
+                    self.assertLess(human.index(common), human.index(specific))
+                    self.assertIn(r"\r\nConfirm exit status", human)
+                    self.assertNotIn("Unrelated check", human)
+                    self.assertIn("\u6d4b\u8bd5" if enc == "cp936" else r"\u6d4b\u8bd5", human)
+            with io.TextIOWrapper(io.BytesIO(), encoding="cp1252") as stream:
+                with redirect_stdout(stream):
+                    self.assertEqual(main([*argv, "--json"]), 0)
+                raw = stream.buffer.getvalue()
+            self.assertTrue(raw.isascii())
+            report = json.loads(raw)
+            receipt = report["assignments"][0] if argv[1] == "open" else report
+            self.assertEqual(receipt["notes"][1]["note"], note)
+
     def test_open_never_abbreviates_to_another_exact_id(self):
         for attempt in ("review01", "review01-B"):
             self.call("ledger", "assign", "--task-id", "task", "--attempt-id", attempt, "--role", "code-review",

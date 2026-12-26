@@ -29,9 +29,17 @@ OUTCOMES = ("pass", "material_failure", "inconclusive")
 ACTIONS = ("promote-primary", "clear-primary", "retire", "retest", "approve-grant", "cooldown", "revoke")
 MIN_PREFIX = 8
 MAX_BYTES = 6000
+NOTE_LIMIT = 500
 HEADER = "# Routing Matrix\n\n| Role | Harness | Route | Model | Effort | State | Flags |\n|---|---|---|---|---|---|---|\n"
 SCHEMA = Path(__file__).with_name("schema-v2.sql").read_text(encoding="utf-8")
 AGENT_KEY = KEY[:-1]
+NOTES_DDL = f"""CREATE TABLE IF NOT EXISTS worker_notes (
+    harness TEXT NOT NULL CHECK (trim(harness) <> ''),
+    model TEXT NOT NULL DEFAULT '' CHECK (model = '' OR trim(model) <> ''),
+    note TEXT NOT NULL CHECK (trim(note) <> '' AND length(note) <= {NOTE_LIMIT}),
+    updated_at TEXT NOT NULL CHECK (updated_at <> ''),
+    PRIMARY KEY (harness, model)
+)"""
 BUILTIN_ROLES = {
     "lead": ("Coordinate and accept delegated work.", "Check dispatch, approvals, and final verification."),
     "design-consultation": ("Evaluate design choices against requirements.", "Check the trade-offs against primary evidence."),
@@ -80,6 +88,8 @@ def catalog(db, table):
 
 
 def sync_catalogs(db):
+    # This optional v2 table must be created only in a writer transaction.
+    db.execute(NOTES_DDL)
     for table in ("roles", "capabilities"):
         rows = {row["name"]: row for row in catalog(db, table)}
         columns, packaged, references, foreign_key = catalog_spec(table)
@@ -229,6 +239,8 @@ def validate_database(db, path):
                   "decisions", "decision_evidence", "harness_settings", "capabilities", "harness_capabilities",
                   "primary_lead", "acceptances"):
         db.execute(f"SELECT 1 FROM {table} LIMIT 0")
+    if has_worker_notes(db):
+        db.execute("SELECT harness, model, note, updated_at FROM worker_notes LIMIT 0")
 
 
 @contextmanager
@@ -355,6 +367,42 @@ def assignment(db, attempt_id):
         JOIN agents g ON g.id=b.agent_id WHERE attempt_id=?""", (attempt_id,)).fetchone()
 
 
+def has_worker_notes(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_notes'").fetchone() is not None
+
+
+def worker_notes(db, harness=None, *, model=None):
+    if db is None or not has_worker_notes(db):
+        return []
+    query = "SELECT harness, NULLIF(model, '') AS model, note, updated_at FROM worker_notes"
+    params = ()
+    if model is not None:
+        query += " WHERE harness=? AND model IN ('', ?)"
+        params = (harness, model)
+    elif harness is not None:
+        query += " WHERE harness=?"
+        params = (harness,)
+    return [dict(row) for row in db.execute(query + " ORDER BY harness, worker_notes.model", params)]
+
+
+def set_worker_note(db, args, at):
+    db.execute("""INSERT INTO worker_notes(harness, model, note, updated_at) VALUES (?,?,?,?)
+        ON CONFLICT (harness, model) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at""",
+        (args.harness, args.model or "", args.note, at))
+    note = dict(harness=args.harness, model=args.model, note=args.note, updated_at=at)
+    models = [] if args.model is None else [row[0] for row in db.execute(
+        "SELECT DISTINCT model FROM agents WHERE harness=? ORDER BY model", (args.harness,))]
+    known = args.model is None or args.model in models
+    matches = [] if known else get_close_matches(args.model, models, n=1)
+    return {"note": note, "known_model": known, "suggestion": matches[0] if matches else None}
+
+
+def clear_worker_note(db, args):
+    removed = db is not None and db.execute(
+        "DELETE FROM worker_notes WHERE harness=? AND model=?", (args.harness, args.model or "")).rowcount > 0
+    return {"target": {"harness": args.harness, "model": args.model}, "removed": removed}
+
+
 def resolve_attempt(db, args):
     attempt_id = args.attempt_id
     exact = assignment(db, attempt_id)
@@ -444,7 +492,8 @@ def assign(db, args, at):
         if conflicts:
             raise LedgerError("identity_conflict", "Assignment identity conflicts with the existing attempt: "
                               + ", ".join(conflicts))
-    return {"assignment": {key: row[key] for key in row.keys() if key not in ("event_id", "binding_id")}}
+    return {"assignment": {key: row[key] for key in row.keys() if key not in ("event_id", "binding_id")},
+            "notes": worker_notes(db, row["harness"], model=row["model"])}
 
 
 def expired_verification(at, verified):
@@ -761,6 +810,7 @@ def open_items(db, at, *, abbreviate=False):
     for row in rows:
         item = dict(row)
         item["agent"] = {key: item.pop(key) for key in KEY if key != "role"}
+        item["notes"] = worker_notes(db, row["harness"], model=row["model"])
         assignments.append(item)
     return {"assignments": assignments, "decisions": event_log(db, at, active_only=True)["decisions"]}
 
@@ -837,9 +887,9 @@ def validate_args(args, command):
                    "reason", "harness_version", "brief", "terminal_id", "worktree", "outcome", "assessor",
                    "evidence", "target_rev", "scope_clean", "lesson", "actor", "target", "expires_at",
                    "expires_in", "evidence_ids", "scope", "name", "definition", "verification", "description", "set",
-                   "report"}
+                   "report", "note"}
     required_text = {"task_id", "attempt_id", "model", "role", "route", "effort", "assessor", "harness_version",
-                     "definition", "verification", "description", "report"}
+                     "definition", "verification", "description", "report", "note"}
     for key, value in vars(args).items():
         if key not in text_fields or value is None:
             continue
@@ -854,6 +904,8 @@ def validate_args(args, command):
             setattr(args, key, value.strip().lower())
     if getattr(args, "harness", None) is not None and args.harness not in HARNESSES:
         raise UsageError("Choose a supported --harness: " + ", ".join(HARNESSES))
+    if command == "note_set" and len(args.note) > NOTE_LIMIT:
+        raise UsageError(f"--note must be at most {NOTE_LIMIT} characters")
     lead_operation = (command == "lead" and not args.clear
                       or command == "acceptance_record" and args.launch_mode == "lead")
     if lead_operation and args.harness is not None and args.harness not in harnesses.LEAD_HARNESSES:
@@ -1019,7 +1071,7 @@ def prepare_removal(db, args):
     dependencies = [f"decision #{src} {kind} to event #{dest}" for src, dest, kind in refs]
     if dependencies:
         raise LedgerError("removal_blocked", "Surviving references block agent removal: " + ", ".join(dependencies))
-    return agent_id
+    return agent
 
 
 def archive_database(path, at):
@@ -1047,7 +1099,8 @@ def archive_database(path, at):
     return archive
 
 
-def delete_agent(db, agent_id):
+def delete_agent(db, agent):
+    agent_id = agent["id"]
     db.execute("UPDATE bindings SET is_primary=0 WHERE agent_id=?", (agent_id,))
     db.execute("DELETE FROM decision_evidence WHERE decision_id IN (SELECT id FROM removal_events)")
     for table in ("decisions", "transitions", "assessments", "assignments"):
@@ -1055,6 +1108,9 @@ def delete_agent(db, agent_id):
     db.execute("DELETE FROM events WHERE id IN (SELECT id FROM removal_events)")
     db.execute("DELETE FROM bindings WHERE agent_id=?", (agent_id,))
     db.execute("DELETE FROM agents WHERE id=?", (agent_id,))
+    db.execute("""DELETE FROM worker_notes WHERE harness=? AND model=? AND model<>'' AND NOT EXISTS (
+        SELECT 1 FROM agents WHERE agents.harness=worker_notes.harness AND agents.model=worker_notes.model)""",
+        (agent["harness"], agent["model"]))
     if db.execute("PRAGMA foreign_key_check").fetchone():
         raise LedgerError("invalid_ledger", "Foreign key check failed during agent removal.")
     through = high_water(db)
@@ -1065,6 +1121,8 @@ def delete_agent(db, agent_id):
 
 
 def read_report(db, args, command):
+    if command == "note_list":
+        return {"notes": worker_notes(db, args.harness)}
     if command == "acceptance_list":
         if db is None:
             return {"acceptances": []}
@@ -1106,10 +1164,10 @@ def publish_matrix(db, matrix, info, rows):
 
 
 def remove_agent(db, args, at, path, matrix, info):
-    agent_id = prepare_removal(db, args)
+    agent = prepare_removal(db, args)
     archive = archive_database(path, at)
     try:
-        delete_agent(db, agent_id)
+        delete_agent(db, agent)
         publish_matrix(db, matrix, info, matrix_rows(db, at))
     except (OSError, ValueError, sqlite3.Error) as exc:
         exc.add_note(f"Verified archive: {archive}")
@@ -1119,6 +1177,10 @@ def remove_agent(db, args, at, path, matrix, info):
 
 
 def write_report(db, args, command, at):
+    if command == "note_set":
+        return set_worker_note(db, args, at)
+    if command == "note_clear":
+        return clear_worker_note(db, args)
     if command == "acceptance_record":
         row = dict(harness=args.harness, harness_version=args.harness_version,
                    route=args.route or default_route(db, args.harness), launch_mode=args.launch_mode,
@@ -1143,11 +1205,12 @@ def write_report(db, args, command, at):
 
 
 def run(home, args):
-    command = getattr(args, "catalog_command", None) or getattr(args, "config_command", None) or args.ledger_command
+    command = (getattr(args, "catalog_command", None) or getattr(args, "config_command", None)
+               or getattr(args, "note_command", None) or args.ledger_command)
     validate_args(args, command)
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
-    if command in ("open", "log", "show", "role_list", "capability_list", "acceptance_list") or (
+    if command in ("open", "log", "show", "role_list", "capability_list", "acceptance_list", "note_list") or (
             command == "matrix" and not args.refresh):
         if database_info(path) is None:
             return read_report(None, args, command)
@@ -1155,6 +1218,8 @@ def run(home, args):
             return read_report(db, args, command)
 
     with paths.installation_lock(home, timeout=5):
+        if command == "note_clear" and database_info(path) is None:
+            return clear_worker_note(None, args)
         if command == "lead":
             if args.clear and database_info(path) is None:
                 return {"primary_lead": None}

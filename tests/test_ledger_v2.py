@@ -192,6 +192,93 @@ class LedgerV2Tests(HostCase):
         self.call("ledger", "log")
         self.assertEqual(list(self.home.iterdir()), before)
 
+    def test_worker_notes_match_exact_assignment_and_refresh_on_replay(self):
+        set_note = ("ledger", "note", "set", "--harness", "codex")
+        self.call(*set_note, "--note", "Read the diff")
+        model = ("--model", "worker.preview")
+        self.call(*set_note, *model, "--note", "Check the exit status")
+        self.call("ledger", "note", "set", "--harness", "kimi", *model, "--note", "Other harness")
+        first = self.assign("first", *model)
+        second = self.assign("second", *model, "--route", "edge", "--effort", "high", "--role", "code-review")
+        different = self.assign("different", "--model", "Worker.preview")
+        self.assertEqual([row["note"] for row in first["notes"]], ["Read the diff", "Check the exit status"])
+        self.assertIsNone(first["notes"][0]["model"])
+        self.assertEqual(first["notes"], second["notes"])
+        self.assertEqual(different["notes"], first["notes"][:1])
+        self.assertEqual(self.assign("literal", "--model", " worker.preview ")["notes"], first["notes"][:1])
+        without_notes = self.assign("without-notes", "--harness", "claude", *model)
+        self.assertEqual(without_notes["notes"], [])
+        self.assertNotIn("notes", self.call("ledger", "matrix"))
+        self.assertFalse((self.local / "matrix.md").exists())
+
+        before = self.call("ledger", "log")
+        changed = self.call(*set_note, *model, "--note", "Check the exit status again")
+        self.assertTrue(changed["known_model"])
+        replay = self.assign("first", *model)
+        self.assertEqual(replay["assignment"], first["assignment"])
+        self.assertEqual(replay["notes"], [first["notes"][0], changed["note"]])
+        self.assertEqual(self.call("ledger", "log"), before)
+        opened = self.call("ledger", "open")["assignments"]
+        self.assertEqual([row["notes"] for row in opened],
+                         [replay["notes"], replay["notes"], different["notes"], different["notes"], []])
+        listing = self.call("ledger", "note", "list", "--harness", "codex")
+        self.assertEqual(listing["notes"], replay["notes"])
+
+        clear = ("ledger", "note", "clear", "--harness", "codex", *model)
+        self.assertTrue(self.call(*clear)["removed"])
+        self.assertFalse(self.call(*clear)["removed"])
+        self.assertEqual(self.assign("first", *model)["notes"], first["notes"][:1])
+        literal = self.call(*set_note, "--model", " worker.preview ", "--note", "Check exact ID")
+        self.assertTrue(literal["known_model"])
+        self.assertEqual(self.assign("literal", "--model", " worker.preview ")["notes"],
+                         [first["notes"][0], literal["note"]])
+
+    def test_worker_notes_existing_v2_reads_are_zero_write_until_upgrade(self):
+        self.assertEqual(self.call("ledger", "note", "list")["notes"], [])
+        self.assertFalse(self.call("ledger", "note", "clear", "--harness", "codex")["removed"])
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.assign("before-upgrade")
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("DROP TABLE IF EXISTS worker_notes")
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+        before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.local.iterdir()}
+        self.assertEqual(self.call("ledger", "open")["assignments"][0]["notes"], [])
+        self.assertEqual(self.call("ledger", "note", "list")["notes"], [])
+        self.call("ledger", "matrix")
+        self.call("config", "show")
+        self.assertEqual({p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.local.iterdir()}, before)
+
+        self.call("config", "route", "--harness", "codex", "--route", "edge")
+        with ledger.read_database(self.db_path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM worker_notes").fetchone()[0], 0)
+        note = self.call("ledger", "note", "set", "--harness", "codex", "--note", "Check test output")["note"]
+        self.assertEqual(self.call("ledger", "open")["assignments"][0]["notes"], [note])
+
+    def test_worker_note_input_validation_and_unknown_model_hint(self):
+        set_note = ("ledger", "note", "set", "--harness", "codex")
+        for value, extra, message in (
+            ("password=fixture-sensitive", (), "Remove the credential from --note"),
+            ("x" * 501, (), "500"),
+            (" ", (), "--note must contain text"),
+            ("Check tests", ("--model", ""), "--model must contain text"),
+            ("Check tests", ("--model", " "), "--model must contain text"),
+        ):
+            with self.subTest(message=message, extra=extra):
+                report = self.call(*set_note, "--note", value, *extra, code=2)
+                self.assertIn(message, report["error"]["message"])
+                self.assertNotIn("fixture-sensitive", str(report))
+        self.call("ledger", "note", "clear", "--harness", "codex", "--model", "", code=2)
+        self.assertEqual(list(self.home.iterdir()), [])
+
+        self.assertTrue(self.call(*set_note, "--note", "x" * 500)["known_model"])
+        self.assign("known", "--model", "worker.preview")
+        self.assign("other", "--harness", "kimi", "--model", "worker.prevew")
+        unknown = self.call(*set_note, "--model", "worker.prevew", "--note", "Check tests")
+        self.assertFalse(unknown["known_model"])
+        self.assertEqual(unknown["suggestion"], "worker.preview")
+        self.assertIn(unknown["note"], self.call("ledger", "note", "list")["notes"])
+
     def test_schema_guard_including_apply_with_existing_matrix(self):
         matrix = self.put(".agents/local/matrix.md", "keep the existing matrix\n")
         for application, version in ((0x474F4E47, 1), (42, 2), (0x474F4E47, 3)):
@@ -383,12 +470,32 @@ class LedgerV2Tests(HostCase):
         self.assertIn(str(score), error["message"])
         self.assertFalse((self.local / "archive").exists())
 
+    def test_remove_agent_keeps_notes_until_last_matching_agent(self):
+        self.assign("first")
+        self.assign("shared", "--effort", "high", "--route", "edge")
+        self.assign("other", "--harness", "kimi")
+        self.assess("first")
+        self.assess("shared")
+        set_note = ("ledger", "note", "set", "--harness")
+        common = self.call(*set_note, "codex", "--note", "Harness check")["note"]
+        shared = self.call(*set_note, "codex", "--model", "worker", "--note", "Model check")["note"]
+        other = self.call(*set_note, "kimi", "--model", "worker", "--note", "Another harness")["note"]
+        matrix = self.local / "matrix.md"
+        self.assertNotIn(b"Model check", matrix.read_bytes())
+        self.remove("--actor", "owner")
+        self.assertEqual(self.call("ledger", "note", "list")["notes"], [common, shared, other])
+        removed = self.remove("--actor", "owner", "--route", "edge", "--effort", "high")
+        self.assertEqual(self.call("ledger", "note", "list")["notes"], [common, other])
+        with closing(sqlite3.connect(removed["archive"])) as snapshot:
+            self.assertEqual(snapshot.execute("SELECT note FROM worker_notes WHERE harness='codex' AND model='worker'")
+                             .fetchone(), ("Model check",))
+
     def test_schema_constraints_and_payload_totality(self):
         self.assign("one")
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertEqual(len(tables - {"sqlite_sequence"}), 14)
+            self.assertEqual(len(tables - {"sqlite_sequence"}), 15)
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("INSERT INTO bindings(agent_id,role) VALUES (1,'missing')")
             db.execute("INSERT INTO harness_settings(harness,updated_at) VALUES ('codex','now')")

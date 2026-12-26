@@ -325,6 +325,15 @@ class UITests(HostCase):
                     result = self.output("show", "--color", mode, stream=stream())
                     self.assertEqual("\x1b[" in result, styled)
 
+    def test_module_propagates_strict_doctor_exit_code_without_writes(self):
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), HOME=str(self.home), USERPROFILE=str(self.home))
+        argv = [sys.executable, "-B", "-m", "gongyu", "doctor", "--strict", "--home", str(self.home),
+                "--runtime", "none", "--harnesses", "codex", "--json"]
+        proc = subprocess.run(argv, env=env, capture_output=True)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["exit_code"], 1)
+        self.assertEqual(list(self.home.iterdir()), [])
+
     def test_payloads_help_and_version_never_load_rich(self):
         script = """
 import sys

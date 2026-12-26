@@ -317,7 +317,8 @@ def doctor(view, args, report):
         blocks.extend(overlay_problems(view, args, overlay["problems"]))
     if "primary_lead_problem" in report:
         blocks.append(view.text(report["primary_lead_problem"], "bold yellow"))
-    for warning in overlay["warnings"]:
+    herdr_warnings = report["herdr"]["warnings"] if report["herdr"] else []
+    for warning in overlay["warnings"] + herdr_warnings:
         blocks.append(view.text("Warning: " + warning, "bold yellow"))
     if overlay["deviations"]:
         blocks.append(view.text("Owner-Approved Deviations", "bold cyan"))

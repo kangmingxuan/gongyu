@@ -421,6 +421,34 @@ def expiry_text(timestamp, verbose):
     return f"expires in {relative} ({utc:%Y-%m-%d %H:%M} UTC)"
 
 
+def note_target(note):
+    return note["harness"] if note["model"] is None else f"{note['harness']} / {note['model']}"
+
+
+def note_lines(view, notes, *, indent=""):
+    for note in notes:
+        view.line(f"{indent}Note ({note_target(note)}): {note['note']}")
+
+
+def worker_note_receipt(view, report):
+    if "note" in report:
+        note = report["note"]
+        view.line(f"Saved note ({note_target(note)}).", "bold green")
+        note_lines(view, [note], indent="  ")
+        if not report["known_model"]:
+            warning = f"Unknown model {note['model']!r} for {note['harness']}."
+            if report["suggestion"] is not None:
+                warning += f" Did you mean {report['suggestion']!r}?"
+            view.line(warning, "bold yellow")
+    elif "target" in report:
+        status = "Cleared note" if report["removed"] else "No note found"
+        view.line(f"{status} ({note_target(report['target'])}).")
+    elif report["notes"]:
+        note_lines(view, report["notes"])
+    else:
+        view.line("No worker notes.")
+
+
 def open_work(view, args, report):
     assignments, decisions = report["assignments"], report["decisions"]
     if not assignments and not decisions:
@@ -432,6 +460,7 @@ def open_work(view, args, report):
             age = elapsed(row.get("created_at"))
             suffix = f" | elapsed {age}" if age is not None else ""
             view.line(f"    {binding(row['agent'])} | {row['mode']} | {row['trust_level']}{suffix}")
+            note_lines(view, row["notes"], indent="    ")
             if args.verbose:
                 view.line(f"    Worktree: {row['worktree'] or '-'} | Terminal: {row['terminal_id'] or '-'} | Created: {row['created_at']}")
     if decisions:
@@ -546,6 +575,7 @@ def receipt(view, args, report):
         row = report["assignment"]
         view.line(f"Assignment {row['attempt_id']} | task {row['task_id']}", "bold green")
         view.line(f"  {row['role']} | {binding(row)} | {row['mode']} | {row['trust_level']}")
+        note_lines(view, report["notes"], indent="  ")
     elif args.ledger_command == "assess":
         view.line(f"Assessment {report['assessment_id']} | state: {report['state']} (matrix.md updated)", "bold green")
     else:
@@ -704,6 +734,8 @@ def render(args, report, stream):
             harness_rows(view, report["harnesses"] if "harnesses" in report else [report["settings"]])
     elif args.ledger_command == "role":
         catalog_rows(view, report["roles"] if "roles" in report else [report["role"]])
+    elif args.ledger_command == "note":
+        worker_note_receipt(view, report)
     elif args.ledger_command in ("acceptance_record", "acceptance_list"):
         rows = [report["acceptance"]] if "acceptance" in report else report["acceptances"]
         if rows:

@@ -126,6 +126,10 @@ def ledger_next(args, report):
         return follow(args, "doctor --probe-versions")
     if command == "role":
         return follow(args, "ledger role list" if args.catalog_command == "role_add" else "ledger matrix")
+    if command == "note":
+        if args.note_command == "note_list":
+            return follow(args, "ledger matrix")
+        return follow(args, "ledger note list --harness " + args.harness)
     if command == "matrix":
         if report["rows"]:
             target = "open"

@@ -81,7 +81,10 @@ class JsonContractTests(HostCase):
                   "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
         capture("ledger assign", *assign)
         capture("ledger assign error", *assign, "--role", "implementatio", "--attempt-id", "bad", code=2)
+        capture("ledger note set", "ledger", "note", "set", "--harness", "codex", "--note", "Check test output")
+        capture("ledger note list", "ledger", "note", "list")
         capture("ledger open", "ledger", "open")
+        capture("ledger note clear", "ledger", "note", "clear", "--harness", "codex")
         capture("ledger remove-agent error", "ledger", "remove-agent", "--actor", "owner", "--reason", "Withdrawn",
                 "--harness", "codex", "--model", "example", "--route", "edge", "--effort", "default", code=1)
         capture("ledger assess", "ledger", "assess", "--attempt-id", "attempt", "--outcome", "pass")

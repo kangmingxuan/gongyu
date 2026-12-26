@@ -934,6 +934,7 @@
       "effort": "default",
       "role": "custom"
     },
+    "notes": [],
     "subcommand": "assign",
     "next": "gongyu ledger assess --attempt-id attempt --outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home <home>"
   },
@@ -948,6 +949,38 @@
       "hint": "Did you mean 'implementation'? Run 'gongyu ledger role list'."
     },
     "subcommand": "assign"
+  },
+  "ledger note set": {
+    "schema_version": 3,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "note": {
+      "harness": "codex",
+      "model": null,
+      "note": "Check test output",
+      "updated_at": "2026-01-01T00:00:00.000000Z"
+    },
+    "known_model": true,
+    "suggestion": null,
+    "subcommand": "note set",
+    "next": "gongyu ledger note list --harness codex --home <home>"
+  },
+  "ledger note list": {
+    "schema_version": 3,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "notes": [
+      {
+        "harness": "codex",
+        "model": null,
+        "note": "Check test output",
+        "updated_at": "2026-01-01T00:00:00.000000Z"
+      }
+    ],
+    "subcommand": "note list",
+    "next": "gongyu ledger matrix --home <home>"
   },
   "ledger open": {
     "schema_version": 3,
@@ -969,12 +1002,33 @@
           "route": "edge",
           "model": "example",
           "effort": "default"
-        }
+        },
+        "notes": [
+          {
+            "harness": "codex",
+            "model": null,
+            "note": "Check test output",
+            "updated_at": "2026-01-01T00:00:00.000000Z"
+          }
+        ]
       }
     ],
     "decisions": [],
     "subcommand": "open",
     "next": "gongyu ledger assess --help --home <home>"
+  },
+  "ledger note clear": {
+    "schema_version": 3,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "target": {
+      "harness": "codex",
+      "model": null
+    },
+    "removed": true,
+    "subcommand": "note clear",
+    "next": "gongyu ledger note list --harness codex --home <home>"
   },
   "ledger remove-agent error": {
     "schema_version": 3,

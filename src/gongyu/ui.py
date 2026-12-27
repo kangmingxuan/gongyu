@@ -318,8 +318,12 @@ def doctor(view, args, report):
     if "primary_lead_problem" in report:
         blocks.append(view.text(report["primary_lead_problem"], "bold yellow"))
     herdr_warnings = report["herdr"]["warnings"] if report["herdr"] else []
-    for warning in overlay["warnings"] + herdr_warnings:
+    permissions = report["permissions"]
+    for warning in overlay["warnings"] + herdr_warnings + permissions["warnings"]:
         blocks.append(view.text("Warning: " + warning, "bold yellow"))
+    if args.verbose:
+        for harness, reason in permissions["not_inspected"].items():
+            blocks.append(view.text(f"{harness}: {reason}"))
     if overlay["deviations"]:
         blocks.append(view.text("Owner-Approved Deviations", "bold cyan"))
         for entry in overlay["deviations"]:
@@ -334,6 +338,16 @@ def doctor(view, args, report):
             blocks.append(view.text(display_path(item["path"], args) + suffix))
             blocks.append(view.text("Suggested command: " + item["command"]))
     view.panel(f"gongyu doctor v{__version__}", blocks, STYLES[state])
+    for issue in permissions["issues"]:
+        if "snippet" in issue:
+            path = display_path(issue["path"], args)
+            action = (f"create {path} with this baseline" if issue["code"] == "missing_file"
+                      else f"repair {path} as needed and merge this baseline into it")
+            view.line(f"After owner approval, {action}.")
+            write(view.stream, issue["snippet"])
+        if "command" in issue:
+            view.line("If the owner approves keeping this setting, replace <dur> and <why> and record the grant.")
+            view.line(issue["command"])
     if invalid_ledger:
         view.line("Warning: Routing history could not be verified.", "bold yellow")
     if "primary_launch_command" in report:

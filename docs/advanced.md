@@ -44,7 +44,7 @@ Apply preserves read-only templates and reports a conflict if removal is pending
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
 
-Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `gongyu config show`. Include the effort option when the configured effort differs from `default`. Always verify effective harness permission settings per **[docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate)** first: omitting `--permission-mode` (`claude`), `--mode` (`agy`), or a prompt-based `defaultPermissionMode` (`copilot`) can inherit `auto`, `allow-all`, `assisted`, or `autopilot` depending on local settings, so add explicit prompt-based flags (e.g., `--permission-mode default` on `claude`) under stricter prompts and add lower-friction modes only with explicit owner opt-in.
+Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `gongyu config show`. Include the effort option when the configured effort differs from `default`. Always verify effective harness permission settings per **[docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate)** first: omitting `--permission-mode` (`claude`), `--mode` (`agy`), or a prompt-based `defaultPermissionMode` (`copilot`) can inherit `auto`, `allow-all`, `assisted`, or `autopilot` depending on local settings, so add explicit prompt-based flags (e.g., `--permission-mode manual` on `claude`) under stricter prompts and add lower-friction modes only with explicit owner opt-in.
 
 **Zsh / Bash (`~/.zshrc` or shell overlay):**
 

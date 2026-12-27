@@ -9,13 +9,15 @@ from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tests import HostCase, OVERLAY
+from tests import HostCase, OVERLAY, seed_permissions
 from gongyu import __version__, assets, doctor, harnesses, herdr
 from gongyu.cli import main
 from gongyu.guidance import powershell_literal, quote
 
 
 class DoctorTests(HostCase):
+    permission_harnesses = ("codex", "claude", "agy", "copilot")
+
     def test_strict_uses_sqlite_lead_and_checks_scope_and_cli(self):
         self.which.side_effect = lambda name: name
         self.put(".agents/local/tech-lead.md", "## Harness Notes\n")
@@ -196,6 +198,7 @@ class DoctorTests(HostCase):
             with self.subTest(harness=harness):
                 self.put(".agents/local/tech-lead.md", OVERLAY)
                 custom = self.home / f"{harness} owner's config"
+                seed_permissions(custom, harness)
                 flags = ("--harnesses", harness, "--runtime", "none", f"--{harness}-home", str(custom))
                 self.assertNotIn("primary_launch_command", self.call("doctor", *flags))
                 self.call("apply", *flags)
@@ -329,11 +332,12 @@ class DoctorTests(HostCase):
         self.assertIn("gongyu apply --dry-run --update-core", report["next"])
 
     def test_state_transitions_and_zero_write_inspections(self):
+        initial = set(self.home.rglob("*"))
         fresh = self.call("doctor")
         self.assertEqual(fresh["summary"]["state"], "fresh")
         self.assertNotIn("--update-core", fresh["next"])
         self.assertEqual(self.call("doctor", "--strict", code=1)["summary"]["state"], "fresh")
-        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual(set(self.home.rglob("*")), initial)
         self.call("apply")
         self.assertEqual(self.call("doctor")["summary"]["state"], "needs-onboarding")
         self.call("doctor", "--strict", code=1)
@@ -352,6 +356,7 @@ class DoctorTests(HostCase):
         self.assertFalse(list(self.home.rglob("__pycache__")))
 
     def test_versions_only_on_explicit_request(self):
+        initial = set(self.home.rglob("*"))
         self.which.side_effect = lambda name: name if name in ("codex", "kimi", *herdr.TOOLS) else None
         versions = {"codex": "0.177.4", "kimi": harnesses.VersionProbeError("unrecognized version output")}
 
@@ -375,7 +380,7 @@ class DoctorTests(HostCase):
             self.assertEqual([call.args[0] for call in run.call_args_list], [[tool, "--version"] for tool in herdr.TOOLS])
             for tool in herdr.TOOLS:
                 self.assertEqual(clis[tool]["version"], "tool v1")
-        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual(set(self.home.rglob("*")), initial)
 
     def test_placeholder_check_uses_visible_markdown(self):
         notes = "<!-- <primary-model> -->\n```sh\n<effort>\n```\n<https://example.com> <mailto:user> <br> <br /> n < 3 -> trial\n"

@@ -14,6 +14,8 @@ from tests import HostCase, ROOT
 
 
 class JsonContractTests(HostCase):
+    permission_harnesses = ("codex",)
+
     def exercise(self):
         command_reports = {}
 

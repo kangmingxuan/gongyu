@@ -128,8 +128,8 @@ Or run the flow directly. Resolve any issues and repeat the preview. After owner
 ```sh
 gongyu apply --dry-run      # Preview planned writes (no managed installation writes)
 # Run the approved apply command from Next
-# Fill verified models in ~/.agents/local/tech-lead.md
-# Repeat the same apply command to compile the role files
+gongyu config lead --harness <harness> --route <route> --model "<verified-model>" --effort default --actor owner
+# Complete the overlay, launch assets, and permissions in docs/setup.md
 gongyu doctor --strict      # Confirm convergence and print your Launch command
 ```
 

@@ -15,17 +15,42 @@ sys.path.insert(0, str(ROOT / "src"))
 from gongyu.cli import main
 
 OVERLAY = "## Harness Notes\n\nCheck local CLI permissions.\n"
+PERMISSION_FILES = {
+    "claude": {"settings.json": '{"permissions":{"deny":["Bash(hc exec *)","Bash(hc send --force *)"]}}'},
+    "agy": {"settings.json": '{"permissions":{"deny":["command(hc exec)","command(hc send --force)"]}}'},
+    "codex": {
+        "config.toml": 'approvals_reviewer = "user"\n',
+        "rules/default.rules": 'prefix_rule(pattern = ["hc", "exec"], decision = "forbidden")\n'
+                               'prefix_rule(pattern = ["hc", "send", "--force"], decision = "forbidden")\n',
+    },
+    "copilot": {"settings.json": "{}"},
+}
+PERMISSION_HOMES = {"claude": ".claude", "agy": ".gemini/antigravity-cli", "codex": ".codex", "copilot": ".copilot"}
+
+
+def seed_permissions(path, harness):
+    for name, content in PERMISSION_FILES[harness].items():
+        file = path / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content.encode("utf-8"))
 
 
 class HostCase(unittest.TestCase):
+    permission_harnesses = ()
+
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         self.home = self.root / "home"
         self.home.mkdir()
+        for harness in self.permission_harnesses:
+            self.seed_permission_baseline(harness)
         self.which = self.enterContext(patch("shutil.which", side_effect=lambda n: n if n == "codex" else None))
         self.enterContext(patch("gongyu.harnesses.probe_version", return_value="0.177.4"))
+
+    def seed_permission_baseline(self, harness):
+        seed_permissions(self.home / PERMISSION_HOMES[harness], harness)
 
     def call(self, cmd, *args, code=0):
         out = io.StringIO()

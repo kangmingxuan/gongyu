@@ -91,6 +91,8 @@ class AcceptanceTests(HostCase):
             self.assertEqual(self.listing("--harness", "codex"), [first])
 
     def test_doctor_missing_and_invalid_ledger(self):
+        self.seed_permission_baseline("codex")
+        initial = set(self.home.rglob("*"))
         scope = ("--harnesses", "codex", "--runtime", "none")
         for info in self.call("doctor", *scope)["clis"].values():
             self.assertNotIn("acceptances", info)
@@ -107,9 +109,10 @@ class AcceptanceTests(HostCase):
                 else:
                     self.assertNotIn("acceptances", info)
             if not invalid:
-                self.assertEqual(list(self.home.iterdir()), [])
+                self.assertEqual(set(self.home.rglob("*")), initial)
 
     def test_unreadable_acceptances_preserve_converged_lead(self):
+        self.seed_permission_baseline("codex")
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
         self.set_lead()

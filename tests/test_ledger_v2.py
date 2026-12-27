@@ -239,6 +239,7 @@ class LedgerV2Tests(HostCase):
         self.assertFalse(self.call("ledger", "note", "clear", "--harness", "codex")["removed"])
         self.assertEqual(list(self.home.iterdir()), [])
         self.assign("before-upgrade")
+        self.seed_permission_baseline("codex")
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("DROP TABLE IF EXISTS worker_notes")
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)

@@ -35,6 +35,7 @@ class ScopeTests(HostCase):
                 parse_record(json.dumps(record).encode())
 
     def test_absolute_home_without_ambient_user_profile(self):
+        self.seed_permission_baseline("codex")
         with patch.object(Path, "home", side_effect=RuntimeError("no ambient home")):
             self.call("apply", "--runtime", "none")
             self.call("apply", "--check")
@@ -45,6 +46,8 @@ class ScopeTests(HostCase):
 
     if os.name == "nt":
         def test_invalid_appdata_is_scoped_to_herdr(self):
+            for harness in ("codex", "claude", "agy", "copilot"):
+                self.seed_permission_baseline(harness)
             with patch.object(Path, "home", return_value=self.home), patch.dict(os.environ, {"APPDATA": "relative"}, clear=True):
                 self.which.side_effect = lambda n: n
                 args = make_parser().parse_args(["apply", "--runtime", "none", "--harnesses", "codex"])
@@ -157,6 +160,7 @@ class ScopeTests(HostCase):
             self.assertIn("COPILOT_HOME", str(data["issues"]))
 
     def test_saved_scope_has_only_logical_fields_and_paths_remain_live(self):
+        self.seed_permission_baseline("codex")
         custom = self.root / "custom"
         with patch.dict(os.environ, {k: str(self.root / "ambient") for k in ("CODEX_HOME", "COPILOT_HOME", "HERDR_APP_HOME")}):
             report = self.call("apply", "--codex-home", custom, "--harnesses", "codex", "--runtime", "none")

@@ -25,6 +25,8 @@ def template(command):
 
 
 class HerdrTests(HostCase):
+    permission_harnesses = ("codex", "claude", "agy", "copilot")
+
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
@@ -298,9 +300,10 @@ class HerdrTests(HostCase):
         self.assertTrue(self.call("doctor", "--strict", code=1)["herdr"]["issues"])
 
     def test_explicit_herdr_without_tools_blocks_before_first_write(self):
+        initial = set(self.home.rglob("*"))
         self.which.side_effect = lambda name: name if name == "codex" else None
         self.call("apply", "--runtime", "herdr", code=1)
-        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual(set(self.home.rglob("*")), initial)
 
     def test_unsafe_launcher_and_template_block_only_active_runtime(self):
         config = self.home / ".config/herdr-app/programs.json"
@@ -318,10 +321,11 @@ class HerdrTests(HostCase):
         self.assertFalse(self.call("doctor", "--herdr-core-home", core)["herdr"]["issues"])
 
     def test_herdr_configuration_read_errors_are_findings(self):
+        initial = set(self.home.rglob("*"))
         core = self.root / "herdr-core"
         app = self.root / "herdr-app"
         self.put(core / "config.toml", "[unfinished")
         self.put(app / "settings.json", '{"worktrees": false}')
         report = self.call("doctor", "--herdr-core-home", core, "--herdr-app-home", app, "--strict", code=1)
         self.assertEqual(len(report["herdr"]["issues"]), 2)
-        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual(set(self.home.rglob("*")), initial)

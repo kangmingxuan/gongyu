@@ -42,6 +42,7 @@ class ApplyTests(HostCase):
         self.assertIn("Kimi is worker-only", rejected["error"]["message"])
 
         self.which.side_effect = lambda name: name if name in ("kimi", "codex", *herdr.TOOLS) else None
+        self.seed_permission_baseline("codex")
         mixed = self.call("apply", "--harnesses", "kimi,codex")
         self.assertEqual(mixed["selection"]["harnesses"], ["kimi", "codex"])
         roles = [action for action in mixed["actions"] if action["group"] == "role"]
@@ -108,6 +109,7 @@ class ApplyTests(HostCase):
         self.assertEqual([(p.read_bytes(), p.stat().st_mtime_ns) for p in private], before)
 
     def test_upgrade_with_core_drift_requires_review_before_scope_migration(self):
+        self.seed_permission_baseline("codex")
         self.which.side_effect = lambda name: name
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply", "--harnesses", "codex", "--runtime", "herdr")
@@ -136,6 +138,7 @@ class ApplyTests(HostCase):
         self.call("apply")
 
     def test_two_phase_and_day_n(self):
+        self.seed_permission_baseline("codex")
         globals_ = [self.put(name, "Owner rules") for name in (".agents/AGENTS.md", ".claude/CLAUDE.md",
                     ".gemini/AGENTS.md", ".codex/AGENTS.md", ".copilot/copilot-instructions.md")]
         before = set(self.home.rglob("*"))

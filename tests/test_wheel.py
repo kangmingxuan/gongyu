@@ -15,7 +15,7 @@ import venv
 import zipfile
 from pathlib import Path
 
-from tests import OVERLAY, ROOT
+from tests import OVERLAY, ROOT, seed_permissions
 from gongyu import __version__
 from gongyu.assets import CATALOG
 
@@ -87,6 +87,8 @@ class WheelTests(unittest.TestCase):
             stub.chmod(0o755)
             home = work / "owner"
             home.mkdir()
+            seed_permissions(home / ".codex", "codex")
+            initial = set(home.rglob("*"))
             isolated = dict(env, PATH=os.pathsep.join(map(str, (tools, bindir))), HOME=str(home), USERPROFILE=str(home))
             isolated.pop("PYTHONDONTWRITEBYTECODE", None)
             for key in ("CODEX_HOME", "COPILOT_HOME", "HERDR_APP_HOME", "APPDATA", "PYTHONPYCACHEPREFIX"):
@@ -97,7 +99,8 @@ class WheelTests(unittest.TestCase):
             self.assertIn("doctor", invoke(python, "-I", "-m", "gongyu", "--help", runtime=True))
 
             def report(cmd, *args, expected=0):
-                raw = invoke(gongyu, cmd, *args, "--json", expected=expected, runtime=True)
+                flags = [] if cmd == "show" else ["--home", home]
+                raw = invoke(gongyu, cmd, *args, *flags, "--json", expected=expected, runtime=True)
                 data = json.loads(raw)
                 self.assertEqual((data["schema_version"], data["command"], data["version"], data["exit_code"]),
                                  (3, cmd, __version__, expected))
@@ -114,11 +117,11 @@ class WheelTests(unittest.TestCase):
             report("apply", "--check", "--dry-run", expected=2)
             report("apply", "--manuals", "generate", expected=2)
             self.assertEqual(report("doctor")["summary"]["state"], "fresh")
-            self.assertIn("Status: Not installed (fresh)", invoke(gongyu, "doctor", runtime=True))
+            self.assertIn("Status: Not installed (fresh)", invoke(gongyu, "doctor", "--home", home, runtime=True))
             report("doctor", "--strict", expected=1)
             report("apply", "--check", expected=1)
             report("apply", "--dry-run")
-            self.assertEqual(list(home.iterdir()), [])
+            self.assertEqual(set(home.rglob("*")), initial)
             assignment = report("ledger", "assign", "--harness", "codex", "--role", "code-review",
                                 "--task-id", "fixture", "--model", "example", "--effort", "default", "--trust-level", "trusted")["assignment"]
             self.assertEqual(assignment["harness_version"], "0.177.4")

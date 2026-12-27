@@ -9,7 +9,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from . import apply, assets, harnesses, herdr, ledger, paths
+from . import apply, assets, harnesses, herdr, ledger, paths, permissions
 from .guidance import powershell_literal
 from .herdr import PLACEHOLDER
 
@@ -384,9 +384,11 @@ def legacy_suggestions(homes, manuals, overlay):
 def diagnose(homes, scope, probe=False):
     use_herdr = scope.runtime == "herdr"
     require_workers = use_herdr and bool(herdr.ownership(scope.saved)["templates"])
-    history, lead, latest, workers = ledger.diagnostics(
+    history, lead, latest, workers, grants = ledger.diagnostics(
         homes.overlay.parent, include_acceptances=probe, include_workers=use_herdr, require_workers=require_workers)
     plan = apply.build(homes, scope, inspect=True, launch_state=(history, lead, workers))
+    permission_report = permissions.inspect(homes, scope.harnesses, grants)
+    plan.issues.extend(issue["message"] for issue in permission_report["issues"])
     for key in scope.harnesses:
         if not scope.clis[key]:
             plan.issues.append(f"Selected harness is missing from PATH: {key}")
@@ -446,6 +448,7 @@ def diagnose(homes, scope, probe=False):
         **({"primary_launch_command": launch_command(lead, homes)} if state == "converged" else {}),
         "runtime_session": {"in_herdr_session": bool(terminal), "terminal_id": terminal},
         "ledger": history,
+        "permissions": permission_report,
         "shadows": plan.shadows,
         "herdr": {"issues": plan.herdr_issues, "warnings": plan.herdr_warnings} if scope.runtime == "herdr" else None,
         "issues": plan.issues,

@@ -31,6 +31,8 @@ def link_directory(link, target):
 
 
 class UninstallTests(HostCase):
+    permission_harnesses = ("codex", "claude", "agy", "copilot")
+
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
@@ -191,6 +193,7 @@ class UninstallTests(HostCase):
         for runtime, mode in (("herdr", "generate"), ("herdr", "existing"), ("none", "existing")):
             with self.subTest(runtime=runtime, mode=mode):
                 self.home = self.root / f"{runtime}-{mode}"
+                self.seed_permission_baseline("codex")
                 self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
                 self.put(".agents/local/tech-lead.md", OVERLAY)
                 self.call("apply", "--harnesses", "codex", "--runtime", runtime)

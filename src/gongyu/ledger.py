@@ -287,6 +287,7 @@ def diagnostics(local, *, include_acceptances=False, include_workers=False, requ
     lead = None
     latest = []
     worker_rows = []
+    grants = set()
     try:
         result["exists"] = paths.regular(path) is not None
         matrix = paths.regular(local / "matrix.md")
@@ -295,9 +296,13 @@ def diagnostics(local, *, include_acceptances=False, include_workers=False, requ
             with read_database(path) as db:
                 result["open_attempts"] = db.execute("SELECT COUNT(*) FROM assignments a WHERE NOT EXISTS "
                     "(SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)").fetchone()[0]
-                result["active_decisions"] = db.execute(
-                    f"SELECT COUNT(*) FROM decisions d JOIN events e ON e.id=d.event_id WHERE {ACTIVE_DECISIONS}",
-                    {"at": timestamp(now())}).fetchone()[0]
+                for row in db.execute(
+                    f"SELECT d.action, d.actor, d.grant_target FROM decisions d JOIN events e ON e.id=d.event_id "
+                    f"WHERE {ACTIVE_DECISIONS}", {"at": timestamp(now())}
+                ):
+                    result["active_decisions"] += 1
+                    if row["action"] == "approve-grant" and row["actor"] == "owner":
+                        grants.add(row["grant_target"])
                 check = db.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":
                     raise ValueError(check)
@@ -318,7 +323,8 @@ def diagnostics(local, *, include_acceptances=False, include_workers=False, requ
         lead = None
         latest = []
         worker_rows = None
-    return result, lead, latest, worker_rows
+        grants.clear()
+    return result, lead, latest, worker_rows, grants
 
 
 def insert(db, table, values):

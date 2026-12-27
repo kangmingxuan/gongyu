@@ -26,7 +26,7 @@ For terminal commands, waits, recovery, or window layout, the Tech Lead consults
 
 ## 2. Two-Step Smoke Test (~1 Minute, Workspace-Read-Only)
 
-Run **Step 1** first inside a fresh Tech Lead session in your workspace, and verify it passes before sending **Step 2**. Both steps keep your Git workspace and harness configuration files completely untouched (`git status --porcelain` stays clean); **Step 2** writes one worker result file under `~/.agents/local/runs/` and updates `~/.agents/local/ledger.db` and `~/.agents/local/matrix.md` when the Tech Lead logs the smoke attempt.
+Run **Step 1** first inside a fresh Tech Lead session in your workspace. Verify it passes before sending **Step 2**. Both steps keep the Git workspace and harness configuration files untouched. In Step 2, replace `<install-home>` with the absolute installation home. Use the same directory you passed to `gongyu apply --home`, or your user home if you omitted that flag. Step 2 writes one result under `<install-home>/.agents/local/runs/` and uses the ledger and matrix under `<install-home>/.agents/local/`.
 
 ### Step 1: Role Load Check
 
@@ -44,21 +44,21 @@ Send Step 2 only when the section 1 checks for worker dispatch and ledger-backed
 After Step 1 passes, send this one-line trigger to your Tech Lead:
 
 ```text
-Run Step 2 of the smoke test in gongyu show docs/usage.md.
+Run Step 2 of the smoke test in gongyu show docs/usage.md. Use <install-home> as the installation home.
 ```
 
 Or paste the full Step 2 instruction directly:
 
 ```text
-Dispatch one approved worker via `hc run --bg` to compute SHA-256 of `~/.agents/sources/tech-lead.md`. Grant read access to that file and write access to one fresh result file under `~/.agents/local/runs/`. Give the worker its exact result path and literal parent callback. Keep the workspace read-only. Use no nested workers. Wait for the callback, read that result, and hash the same file independently. After the hashes match, use `hc kill` and `hc rm` on this worker. Report SMOKE PASS or the failed step.
+Dispatch one approved worker via `hc run --bg` to compute SHA-256 of `<install-home>/.agents/sources/tech-lead.md`. Grant read access to that file and write access to one fresh result file under `<install-home>/.agents/local/runs/`. Use `--home "<install-home>"` for the ledger commands. Give the worker its exact result path and literal parent callback. Keep the workspace read-only. Use no nested workers. Wait for the callback, read that result, and hash the same file independently. After the hashes match, use `hc kill` and `hc rm` on this worker. Report SMOKE PASS or the failed step.
 ```
 
 **Pass:** Tech Lead dispatches via `hc run --bg`, treats `hc wait <T>` return as a wakeup to verify the literal `hc send <parent>` callback and read back the complete result file, matches the SHA-256 digest independently, verifies `git status --porcelain` is clean before recording `--scope-clean true`, and leaves no smoke worker in `hc ls`.
 
-Optionally, run this manual check to compute the SHA-256 digest of the installed Tech Lead policy for comparison with the worker result. The command reads the default home. For an installation under another `--home`, hash the policy under that home in both places.
+Optionally, use this command to compare the installed Tech Lead policy with the worker result. Substitute the same installation home in both checks.
 
 ```sh
-python -c "import hashlib, pathlib; print(hashlib.sha256((pathlib.Path.home() / '.agents/sources/tech-lead.md').read_bytes()).hexdigest())"
+python -c "import hashlib, pathlib, sys; print(hashlib.sha256((pathlib.Path(sys.argv[1]) / '.agents/sources/tech-lead.md').read_bytes()).hexdigest())" "<install-home>"
 ```
 
 ## 3. Daily Prompts (Copy-Paste Examples)

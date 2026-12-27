@@ -11,7 +11,7 @@ CORE = {
 }
 
 CATALOG = {
-    "docs/setup.md": "Follow the four setup phases.",
+    "docs/setup.md": "Follow the installation checklist.",
     "docs/json.md": "Read the JSON report contract.",
     "docs/usage.md": "Launch the Tech Lead, run the smoke test, and start daily tasks.",
     "docs/overlays.md": "Identify managed files and owner-local bindings.",

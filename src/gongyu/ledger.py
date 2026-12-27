@@ -266,8 +266,9 @@ def write_database(path):
         yield db
 
 
-ACTIVE_DECISIONS = """d.action IN ('approve-grant','cooldown') AND d.expires_at>:at AND e.created_at<=:at
-    AND NOT EXISTS (SELECT 1 FROM decisions revoke WHERE revoke.revokes=d.event_id)"""
+UNREVOKED = "NOT EXISTS (SELECT 1 FROM decisions revoke WHERE revoke.revokes=d.event_id)"
+ACTIVE_DECISIONS = f"""d.action IN ('approve-grant','cooldown') AND d.expires_at>:at AND e.created_at<=:at
+    AND {UNREVOKED}"""
 BINDINGS = """SELECT b.*, g.harness, g.route, g.model, g.effort FROM bindings b JOIN agents g ON g.id=b.agent_id"""
 PENDING = "NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)"
 EVENTS = {"assignment": "assignments", "assessment": "assessments", "transition": "transitions", "decision": "decisions"}
@@ -279,6 +280,16 @@ def latest_acceptances(db):
         FROM acceptances WHERE id IN (
             SELECT MAX(id) FROM acceptances GROUP BY harness, route, launch_mode)
         ORDER BY harness, route, launch_mode""")]
+
+
+def canonical_utc(raw):
+    if not isinstance(raw, str) or not raw.endswith("Z"):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed if timestamp(parsed) == raw else None
 
 
 def diagnostics(local, *, include_acceptances=False, include_workers=False, require_workers=False):
@@ -296,12 +307,18 @@ def diagnostics(local, *, include_acceptances=False, include_workers=False, requ
             with read_database(path) as db:
                 result["open_attempts"] = db.execute("SELECT COUNT(*) FROM assignments a WHERE NOT EXISTS "
                     "(SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id)").fetchone()[0]
-                for row in db.execute(
-                    f"SELECT d.action, d.actor, d.grant_target FROM decisions d JOIN events e ON e.id=d.event_id "
-                    f"WHERE {ACTIVE_DECISIONS}", {"at": timestamp(now())}
-                ):
+                at = now()
+                for row in db.execute(f"""
+                    SELECT d.action, d.actor, d.grant_target, d.attempt_id, e.binding_id, e.created_at, d.expires_at
+                    FROM decisions d JOIN events e ON e.id=d.event_id
+                    WHERE d.action IN ('approve-grant','cooldown') AND e.kind='decision' AND {UNREVOKED}
+                """):
+                    created, expires = canonical_utc(row["created_at"]), canonical_utc(row["expires_at"])
+                    if created is None or expires is None or not created <= at < expires:
+                        continue
                     result["active_decisions"] += 1
-                    if row["action"] == "approve-grant" and row["actor"] == "owner":
+                    if (row["action"] == "approve-grant" and row["actor"] == "owner"
+                            and row["attempt_id"] is None and row["binding_id"] is None):
                         grants.add(row["grant_target"])
                 check = db.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":

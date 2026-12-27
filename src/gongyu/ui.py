@@ -222,6 +222,7 @@ def issues(view, args, report):
     if home is not None:
         # Prefer full known paths so their spelling matches the action table.
         paths = [a["path"] for a in report["actions"]] + report.get("shadows", [])
+        paths.extend(issue["path"] for issue in report.get("permissions", {}).get("issues", []))
         labels = {path: display_path(path, args) for path in paths if Path(path).is_relative_to(home)}
         labels[str(home) + os.sep] = "<home>" + os.sep
         options = "|".join(re.escape(path) for path in sorted(labels, key=len, reverse=True))

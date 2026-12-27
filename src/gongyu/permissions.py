@@ -2,9 +2,15 @@
 
 import ast
 import json
-import shlex
+import os
+import re
+import tokenize
 import tomllib
+import warnings
 from dataclasses import dataclass, field
+from io import StringIO
+from pathlib import Path
+from unicodedata import normalize
 
 from . import paths
 from .guidance import quote
@@ -12,6 +18,14 @@ from .guidance import quote
 
 DENIES = ("hc exec", "hc send --force")
 REVIEWER_BASELINE = 'approvals_reviewer = "user"'
+RULE_PARAMETERS = {
+    "prefix_rule": ("pattern", "decision", "match", "not_match", "justification", "canonical_matching"),
+    "host_executable": ("name", "paths"),
+    "network_rule": ("host", "protocol", "decision", "justification"),
+}
+DECISIONS = ("allow", "prompt", "forbidden")
+SHELL_PART = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)|([^"'\\ \t\n]+)""", re.DOTALL)
+SHELL_BOUNDARY = re.compile(r"[ \t\n]+|#[^\n]*")
 
 
 @dataclass
@@ -66,8 +80,7 @@ def claude(text):
         if f"Bash({command})" in denies:
             check.warnings.append(f"Claude Bash({command}) matches only the bare command. "
                                   f"After owner approval, use Bash({command} *) to cover arguments.")
-        else:
-            check.missing += (command,)
+        check.missing += (command,)
     if value := mode(settings, "defaultMode", ("auto", "bypassPermissions")):
         check.automated["permissions.defaultMode"] = value
     return check
@@ -100,57 +113,174 @@ def codex_config(text):
     return Check(automated=automated)
 
 
-def strings(value):
-    return isinstance(value, list) and bool(value) and all(isinstance(token, str) for token in value)
+def string_list(value):
+    return isinstance(value, list) and all(isinstance(token, str) for token in value)
 
 
-def prefix_matches(pattern, argv):
+def literal_args(call, parameters):
+    names = [*parameters[:len(call.args)], *(keyword.arg for keyword in call.keywords)]
+    if len(call.args) > len(parameters) or len(set(names)) != len(names) or set(names) - set(parameters):
+        raise ValueError("invalid rule arguments")
+    values = [*call.args, *(keyword.value for keyword in call.keywords)]
+    return {name: ast.literal_eval(value) for name, value in zip(names, values)}
+
+
+def validate_justification(fields):
+    if "justification" in fields:
+        value = fields["justification"]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("invalid rule justification")
+
+
+def executable_key(name):
+    if os.name == "nt":
+        name = name.translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"))
+        if name.endswith((".exe", ".cmd", ".bat", ".com")):
+            return name[:-4]
+    return name
+
+
+def host_executable(fields):
+    name, declared_paths = fields.get("name"), fields.get("paths")
+    if not isinstance(name, str) or not name or Path(name).name != name or not string_list(declared_paths):
+        raise ValueError("invalid host_executable declaration")
+    key = executable_key(name)
+    resolved = set()
+    for raw in declared_paths:
+        if not Path(raw).is_absolute():
+            raise ValueError("expected an absolute host_executable path")
+        path = os.path.normpath(raw)
+        if executable_key(Path(path).name) != key:
+            raise ValueError("host_executable basename does not match its name")
+        resolved.add(path)
+    return key, resolved
+
+
+def network_rule(fields):
+    host = fields.get("host")
+    if (not isinstance(host, str) or any(char in host for char in "/?#")
+            or fields.get("protocol") not in ("http", "https", "https_connect", "http-connect", "socks5_tcp", "socks5_udp")
+            or fields.get("decision") not in (*DECISIONS, "deny")):
+        raise ValueError("invalid network_rule declaration")
+    host = host.strip()
+    if host.startswith("["):
+        host, bracket, suffix = host[1:].partition("]")
+        port = suffix.removeprefix(":")
+        if not bracket or suffix and (not suffix.startswith(":") or not port.isascii() or not port.isdecimal()):
+            raise ValueError("invalid bracketed network_rule host")
+    elif host.count(":") == 1:
+        name, port = host.rsplit(":", 1)
+        if name and port.isascii() and port.isdecimal():
+            host = name
+    host = host.rstrip(".").strip()
+    if not host or "*" in host or any(char.isspace() for char in host):
+        raise ValueError("invalid network_rule host")
+
+
+def canonical_key(token):
+    return normalize("NFD", normalize("NFD", token).casefold())
+
+
+def prefix_matches(pattern, argv, canonical):
     return len(pattern) <= len(argv) and all(
-        token == option if isinstance(option, str) else token in option
-        for option, token in zip(pattern, argv))
+        any((canonical_key(option) == canonical_key(token)) if canonical else option == token for option in options)
+        for options, token in zip(pattern, argv))
+
+
+def example_matches(pattern, argv, canonical, host_paths):
+    if prefix_matches(pattern, argv, canonical):
+        return True
+    path = os.path.abspath(argv[0])
+    basename = executable_key(Path(path).name)
+    if not basename or basename in host_paths and path not in host_paths[basename]:
+        return False
+    heads = [head for head in pattern[0]
+             if executable_key(head) not in host_paths or path in host_paths[executable_key(head)]]
+    return prefix_matches([heads, *pattern[1:]], [basename, *argv[1:]], canonical)
+
+
+def shell_example(text):
+    """Split the example like Codex's shlex, without expanding any shell syntax."""
+    argv = []
+    cursor = 0
+    while cursor < len(text):
+        if boundary := SHELL_BOUNDARY.match(text, cursor):
+            cursor = boundary.end()
+            continue
+        word = []
+        while part := SHELL_PART.match(text, cursor):
+            single, double, escaped, literal = part.groups()
+            if double is not None:
+                word.append(re.sub(r'\\([$"`\\\n])', lambda match: match[1].removesuffix("\n"), double))
+            elif escaped is not None:
+                word.append(escaped.removesuffix("\n"))
+            else:
+                word.append(single if single is not None else literal)
+            cursor = part.end()
+        if not word or cursor < len(text) and text[cursor] not in " \t\n":
+            raise ValueError("invalid prefix_rule example shell syntax")
+        argv.append("".join(word))
+    return argv
+
+
+def prefix_rule(fields, host_paths):
+    pattern = fields.get("pattern")
+    decision = fields.get("decision", "allow")
+    canonical = fields.get("canonical_matching", False)
+    if (not isinstance(pattern, list) or not pattern
+            or not all(isinstance(token, str) or token and string_list(token) for token in pattern)
+            or decision not in DECISIONS or not isinstance(canonical, bool)):
+        raise ValueError("invalid prefix_rule declaration")
+    pattern = [[token] if isinstance(token, str) else token for token in pattern]
+    for key, expected in (("match", True), ("not_match", False)):
+        examples = fields.get(key, [])
+        if not isinstance(examples, list):
+            raise ValueError("invalid prefix_rule examples")
+        for example in examples:
+            argv = shell_example(example) if isinstance(example, str) else example
+            if not argv or not string_list(argv) or example_matches(pattern, argv, canonical, host_paths) != expected:
+                raise ValueError("invalid prefix_rule example")
+    return pattern, canonical, decision
 
 
 def codex_rules(text):
     """Read literal rule declarations. Reject constructs that require evaluation."""
-    forbidden = []
-    for statement in ast.parse(text).body:
-        call = statement.value if isinstance(statement, ast.Expr) else None
-        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name) or len(call.args) > 1:
-            raise ValueError("expected a literal rule declaration")
-        fields = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords}
-        first = "pattern" if call.func.id == "prefix_rule" else "name"
-        if None in fields or len(fields) != len(call.keywords) or call.args and first in fields:
-            raise ValueError("invalid rule arguments")
-        if call.args:
-            fields[first] = ast.literal_eval(call.args[0])
-        if call.func.id == "host_executable":
-            if set(fields) != {"name", "paths"} or not isinstance(fields["name"], str) or not strings(fields["paths"]):
-                raise ValueError("invalid host_executable declaration")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        warnings.simplefilter("ignore", DeprecationWarning)
+        statements = ast.parse(text).body
+    # Python can silently join adjacent string literals and accept a Unicode string prefix.
+    # Codex's Starlark parser rejects both.
+    previous_string = False
+    for token in tokenize.generate_tokens(StringIO(text).readline):
+        if token.type in (tokenize.NL, tokenize.COMMENT):
             continue
-        if call.func.id != "prefix_rule" or fields.keys() - {
-            "pattern", "decision", "justification", "match", "not_match", "canonical_matching",
-        }:
+        is_string = token.type == tokenize.STRING
+        if is_string and (previous_string or token.string[0] not in "'\"rR"):
+            raise ValueError("unsupported Starlark string literal")
+        previous_string = is_string
+    prefixes = []
+    host_paths = {}
+    for statement in statements:
+        call = statement.value if isinstance(statement, ast.Expr) else None
+        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+            raise ValueError("expected a literal rule declaration")
+        name = call.func.id
+        if name not in RULE_PARAMETERS:
             raise ValueError("unsupported rule declaration")
-        pattern = fields.get("pattern")
-        decision = fields.get("decision", "allow")
-        if (not isinstance(pattern, list) or not pattern
-                or not all(isinstance(token, str) or strings(token) for token in pattern)
-                or decision not in ("allow", "prompt", "forbidden")
-                or not isinstance(fields.get("justification", ""), str)
-                or not isinstance(fields.get("canonical_matching", False), bool)):
-            raise ValueError("invalid prefix_rule declaration")
-        for key, expected in (("match", True), ("not_match", False)):
-            examples = fields.get(key, [])
-            if not isinstance(examples, list):
-                raise ValueError("invalid prefix_rule examples")
-            for example in examples:
-                argv = shlex.split(example) if isinstance(example, str) else example
-                if not strings(argv) or prefix_matches(pattern, argv) != expected:
-                    raise ValueError("invalid prefix_rule example")
-        if decision == "forbidden":
-            forbidden.append(pattern)
-    return Check(missing=tuple(command for command in DENIES
-                               if not any(prefix_matches(pattern, command.split()) for pattern in forbidden)))
+        fields = literal_args(call, RULE_PARAMETERS[name])
+        validate_justification(fields)
+        if name == "host_executable":
+            key, declared = host_executable(fields)
+            host_paths[key] = declared
+        elif name == "network_rule":
+            network_rule(fields)
+        else:
+            prefixes.append(fields)
+    forbidden = [(pattern, canonical) for pattern, canonical, decision in
+                 (prefix_rule(fields, host_paths) for fields in prefixes) if decision == "forbidden"]
+    return Check(missing=tuple(command for command in DENIES if not any(
+        prefix_matches(pattern, command.split(), canonical) for pattern, canonical in forbidden)))
 
 
 def deny_snippet(harness, commands):
@@ -173,21 +303,24 @@ def inspect(homes, selected, grants):
             target = path.resolve(strict=True)
             if paths.regular(target) is None:
                 raise FileNotFoundError
-            encoding = "utf-8-sig" if path.suffix == ".json" else "utf-8"
+            encoding = "utf-8-sig" if path.suffix in (".json", ".toml") else "utf-8"
             check = parse(target.read_text(encoding=encoding))
         except FileNotFoundError:
             issue("missing_file", "Required file is missing.", snippet=snippet)
             return
-        except (OSError, ValueError, SyntaxError, RuntimeError, OverflowError, TypeError):
+        except (OSError, ValueError, SyntaxError, tokenize.TokenError, RuntimeError, OverflowError, TypeError):
             # Some parser exceptions include source text. Keep user configuration out of the report.
             issue("unreadable_file", "Could not read the supported permission settings or rules.", snippet=snippet)
             return
         if check.missing:
-            issue("missing_deny", "Missing universal denies for " + " and ".join(check.missing) + ".",
-                  snippet=deny_snippet(harness, check.missing))
+            message = "Missing universal denies for " + " and ".join(check.missing) + "."
+            if harness == "claude":
+                message += (" Doctor recognizes only the reference spellings with a trailing space-star or :*. "
+                            "A broad hc send deny also blocks worker callbacks.")
+            issue("missing_deny", message, snippet=deny_snippet(harness, check.missing))
         warnings.extend(check.warnings)
         for key, value in check.automated.items():
-            target = f"permission-mode {harness} {key}={value}"
+            target = f"permission-mode: {harness} {key}={value}"
             if target not in grants:
                 command = ('gongyu ledger decide --action approve-grant --actor owner '
                            f'--target "{target}" --expires-in <dur> --reason "<why>" --home {quote(str(homes.home))}')

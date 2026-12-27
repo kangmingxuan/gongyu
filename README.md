@@ -60,7 +60,7 @@ Plan: 9 to create, 0 to update, 0 conflicts.
 Next: gongyu apply --harnesses codex --runtime none
 ```
 
-After the owner approves the plan, run the exact `Next:` command. Set the verified Primary Tech Lead with `gongyu config lead`. Edit the prose overlay, then run the same apply command again. See the [setup guide](docs/setup.md#3-apply-and-complete-local-setup). Then confirm the result:
+After the owner approves the plan, run the exact `Next:` command. Set the verified Primary Tech Lead with `gongyu config lead`. Edit the prose overlay, then run the same apply command again. See the [setup guide](docs/setup.md#installation-checklist). Then confirm the result:
 
 ```text
 $ gongyu doctor --strict
@@ -165,7 +165,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 
 ## Guides
 
-- [Setup guide](docs/setup.md) — Code vs. prompt onboarding boundary, four-phase setup, and Windows directory junction support.
+- [Setup guide](docs/setup.md) — Linear installation checklist and Windows directory junction support.
 - [Usage and smoke test](docs/usage.md) — Launch commands, 1-minute workspace-read-only smoke test, capability routing prompts, and `gongyu ledger` loop.
 - [Methodology](docs/methodology.md) — Architecture, agent qualification, parallel work rules, controlled trials, and local history.
 - [Permissions and safety](docs/permissions-and-safety.md) — Platform containment, approval and prompt inspection rules, untrusted input, and reference harness configs.

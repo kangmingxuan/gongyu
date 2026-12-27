@@ -115,7 +115,7 @@
     "assets": [
       {
         "id": "docs/setup.md",
-        "description": "Follow the four setup phases."
+        "description": "Follow the installation checklist."
       },
       {
         "id": "docs/json.md",

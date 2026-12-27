@@ -1,14 +1,17 @@
 import io
 import json
 import os
+import shlex
+import sqlite3
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY, seed_permissions
-from gongyu import ledger, permissions
+from gongyu import ledger, permissions, ui
 from gongyu.cli import main
 from gongyu.guidance import quote
 
@@ -21,7 +24,7 @@ class PermissionParserTests(unittest.TestCase):
                     "deny": [f"Bash(hc exec{suffix})", f"Bash(hc send --force{suffix})"],
                     "defaultMode": "auto",
                 }}))
-                self.assertEqual(check.missing, ())
+                self.assertEqual(check.missing, () if suffix else ("hc exec", "hc send --force"))
                 self.assertEqual(check.automated, {"permissions.defaultMode": "auto"})
                 self.assertEqual(len(check.warnings), 0 if suffix else 2)
         check = permissions.claude('{"permissions":{"defaultMode":"bypassPermissions"}}')
@@ -80,6 +83,53 @@ prefix_rule(pattern=['hc','send'], decision='allow')
 """
         self.assertEqual(permissions.codex_rules(text).missing, ())
 
+    def test_codex_positional_declarations_and_absolute_examples(self):
+        executable = Path.cwd() / "bin/hc"
+        examples = [f"{shlex.quote(str(executable))} exec fixture"]
+        text = f"""
+prefix_rule(["hc", "exec"], "forbidden", {json.dumps(examples)}, [], "Fixture", True)
+prefix_rule(["hc", "send", "--force"], "forbidden", [["hc", "send", "--force", "fixture"]],
+            [[{json.dumps(str(executable))}, "send", "fixture"]])
+host_executable("hc", [{json.dumps(str(executable))}])
+host_executable(name="git", paths=[])
+"""
+        self.assertEqual(permissions.codex_rules(text).missing, ())
+
+    def test_codex_examples_apply_host_paths_and_canonical_matching(self):
+        declared = str(Path.cwd() / "bin/hc")
+        other = str(Path.cwd() / "other/hc")
+        declaration = f'host_executable("hc", [{json.dumps(declared)}])'
+        prefix = 'prefix_rule(["HC", "EXEC"], "forbidden", canonical_matching=True'
+        match = json.dumps([[declared, "exec"]])
+        not_match = json.dumps([[other, "exec"]])
+        text = f"{prefix}, match={match}, not_match={not_match})\n{declaration}"
+        self.assertEqual(permissions.codex_rules(text).missing, ("hc send --force",))
+        with self.assertRaises(ValueError):
+            permissions.codex_rules(f"{prefix}, match={not_match})\n{declaration}")
+
+    def test_codex_example_comments_only_start_at_token_boundaries(self):
+        text = """
+prefix_rule(["git", "abc#def"], match=["git abc#def # tail"], not_match=["git abc #def"])
+prefix_rule(["git", "#fixture"], match=["git '#fixture'"], not_match=["git #fixture"])
+"""
+        self.assertEqual(permissions.codex_rules(text).missing, permissions.DENIES)
+
+    def test_codex_network_rules_validate_without_command_coverage(self):
+        baseline = permissions.deny_snippet("codex", permissions.DENIES)
+        network = 'network_rule(host="example.com", protocol="https", decision="allow", justification="Fixture")\n'
+        self.assertEqual(permissions.codex_rules(baseline + network).missing, ())
+        self.assertEqual(permissions.codex_rules(network).missing, permissions.DENIES)
+        for text in (
+            'network_rule("https://example.com", "https", "allow")',
+            'network_rule("*.example.com", "https", "allow")',
+            'network_rule("[::1]:abc", "https", "allow")',
+            'network_rule("example.com", "unknown", "allow")',
+            'network_rule("example.com", "https", "unknown")',
+            'network_rule("example.com", "https", "allow", "")',
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                permissions.codex_rules(baseline + text)
+
     def test_codex_checks_only_matching_forbidden_prefixes(self):
         text = """
 # prefix_rule(pattern=["hc","exec"], decision="forbidden")
@@ -100,6 +150,15 @@ prefix_rule(pattern=["hc","send","--force"], justification="forbidden")
             'prefix_rule(pattern=["hc",[]], decision="forbidden")',
             'prefix_rule(pattern=["hc","exec"], decision="forbidden", match=["hc send"])',
             'prefix_rule(pattern=["hc","exec"], decision="forbidden", not_match=["hc exec bash"])',
+            'prefix_rule(pattern=["git"], decision="prompt", justification="")',
+            'prefix_rule(pattern=["git"], decision="prompt", justification=" ")',
+            'prefix_rule(pattern=["git"], decision="prompt", canonical_matching="true")',
+            'prefix_rule(["git", "ab" "cd"], "prompt")',
+            'prefix_rule([u"git"], "prompt")',
+            'host_executable(name="git", paths=["git"])',
+            'host_executable(name="bin/git", paths=[])',
+            'host_executable(name="", paths=[])',
+            f'host_executable(name="git", paths=[{json.dumps(str(Path.cwd() / "bin/other"))}])',
             'if False:\n    prefix_rule(pattern=["hc","exec"], decision="forbidden")',
         ):
             with self.subTest(text=text), self.assertRaises((ValueError, SyntaxError)):
@@ -119,6 +178,171 @@ prefix_rule(pattern=["hc","send","--force"], justification="forbidden")
 
 
 class PermissionDoctorTests(HostCase):
+    approval_target = "permission-mode: codex approval_policy=never"
+
+    def install_codex(self):
+        self.seed_permission_baseline("codex")
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "codex", "--runtime", "none")
+        self.set_lead()
+
+    def grant(self, target, *scope, duration="1h"):
+        return self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner",
+                         "--target", target, "--expires-in", duration, "--reason", "Fixture", *scope)
+
+    def test_claude_bare_rules_individually_block_until_repaired(self):
+        self.which.side_effect = lambda name: name if name == "claude" else None
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "claude", "--runtime", "none")
+        self.set_lead("claude")
+        for command in permissions.DENIES:
+            with self.subTest(command=command):
+                rules = [f"Bash({prefix}{'' if prefix == command else ' *'})" for prefix in permissions.DENIES]
+                self.put(".claude/settings.json", json.dumps({"permissions": {"deny": rules}}))
+                blocked = self.call("doctor", "--strict", code=1)["permissions"]
+                issue, = blocked["issues"]
+                self.assertEqual(issue["code"], "missing_deny")
+                self.assertIn(f"Bash({command}) matches only the bare command", blocked["warnings"][0])
+                repair, = json.loads(issue["snippet"])["permissions"]["deny"]
+                self.assertEqual(repair, f"Bash({command} *)")
+                self.put(".claude/settings.json", json.dumps({"permissions": {"deny": [*rules, repair]}}))
+                self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+
+    def test_claude_broad_send_deny_explains_reference_spellings_and_callbacks(self):
+        self.which.side_effect = lambda name: name if name == "claude" else None
+        self.put(".claude/settings.json", '{"permissions":{"deny":["Bash(hc exec *)","Bash(hc send:*)"]}}')
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(issue["code"], "missing_deny")
+        self.assertIn("reference spellings", issue["message"])
+        self.assertIn("blocks worker callbacks", issue["message"])
+
+    def test_doctor_accepts_json_and_toml_bom_but_rejects_rules_bom(self):
+        self.install_codex()
+        self.which.side_effect = lambda name: name if name in ("codex", "copilot") else None
+        self.put(".copilot/settings.json", b'\xef\xbb\xbf{}')
+        self.put(".codex/config.toml", b'\xef\xbb\xbfapprovals_reviewer = "user"\n')
+        self.call("apply", "--harnesses", "codex,copilot")
+        self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+        self.put(".codex/rules/default.rules", b"\xef\xbb\xbf" +
+                 permissions.deny_snippet("codex", permissions.DENIES).encode())
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(issue["code"], "unreadable_file")
+        self.assertTrue(issue["path"].endswith("default.rules"))
+
+    def test_damaged_timestamps_in_the_v2_schema_do_not_authorize(self):
+        self.install_codex()
+        self.put(".codex/config.toml", 'approval_policy = "never"\n')
+        with closing(sqlite3.connect(self.home / ".agents/local/ledger.db")) as db, db:
+            for created, expiry in (
+                ("2026-12-26T00:00:00.000000Z", "broken"),
+                ("2026-12-26T00:00:00.000000Z", "2026-12-27T00:00:00Z"),
+                ("2026-00-27T00:00:00.000000Z", "2026-12-28T00:00:00.000000Z"),
+                ("2026-12-26T00:00:00+00:00", "2026-12-28T00:00:00.000000Z"),
+            ):
+                ledger.record_decision(db, None, created, "approve-grant", "owner", "Fixture",
+                                       grant_target=self.approval_target, expires_at=expiry)
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
+        at = datetime(2026, 12, 27, tzinfo=timezone.utc)
+        with patch.object(ledger, "now", return_value=at):
+            blocked = self.call("doctor", "--strict", code=1)
+            self.assertTrue(blocked["ledger"]["valid"])
+            self.assertEqual(blocked["ledger"]["active_decisions"], 0)
+            self.assertEqual(blocked["permissions"]["issues"][0]["target"], self.approval_target)
+            self.grant(self.approval_target)
+            self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+
+    def test_attempt_and_binding_grants_do_not_acknowledge_shared_permissions(self):
+        self.install_codex()
+        self.put(".codex/config.toml", 'approval_policy = "never"\n')
+        binding = ("--harness", "codex", "--model", "example", "--role", "code-review")
+        attempt = self.call("ledger", "assign", *binding, "--task-id", "fixture", "--effort", "default",
+                            "--trust-level", "trusted")["assignment"]["attempt_id"]
+        for scope in (("--attempt-id", attempt), binding):
+            self.grant(self.approval_target, *scope)
+            report = self.call("doctor", "--strict", code=1)
+            self.assertEqual(report["permissions"]["issues"][0]["target"], self.approval_target)
+        self.grant(self.approval_target)
+        self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+
+    def test_non_owner_and_non_grant_rows_cannot_authorize_even_with_tampered_checks(self):
+        self.install_codex()
+        self.put(".codex/config.toml", 'approval_policy = "never"\nsandbox_mode = "danger-full-access"')
+        sandbox_target = "permission-mode: codex sandbox_mode=danger-full-access"
+        at = ledger.now()
+        before = ledger.timestamp(at - timedelta(minutes=1))
+        expiry = ledger.timestamp(at + timedelta(hours=1))
+        db_path = self.home / ".agents/local/ledger.db"
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("PRAGMA ignore_check_constraints=ON")
+            ledger.record_decision(db, None, before, "approve-grant", "tech-lead", "Fixture",
+                                   grant_target=self.approval_target, expires_at=expiry)
+            ledger.record_decision(db, None, before, "cooldown", "owner", "Fixture", pool_route="code-review",
+                                   grant_target=sandbox_target, expires_at=expiry)
+        read_database = ledger.read_database
+
+        @contextmanager
+        def tampered_checks(path):
+            with read_database(path) as db:
+                db.execute("PRAGMA ignore_check_constraints=ON")
+                yield db
+
+        with patch.object(ledger, "read_database", side_effect=tampered_checks):
+            report = self.call("doctor", "--strict", code=1)
+        self.assertTrue(report["ledger"]["valid"])
+        self.assertEqual(report["ledger"]["active_decisions"], 2)
+        self.assertEqual({issue["target"] for issue in report["permissions"]["issues"]},
+                         {self.approval_target, sandbox_target})
+
+    def test_ledger_snapshot_error_discards_collected_grants(self):
+        self.install_codex()
+        self.put(".codex/config.toml", 'approval_policy = "never"\n')
+        self.grant(self.approval_target)
+        self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+        read_database = ledger.read_database
+
+        @contextmanager
+        def changed_during_read(path):
+            with read_database(path) as db:
+                yield db
+            raise ValueError("Ledger changed during inspection. Retry the command.")
+
+        with patch.object(ledger, "read_database", side_effect=changed_during_read):
+            report = self.call("doctor", "--strict", code=1)
+        self.assertFalse(report["ledger"]["valid"])
+        self.assertEqual(report["permissions"]["issues"][0]["target"], self.approval_target)
+
+    def test_each_mode_needs_its_own_grant_and_standing_grants_fold_by_category(self):
+        self.install_codex()
+        self.put(".codex/config.toml", 'approval_policy = "never"\napprovals_reviewer = "auto_review"\n')
+        review_target = "permission-mode: codex approvals_reviewer=auto_review"
+        self.grant(self.approval_target.replace("mode: ", "mode "), duration="30d")
+        report = self.call("doctor", "--strict", code=1)
+        self.assertEqual({issue["target"] for issue in report["permissions"]["issues"]},
+                         {self.approval_target, review_target})
+        self.grant(self.approval_target, duration="30d")
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(issue["target"], review_target)
+        self.grant(review_target, duration="30d")
+        self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            self.assertEqual(main(["ledger", "open", "--color=never", "--home", str(self.home)]), 0)
+        self.assertIn("permission-mode (2) | expires in", stream.getvalue())
+
+    def test_permission_issue_paths_use_windows_display_spelling(self):
+        home = PureWindowsPath(r"C:\owner home")
+        path = str(home / ".claude/settings.json")
+        message = f"claude permissions at {path}: Required file is missing."
+        report = {"actions": [], "permissions": {"issues": [{"path": path}]}, "issues": [message]}
+        view = ui.Display(io.StringIO(), mode="never")
+        with (patch.object(ui, "Path", PureWindowsPath), patch.object(ui.os, "sep", "\\"),
+              patch.object(ui, "home_path", return_value=home), patch.object(ui, "custom_home", return_value=home)):
+            lines = ui.issues(view, SimpleNamespace(verbose=False), report)
+        self.assertEqual(lines, [
+            "[issue] claude permissions at <home>/.claude/settings.json: Required file is missing.",
+        ])
+
     def test_install_blocking_then_converged_with_printed_snippet(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         codex = self.root / "custom codex"
@@ -162,7 +386,7 @@ class PermissionDoctorTests(HostCase):
         self.set_lead()
         blocked = self.call("doctor", *flags, code=1)
         issue, = blocked["permissions"]["issues"]
-        target = "permission-mode copilot defaultPermissionMode=autopilot"
+        target = "permission-mode: copilot defaultPermissionMode=autopilot"
         self.assertEqual(issue["target"], target)
         self.assertEqual(issue["path"], str(config))
         self.assertEqual(issue["code"], "unacknowledged_mode")

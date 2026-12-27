@@ -106,16 +106,16 @@ Doctor reads the files below for each selected harness, including worker-only ha
 | Copilot | `<effective Copilot home>/settings.json` | Flags `defaultPermissionMode` of `allow-all`, `autopilot`, or `assisted`. Under Herdr, the worker template check covers launch guards. |
 | Kimi | None | Doctor reports the permission check as uninspected in verbose and JSON output. |
 
-Use the two reference denies for `hc exec` and `hc send --force`. Doctor recognizes Claude's trailing ` *` and `:*` patterns. It also recognizes a bare rule and warns that it covers only the bare command. Use a trailing wildcard to cover arguments. Codex checks literal declarations and matches ordered tokens, including lists of alternative tokens. Computed rules require manual review. Doctor checks the listed files only. Verify the remaining Tier-1 denies, other settings layers, and shell wrapper behavior in the effective launch.
+Use the two reference denies for `hc exec` and `hc send --force`. Doctor requires Claude's reference command spellings with a trailing ` *` or `:*`. A bare rule matches only the command without arguments. A broad `hc send` deny also blocks worker callbacks. Codex checks literal declarations and matches ordered tokens, including lists of alternative tokens. Computed rules require manual review. Doctor checks the listed files only. Verify the remaining Tier-1 denies, other settings layers, and shell wrapper behavior in the effective launch.
 
-Each reported automated setting blocks strict doctor until it changes or the ledger contains an active owner grant with the exact target `permission-mode <harness> <key>=<value>`. Obtain the owner's explicit approval before recording a grant. Use the exact target from doctor and substitute the approved duration and reason:
+Each reported automated setting blocks strict doctor until it changes or the ledger contains an active host-wide owner grant with the exact target `permission-mode: <harness> <key>=<value>`. Obtain the owner's explicit approval before recording a grant. Use the exact target from doctor and substitute the approved duration and reason:
 
 ```sh
 gongyu ledger decide --action approve-grant --actor owner \
-  --target "permission-mode claude permissions.defaultMode=auto" --expires-in <dur> --reason "<why>"
+  --target "permission-mode: claude permissions.defaultMode=auto" --expires-in <dur> --reason "<why>"
 ```
 
-Doctor prints the installation's effective `--home` in the grant command because it locates the ledger. Use the original harness home flags when rerunning doctor. Each setting and value requires its own grant. Expired or revoked grants no longer satisfy the check.
+Doctor prints the installation's effective `--home` in the grant command because it locates the ledger. Use the original harness home flags when rerunning doctor. Record a separate host-wide grant for each setting and value. Doctor checks the grant's creation and expiration as UTC instants and requires canonical UTC timestamps from the ledger writer. Expired, revoked, attempt-scoped, and binding-scoped grants do not satisfy the check.
 
 ## Pre-Launch Effective Permission Gate
 

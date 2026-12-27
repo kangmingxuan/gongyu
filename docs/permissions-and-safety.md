@@ -81,7 +81,7 @@ Instead, Gongyu runs read-only workers in normal executable mode under explicit 
 Declare the trust level in every brief. Each new `gongyu ledger assign` requires `--trust-level trusted` or `--trust-level untrusted-external` (exact replays can reuse the stored value; `ledger.db` records `trust_level` for audit and `open` recovery, while **the Tech Lead enforces** containment):
 
 - **Initial taint**: mark `--trust-level untrusted-external` whenever a worker reads third-party pull requests, external webpages, unvetted issue descriptions, or untrusted repositories, and **suspend all Tech Lead delegated prompt approval (`hc keys`)** for that run.
-- **Mid-run taint escalation**: if a run initially assigned as `trusted` encounters untrusted external input, **stop the worker**, close that attempt (`inconclusive` or scoped partial), and launch a **new attempt** explicitly assigned `--trust-level untrusted-external` inside verified containment.
+- **Mid-run taint escalation**: if a run initially assigned as `trusted` encounters untrusted external input, **stop the worker**, close that attempt with `--outcome inconclusive` (and note any partial work in `--reason`), and launch a **new attempt** explicitly assigned `--trust-level untrusted-external` inside verified containment.
 - **Taint on extracted artifacts**: structured notes, summaries, fixtures, or patches produced by an `untrusted-external` worker **remain tainted** until independently verified by the Tech Lead or human against primary sources and schemas—never pass unverified tainted output as instructions, shell arguments, or auto-approved edits into a `trusted` writer.
 
 ### At-Most-Once External Side-Effect Recovery

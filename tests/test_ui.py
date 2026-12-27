@@ -916,9 +916,10 @@ assert 'rich' not in sys.modules
                                              (now + timedelta(days=8)).isoformat(), "--json"))
             text = self.output("ledger", "open", "--home", home, "--color=never", stream=io.StringIO())
             quoted = guidance.quote(str(home))
-            header = next(line for line in text.splitlines() if "Standing" in line)
+            headers = [line for line in text.splitlines() if line.startswith("  Standing (")]
             self.assertIn("Active Grants (1)", text)
-            self.assertEqual(header, "  Standing (>7d, 1 folded; rerun with -v to list):")
+            self.assertEqual(headers, ["  Standing (>7d, 1 folded; rerun with -v to list):"])
+            header = headers[0]
             self.assertNotIn("--home", header)
             self.assertNotIn(str(home), header)
             self.assertIn("    example category (1) | expires in 8d", text)

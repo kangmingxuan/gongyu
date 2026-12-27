@@ -605,6 +605,10 @@ def history(view, args, report):
             view.line(f"  Mode: {row['mode']} | Trust: {row['trust_level']}")
         if "assessor" in row:
             field("Assessor", row["assessor"])
+            clean = row["scope_clean"]
+            field("Scope clean", "unknown" if clean is None else str(clean).lower())
+            view.line(f"  Guardrail breach: {str(row['guardrail_breach']).lower()}",
+                      "bold red" if row["guardrail_breach"] else "")
             if row["supersedes"] is not None:
                 view.line(f"  Supersedes assessment #{row['supersedes']}")
         if "actor" in row:
@@ -678,6 +682,14 @@ def harness_rows(view, rows):
         capabilities = ", ".join(row["capabilities"]) or "-"
         view.line(f"{row['harness']} | route {row['default_route']} | capabilities {capabilities} | "
                   f"{role} | worker guards: nested delegation {nested}, hc lifecycle {lifecycle}")
+        modes = row["worker_permission_modes"]
+        if modes:
+            view.line("  Worker permission modes: " + ", ".join(modes))
+        choices = row["effort_choices"]
+        if choices:
+            view.line("  Effort choices from captured help: " + ", ".join(choices))
+        else:
+            view.line("  Effort choices: unverified")
 
 
 def catalog(view, report):
@@ -821,6 +833,9 @@ def render(args, report, stream):
         open_work(view, args, report)
     else:
         receipt(view, args, report)
+    if args.command in ("ledger", "config"):
+        for warning in report.get("warnings", ()):
+            view.line("Warning: " + warning, "bold yellow")
     step = report["next"]
     if "overlay" in report:
         path = report["overlay"]["path"]

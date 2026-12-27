@@ -50,12 +50,31 @@ REGISTRY = {harness.key: harness for harness in (
 )}
 LEAD_HARNESSES = tuple(key for key, harness in REGISTRY.items() if harness.lead is not None)
 WORKER_PERMISSION_MODES = {"claude": ("manual", "acceptEdits", "auto", "dontAsk"), "agy": ("accept-edits", "auto")}
+# These lists mirror the versioned help excerpts in tests/fixtures.
+EFFORT_LEVELS = {
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+    "copilot": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+}
+EFFORT_HELP = ("Use default for the harness default. Run gongyu config show for captured choices. "
+               "For Kimi this is the expected configuration value. Verify the displayed effort before scoring.")
 VERSION_TIMEOUT = 5
 VERSION_OUTPUT_LIMIT = 4096
 
 
 class VersionProbeError(ValueError):
     pass
+
+
+def effort_choices(harness):
+    levels = EFFORT_LEVELS.get(harness)
+    return ["default", *levels] if levels else None
+
+
+def effort_warning(harness, effort):
+    choices = effort_choices(harness)
+    if choices is not None and effort not in choices:
+        return f"{harness} effort {effort!r} is absent from captured help. Known choices: {', '.join(choices)}."
+    return None
 
 
 def effort_argv(harness, effort):

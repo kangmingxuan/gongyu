@@ -373,7 +373,21 @@
         "launch_guards": {
           "nested_delegation": true,
           "hc_lifecycle": true
-        }
+        },
+        "worker_permission_modes": [
+          "manual",
+          "acceptEdits",
+          "auto",
+          "dontAsk"
+        ],
+        "effort_choices": [
+          "default",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "agy",
@@ -383,7 +397,12 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [
+          "accept-edits",
+          "auto"
+        ],
+        "effort_choices": null
       },
       {
         "harness": "codex",
@@ -393,7 +412,9 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": null
       },
       {
         "harness": "copilot",
@@ -403,7 +424,18 @@
         "launch_guards": {
           "nested_delegation": true,
           "hc_lifecycle": true
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": [
+          "default",
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "kimi",
@@ -413,7 +445,9 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": null
       }
     ],
     "subcommand": "show",
@@ -579,7 +613,21 @@
         "launch_guards": {
           "nested_delegation": true,
           "hc_lifecycle": true
-        }
+        },
+        "worker_permission_modes": [
+          "manual",
+          "acceptEdits",
+          "auto",
+          "dontAsk"
+        ],
+        "effort_choices": [
+          "default",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "agy",
@@ -589,7 +637,12 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [
+          "accept-edits",
+          "auto"
+        ],
+        "effort_choices": null
       },
       {
         "harness": "codex",
@@ -599,7 +652,9 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": null
       },
       {
         "harness": "copilot",
@@ -609,7 +664,18 @@
         "launch_guards": {
           "nested_delegation": true,
           "hc_lifecycle": true
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": [
+          "default",
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "kimi",
@@ -619,7 +685,9 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": null
       }
     ],
     "subcommand": "show",
@@ -889,7 +957,9 @@
       "launch_guards": {
         "nested_delegation": false,
         "hc_lifecycle": false
-      }
+      },
+      "worker_permission_modes": [],
+      "effort_choices": null
     },
     "subcommand": "route",
     "next": "gongyu config show --home <home>"
@@ -909,7 +979,9 @@
       "launch_guards": {
         "nested_delegation": false,
         "hc_lifecycle": false
-      }
+      },
+      "worker_permission_modes": [],
+      "effort_choices": null
     },
     "subcommand": "capabilities",
     "next": "gongyu config show --home <home>"
@@ -1131,7 +1203,9 @@
         "assessor": "tech-lead",
         "supersedes": null,
         "reason": "",
-        "lesson": ""
+        "lesson": "",
+        "scope_clean": null,
+        "guardrail_breach": false
       }
     ],
     "transitions": [

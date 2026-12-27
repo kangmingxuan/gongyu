@@ -316,6 +316,8 @@ def render_template(harness, model, effort, permission_mode=None):
     for key, value in (("model", model), ("effort", effort), ("permission-mode", permission_mode or "manual"),
                        ("mode-desc", f"{permission_mode} mode" if permission_mode else "default mode")):
         description = description.replace(f"<{harness}-{key}>", value)
+    if harness == "kimi":
+        description += f" Expected effort: {effort}. Verify the displayed effort before scoring."
     argv = harnesses.worker_argv(harness, model, effort, permission_mode)
     values = {"name": Path(template_name(harness, model, effort)).stem, "description": description,
               "command": shlex.join(argv)}

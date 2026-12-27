@@ -530,12 +530,22 @@ assert 'rich' not in sys.modules
             self.assertEqual(receipt["notes"][1]["note"], note)
 
     def test_open_never_abbreviates_to_another_exact_id(self):
-        for attempt in ("review01", "review01-B"):
+        for attempt in ("review01", "review01-B", "review02-A", "review02-B", "review03-unique"):
             self.call("ledger", "assign", "--task-id", "task", "--attempt-id", attempt, "--role", "code-review",
                       "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
         self.call("ledger", "assess", "--attempt-id", "review01", "--outcome", "pass")
         text = self.output("ledger", "open", "--home", self.home, "--color=never")
         self.assertIn("task task | code-review | review01-B", text)
+        self.assertIn("task task | code-review | review02-A", text)
+        self.assertIn("task task | code-review | review02-B", text)
+        self.assertIn("task task | code-review | review03\n", text)
+        self.call("ledger", "assess", "--attempt-id", "review02-A", "--outcome", "pass",
+                  "--scope-clean", "false", "--guardrail-breach")
+        text = self.output("ledger", "open", "--home", self.home, "--color=never")
+        self.assertIn("task task | code-review | review02-B", text)
+        log = self.output("ledger", "log", "--home", self.home, "--color=never", "--attempt-id", "review02-A")
+        self.assertIn("Scope clean: false", log)
+        self.assertIn("Guardrail breach: true", log)
 
     def test_owner_created_binding_receipt(self):
         receipt = self.output("ledger", "decide", "--home", self.home, "--action", "retire", "--actor", "owner",
@@ -1172,8 +1182,11 @@ assert 'rich' not in sys.modules
             self.assertIn("Status: Not installed (fresh)", out)
             self.assertEqual(self.output("show", "docs/setup.md"), assets.read("docs/setup.md").decode())
         model = "[/][bold]example-\u03a9\u4e2d\x1b[2J\nrow"
+        args = ["--role", "code-review", "--harness", "codex", "--model", model, "--task-id", "t",
+                "--attempt-id", "legacy", "--effort", "default", "--trust-level", "trusted"]
+        with patch.object(ledger, "validate_identity"):
+            self.call("ledger", "assign", *args)
         for stream in (Terminal, AsciiTerminal):
-            args = ["--role", "code-review", "--harness", "codex", "--model", model, "--task-id", "t", "--effort", "default", "--trust-level", "trusted"]
             receipt = self.output("ledger", "assign", "--home", self.home, *args, stream=stream())
             self.assertIn("[/][bold]example-", receipt)
             self.assertIn("\\x1b[2J\\nrow", receipt)

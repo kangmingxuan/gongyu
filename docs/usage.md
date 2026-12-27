@@ -11,7 +11,7 @@
 
 Run `gongyu config show` to read the Primary Tech Lead. The launch arguments depend on its harness and effort. Doctor omits the effort flag when the configured effort is `default`. The route identifies the agent in SQLite. Configure and verify the corresponding access path in the harness.
 
-For `gongyu config lead`, the route and model use the launch command's identifier format. Use word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`. Use single spaces between words. Avoid a leading hyphen.
+Ledger and config writes use the same identifier rules. Models and routes allow word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`, with single spaces between words. Effort allows ASCII letters, digits, underscores, dots, and hyphens. Each value must start with a character other than a hyphen. Gongyu trims and lowercases routes and efforts. Model IDs preserve case and must have no outer whitespace. Malformed values return `invalid_usage`.
 
 - **Claude Code:** `claude --agent tech-lead --disallowedTools Agent --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
@@ -103,6 +103,8 @@ See the [JSON report contract](json.md) for report variants and exit codes. By d
 
 Use `gongyu ledger log` to find assessment IDs, lessons, and past decisions. It shows the latest 20 events across assignments, assessments, decisions, and transitions. The terminal shows the newest first. A transition records the state change observed when its cause was processed. Combine `--task-id`, `--attempt-id`, and `--role` to narrow the results. Task and attempt filters exclude decisions without a linked attempt. Set `--limit` to a positive integer to change the total. Use `-v` for full reasons.
 
+Each log assessment shows whether work stayed in scope and whether a guardrail breach occurred. Scope is unknown if the assessor omitted it. On `matrix` and `log`, an unknown role returns exit code 2 with a catalog hint.
+
 ```sh
 # Session start, resume, or post-compaction recovery (does not rebuild matrix.md)
 gongyu ledger open
@@ -172,7 +174,11 @@ To start a fresh ledger on 0.13:
 
 ### Assignment and Assessment
 
-Run `gongyu ledger role list` to choose a declared role. Run `gongyu config show` to check the harness's default route. For a new attempt, provide `--effort` and `--trust-level`. The effort `default` uses the harness default. When you omit `--route`, the CLI uses the configured default. Replay an assignment with its exact ID. Omitted identity fields such as route and effort keep the recorded values. A conflicting value fails. An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, `decide`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. Use `gongyu ledger open -v` or `--json` for full pending IDs.
+Run `gongyu ledger role list` to choose a declared role. Run `gongyu config show` to check the harness's default route and captured effort choices. For a new attempt, provide `--effort` and `--trust-level`. Use `default` for the harness default. If a value falls outside the harness's captured choices, a new assignment warns and records the supplied effort. Verify the effective value in the harness. When you omit `--route`, the CLI uses the configured default.
+
+Use the same task ID across retries. Keep outer whitespace and control characters out of task and attempt IDs for new assignments. Replay a stored assignment with its exact ID. Omitted identity fields such as route and effort keep the recorded values. A conflicting value fails.
+
+An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, `decide`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. The default `ledger open` view displays full IDs when an eight-character prefix is shared, including by a closed attempt. Use `-v` or `--json` for all full pending IDs.
 
 `assign` probes the harness CLI version for each new attempt. If the probe fails, pass `--harness-version` with the version number you observed, for example `1.2.3`. Exact replay returns the original version without probing.
 

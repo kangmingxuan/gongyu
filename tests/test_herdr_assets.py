@@ -215,11 +215,57 @@ class HerdrAssetTests(HostCase):
         self.call("apply", "--runtime", "herdr", *self.flags)
         self.set_lead()
         self.worker("add", model="vendor/example")
-        self.worker("add", model="vendor:example")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO workers VALUES ('codex', 'vendor:example', 'high', NULL)")
         blocked = self.call("apply", *self.flags, code=1)
         self.assertIn("same Herdr filename", " ".join(blocked["issues"]))
         self.assertFalse(self.programs.exists())
         self.assertFalse((self.core / "templates").exists())
+
+    def test_worker_add_rejects_filename_collisions(self):
+        self.worker("add", model="vendor/example")
+        for model in ("vendor:example", "Vendor/example"):
+            with self.subTest(model=model):
+                error = self.worker("add", model=model, code=1)["error"]
+                self.assertEqual(error["code"], "invalid_state")
+                self.assertIn("same Herdr filename", error["message"])
+        self.assertEqual([row["model"] for row in self.call("config", "show")["workers"]], ["vendor/example"])
+
+    def test_effort_guidance_matches_captured_help(self):
+        fixtures = ROOT / "tests/fixtures"
+        claude = (fixtures / "claude-2.1.358-effort.txt").read_text(encoding="utf-8")
+        copilot = (fixtures / "copilot-1.0.129-reasoning-effort.txt").read_text(encoding="utf-8")
+        captures = {"claude": claude.partition("(")[2].partition(")")[0],
+                    "copilot": copilot.partition("[possible values: ")[2].partition("]")[0]}
+        settings = {row["harness"]: row for row in self.call("config", "show")["harnesses"]}
+        for key in harnesses.REGISTRY:
+            self.assertEqual(settings[key]["worker_permission_modes"], list(harnesses.WORKER_PERMISSION_MODES.get(key, ())))
+            choices = ["default", *captures[key].split(", ")] if key in captures else None
+            self.assertEqual(settings[key]["effort_choices"], choices)
+        for key in captures:
+            self.worker("add", key, "example", "high")
+            error = self.worker("add", key, "example", "unlisted", code=2)["error"]
+            self.assertEqual(error["code"], "invalid_usage")
+            report = self.call("ledger", "assign", "--task-id", key, "--role", "code-review", "--harness", key,
+                               "--model", "example", "--effort", "unlisted", "--trust-level", "trusted")
+            self.assertIn("Known choices:", report["warnings"][0])
+            decision = self.call("ledger", "decide", "--action", "retire", "--actor", "owner", "--reason", "Review",
+                                 "--role", "code-review", "--harness", key, "--model", "other",
+                                 "--route", "default", "--effort", "unlisted")
+            self.assertEqual(decision["warnings"], report["warnings"])
+        self.call("apply", "--harnesses", "claude", "--runtime", "none")
+        self.assertIn("Known choices:", self.set_lead("claude", effort="unlisted")["warnings"][0])
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO workers VALUES ('claude', 'legacy', 'unlisted', NULL)")
+        self.assertIn("unlisted", [row["effort"] for row in self.call("config", "show")["workers"]])
+        self.worker("remove", "claude", "legacy", "unlisted")
+
+    def test_kimi_templates_label_expected_effort_even_with_identical_argv(self):
+        fields = [herdr.parse_herdr_template_frontmatter(herdr.render_template("kimi", "example", effort))
+                  for effort in ("high", "low")]
+        self.assertEqual(fields[0]["command"], fields[1]["command"])
+        for effort, row in zip(("high", "low"), fields):
+            self.assertIn(f"Expected effort: {effort}. Verify the displayed effort before scoring.", row["description"])
 
     def test_failed_receipt_write_rolls_back_stale_template_deletion(self):
         self.call("apply", "--runtime", "herdr", *self.flags)
@@ -436,7 +482,8 @@ class HerdrAssetTests(HostCase):
     def test_case_colliding_workers_cannot_create_an_invalid_receipt(self):
         self.install()
         self.worker("add", model="example")
-        self.worker("add", model="Example")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO workers VALUES ('codex', 'Example', 'high', NULL)")
         before = self.receipt.read_bytes()
         with patch.object(paths, "is_volume_case_insensitive", return_value=False):
             report = self.call("apply", *self.flags, code=1)

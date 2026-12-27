@@ -15,9 +15,11 @@ from datetime import datetime, timedelta, timezone
 from difflib import get_close_matches
 from itertools import islice
 from pathlib import Path
+from unicodedata import category
 
-from . import harnesses, paths
+from . import harnesses, herdr, paths
 from .guidance import follow
+from .ledger_values import OUTCOME_ALIAS
 from .scope import HARNESSES, UsageError, saved_record
 from .text import printable
 
@@ -25,8 +27,6 @@ from .text import printable
 KEY = ("harness", "route", "model", "effort", "role")
 FLAGS = (("is_primary", "primary"), ("active", "open"), ("reverify", "reverify"),
          ("cooldown", "cooldown"), ("owner_excluded", "excluded"))
-OUTCOMES = ("pass", "material_failure", "inconclusive")
-ACTIONS = ("promote-primary", "clear-primary", "retire", "retest", "approve-grant", "cooldown", "revoke")
 MIN_PREFIX = 8
 MAX_BYTES = 6000
 NOTE_LIMIT = 500
@@ -116,7 +116,7 @@ def sync_catalogs(db):
                 db.execute(f"DELETE FROM {table} WHERE name=?", (name,))
 
 
-def require_catalog_name(db, table, name):
+def require_catalog_name(db, table, name, *, args=None):
     rows = {row["name"]: row for row in catalog(db, table)}
     if name in rows:
         return rows[name]
@@ -125,8 +125,9 @@ def require_catalog_name(db, table, name):
     matches = get_close_matches(name, rows, n=1, cutoff=0 if is_role else 0.6)
     query = "ledger role list" if is_role else "config capability list"
     suggestion = f"Did you mean {matches[0]!r}? " if matches else ""
+    command = follow(args, query) if args is not None else f"'gongyu {query}'"
     raise LedgerError("unknown_role" if is_role else "unknown_capability", f"Unknown {kind}: {name!r}.",
-                      f"{suggestion}Run 'gongyu {query}'.")
+                      f"{suggestion}Run {command}.")
 
 
 def require_new_catalog_use(row, table):
@@ -480,6 +481,11 @@ def require_new_attempt(args):
         raise UsageError("--trust-level is required for new attempts")
     if args.effort is None:
         raise UsageError("--effort is required for new attempts. Use default for the harness default.")
+    for field in ("task_id", "attempt_id"):
+        value = getattr(args, field)
+        if value is not None and (value != value.strip() or any(category(char) == "Cc" for char in value)):
+            raise UsageError(f"--{field.replace('_', '-')} cannot contain outer whitespace or control characters")
+    validate_identity(model=args.model, route=args.route, effort=args.effort)
 
 
 def probe_ledger_version(harness, hint):
@@ -515,10 +521,14 @@ def observe_acceptance(args):
 def assign(db, args, at):
     attempt_id = args.attempt_id if args.attempt_id is not None else uuid.uuid4().hex
     row = assignment(db, attempt_id)
+    warnings = []
     if row is None:
         require_new_attempt(args)
         if args.route is None:
             args.route = default_route(db, args.harness)
+            validate_identity(route=args.route)
+        if warning := harnesses.effort_warning(args.harness, args.effort):
+            warnings.append(warning)
         args.mode = args.mode or "primary"
         binding, _ = binding_for(db, args, create=True, new_attempt=True)
         fields = ("task_id", "harness_version", "mode", "trust_level", "brief", "terminal_id", "worktree")
@@ -533,7 +543,8 @@ def assign(db, args, at):
             raise LedgerError("identity_conflict", "Assignment identity conflicts with the existing attempt: "
                               + ", ".join(conflicts))
     return {"assignment": {key: row[key] for key in row.keys() if key not in ("event_id", "binding_id")},
-            "notes": worker_notes(db, row["harness"], model=row["model"])}
+            "notes": worker_notes(db, row["harness"], model=row["model"]),
+            **({"warnings": warnings} if warnings else {})}
 
 
 def expired_verification(at, verified):
@@ -779,6 +790,8 @@ def decide(db, args, at):
         apply_binding_event(db, binding, decision_id, at, preserve_clear=False)
     report = {"decision_id": decision_id, "action": args.action, "attempt_id": attempt_id,
               "binding": {key: binding[key] for key in KEY} if binding else None, "binding_created": created}
+    if created and (warning := harnesses.effort_warning(binding["harness"], binding["effort"])):
+        report["warnings"] = [warning]
     if args.action == "revoke":
         report["revoked_decision_id"] = args.decision_id
     elif args.action == "cooldown":
@@ -836,16 +849,20 @@ def render(rows):
 
 
 def open_items(db, at, *, abbreviate=False):
-    # An exact ID wins even if its assignment is closed. Never display it for a different attempt.
-    rows = db.execute("""SELECT CASE WHEN ? AND NOT EXISTS (
-            SELECT 1 FROM assignments other WHERE other.attempt_id=substr(a.attempt_id, 1, ?))
-            THEN substr(a.attempt_id, 1, ?) ELSE a.attempt_id END AS attempt_id,
+    # Prefix resolution includes closed assignments and gives exact IDs precedence.
+    rows = db.execute("""WITH collisions AS (
+            SELECT substr(attempt_id, 1, :length) AS prefix FROM assignments
+            WHERE :abbreviate GROUP BY prefix HAVING COUNT(*) > 1
+        )
+        SELECT CASE WHEN :abbreviate AND collisions.prefix IS NULL
+            THEN substr(a.attempt_id, 1, :length) ELSE a.attempt_id END AS attempt_id,
         a.task_id, b.role, g.harness, g.route, g.model, g.effort,
         a.mode, a.trust_level, a.terminal_id, a.worktree, e.created_at
         FROM assignments a JOIN events e ON e.id=a.event_id JOIN bindings b ON b.id=e.binding_id
         JOIN agents g ON g.id=b.agent_id
+        LEFT JOIN collisions ON collisions.prefix=substr(a.attempt_id, 1, :length)
         WHERE NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id) ORDER BY e.id""",
-        (abbreviate, MIN_PREFIX, MIN_PREFIX))
+        {"abbreviate": abbreviate, "length": MIN_PREFIX})
     assignments = []
     for row in rows:
         item = dict(row)
@@ -866,7 +883,7 @@ def event_log(db, at, *, attempt=None, task=None, role=None, limit=-1, active_on
     params = dict(attempt=attempt, task=task, role=role, limit=limit)
     query = f"""SELECT e.id AS event_id, e.kind, e.created_at, g.harness, g.route, g.model, g.effort, b.role,
             task.attempt_id, task.task_id, a.mode, a.trust_level,
-            s.event_id AS assessment_id, s.outcome, s.assessor, s.supersedes, s.lesson,
+            s.event_id AS assessment_id, s.outcome, s.assessor, s.supersedes, s.lesson, s.scope_clean, s.guardrail_breach,
             t.from_state, t.to_state, t.cause,
             d.event_id AS decision_id, d.action, d.actor, COALESCE(original.grant_target,d.grant_target) AS target,
             COALESCE(original.expires_at,d.expires_at) AS expires_at, d.revokes, rev.event_id AS revoked_by,
@@ -904,6 +921,9 @@ def event_log(db, at, *, attempt=None, task=None, role=None, limit=-1, active_on
     for row in rows:
         kind = row["kind"]
         item = {key: row[key] for key in fields[kind]}
+        if kind == "assessment":
+            item["scope_clean"] = None if row["scope_clean"] is None else bool(row["scope_clean"])
+            item["guardrail_breach"] = bool(row["guardrail_breach"])
         if kind == "decision":
             item["evidence_ids"] = [entry[0] for entry in db.execute("""SELECT assessment_id
                 FROM decision_evidence WHERE decision_id=? ORDER BY ord""", (row["decision_id"],))]
@@ -951,15 +971,16 @@ def validate_args(args, command):
     if lead_operation and args.harness is not None and args.harness not in harnesses.LEAD_HARNESSES:
         raise LedgerError("invalid_state", f"{args.harness.capitalize()} is worker-only.",
                           "Run gongyu config show to find a lead-capable harness.")
-    if getattr(args, "effort", None) == "unspecified":
-        raise UsageError("--effort cannot be unspecified. Use default for the harness default.")
+    if command in ("decide", "route", "lead", "worker_add", "note_set", "acceptance_record"):
+        validate_identity(model=getattr(args, "model", None), route=getattr(args, "route", None),
+                          effort=getattr(args, "effort", None))
     for key in ("decision_id", "supersedes"):
         value = getattr(args, key, None)
         if value is not None and not 0 < value < 2**63:
             raise UsageError(f"--{key.replace('_', '-')} requires a positive SQLite ID")
     if command == "assess":
-        if args.outcome == "material-failure":
-            args.outcome = "material_failure"
+        if args.outcome == OUTCOME_ALIAS:
+            args.outcome = OUTCOME_ALIAS.replace("-", "_")
         counts = (args.true_catches, args.false_positives, args.rework)
         if any(not 0 <= count < 2**63 for count in counts) or (
                 args.elapsed_s is not None and (not math.isfinite(args.elapsed_s) or args.elapsed_s < 0)):
@@ -983,15 +1004,10 @@ def validate_args(args, command):
         if not args.clear:
             if not all(present):
                 raise UsageError("Set the lead with --harness, --route, --model, and --effort")
-            if not launchable_lead(args.model, args.effort):
-                raise UsageError("Use a launchable model and effort without shell metacharacters or a leading hyphen")
-            if not lead_identifier(args.route):
-                raise UsageError("--route must use the same identifier format as --model without shell metacharacters "
-                                 "or a leading hyphen")
-    elif command in ("worker_add", "worker_remove"):
-        if not launchable_lead(args.model, args.effort):
-            raise UsageError("Use a launchable model and effort without shell metacharacters or a leading hyphen")
-        validate_worker_mode(args.harness, getattr(args, "permission_mode", None))
+    elif command == "worker_add":
+        validate_worker_mode(args.harness, args.permission_mode)
+        if warning := harnesses.effort_warning(args.harness, args.effort):
+            raise UsageError(warning)
     elif command == "remove-agent":
         if args.actor != "owner":
             raise UsageError("remove-agent requires --actor owner")
@@ -1004,13 +1020,24 @@ def default_route(db, harness):
     return row[0] if row else "default"
 
 
-def lead_identifier(value):
-    return not value.startswith("-") and re.fullmatch(r"[\w./:@+-]+(?: [\w./:@+-]+)*", value) is not None
+def validate_identity(*, model=None, route=None, effort=None):
+    token = r"[\w./:@+-]+(?: [\w./:@+-]+)*"
+    for name, value, pattern in (("model", model, token), ("route", route, token),
+                                 ("effort", effort, r"[A-Za-z0-9_.-]+")):
+        if value is None:
+            continue
+        if value.startswith("-") or not re.fullmatch(pattern, value):
+            raise UsageError(f"--{name} must be a launch identifier without shell metacharacters or a leading hyphen")
+        if name == "effort" and value == "unspecified":
+            raise UsageError("--effort cannot be unspecified. Use default for the harness default.")
 
 
 def launchable_lead(model, effort):
-    return (lead_identifier(model) and not effort.startswith("-")
-            and re.fullmatch(r"[A-Za-z0-9_.-]+", effort) is not None)
+    try:
+        validate_identity(model=model, effort=effort)
+    except UsageError:
+        return False
+    return True
 
 
 def primary_lead(db):
@@ -1022,6 +1049,7 @@ def primary_lead(db):
 
 
 def write_lead(db, args, at):
+    report = {}
     if args.clear:
         db.execute("DELETE FROM primary_lead WHERE id=1")
     else:
@@ -1029,7 +1057,9 @@ def write_lead(db, args, at):
         db.execute("""INSERT INTO primary_lead (id, agent_id, updated_at) VALUES (1, ?, ?)
                       ON CONFLICT (id) DO UPDATE SET agent_id=excluded.agent_id, updated_at=excluded.updated_at""",
                    (agent["id"], at))
-    return {"primary_lead": primary_lead(db)}
+        if warning := harnesses.effort_warning(args.harness, args.effort):
+            report["warnings"] = [warning]
+    return {**report, "primary_lead": primary_lead(db)}
 
 
 def has_workers(db):
@@ -1053,9 +1083,9 @@ def workers(db, *, required=False):
     for row in rows:
         harness, model, effort, mode = (row[key] for key in ("harness", "model", "effort", "permission_mode"))
         try:
-            if (not all(isinstance(value, str) for value in (harness, model, effort))
-                    or harness not in harnesses.REGISTRY or not launchable_lead(model, effort)):
+            if not all(isinstance(value, str) for value in (harness, model, effort)) or harness not in HARNESSES:
                 raise ValueError("invalid launch identity")
+            validate_identity(model=model, effort=effort)
             validate_worker_mode(harness, mode)
         except ValueError as exc:
             raise LedgerError("invalid_ledger", "Invalid worker row in ledger.db. Restore or repair the worker list.") from exc
@@ -1078,6 +1108,14 @@ def write_worker(db, args, command):
                            (*key, args.permission_mode))
         if saved.rowcount == 0:
             raise LedgerError("invalid_state", "Worker already exists. Remove the entry before replacing it.")
+        rows = workers(db)
+        filename = herdr.template_name(*key)
+        keys = (tuple(row[field] for field in ("harness", "model", "effort")) for row in rows)
+        other_keys = (other for other in keys if other != key)
+        if any(herdr.template_name(*other).casefold() == filename.casefold() for other in other_keys):
+            raise LedgerError("invalid_state", "Worker identities map to the same Herdr filename.",
+                              f"Choose another identity or remove the existing worker. Run {follow(args, 'config show')}.")
+        return {"workers": rows}
     elif not db.execute("DELETE FROM workers WHERE harness=? AND model=? AND effort=?", key).rowcount:
         raise LedgerError("invalid_state", "Worker not found. Run gongyu config show to see the current list.")
     return {"workers": workers(db)}
@@ -1093,6 +1131,8 @@ def config_show(db):
             "harnesses": [
                 {"harness": key, "default_route": routes.get(key, "default"),
                  "capabilities": capabilities.get(key, []), "can_lead": descriptor.lead is not None,
+                 "worker_permission_modes": list(harnesses.WORKER_PERMISSION_MODES.get(key, ())),
+                 "effort_choices": harnesses.effort_choices(key),
                  "launch_guards": {"nested_delegation": descriptor.nested_delegation,
                                    "hc_lifecycle": descriptor.hc_lifecycle}}
                 for key, descriptor in harnesses.REGISTRY.items()
@@ -1101,7 +1141,6 @@ def config_show(db):
 
 def config_write(db, args, command, at):
     capabilities = []
-    route = args.route if command == "route" else default_route(db, args.harness)
     if command == "capabilities":
         capabilities = [v.strip() for v in args.set.split(",")] if args.set.strip() else []
         if len(set(capabilities)) != len(capabilities):
@@ -1109,12 +1148,14 @@ def config_write(db, args, command, at):
         for name in capabilities:
             row = require_catalog_name(db, "capabilities", name)
             require_new_catalog_use(row, "capabilities")
-    db.execute("""INSERT INTO harness_settings(harness,default_route,updated_at) VALUES (?,?,?)
-        ON CONFLICT (harness) DO UPDATE SET default_route=excluded.default_route, updated_at=excluded.updated_at""",
-        (args.harness, route, at))
-    if command == "capabilities":
+        db.execute("""INSERT INTO harness_settings(harness,updated_at) VALUES (?,?)
+            ON CONFLICT (harness) DO UPDATE SET updated_at=excluded.updated_at""", (args.harness, at))
         db.execute("DELETE FROM harness_capabilities WHERE harness=?", (args.harness,))
         db.executemany("INSERT INTO harness_capabilities VALUES (?,?)", ((args.harness, v) for v in capabilities))
+    else:
+        db.execute("""INSERT INTO harness_settings(harness,default_route,updated_at) VALUES (?,?,?)
+            ON CONFLICT (harness) DO UPDATE SET default_route=excluded.default_route, updated_at=excluded.updated_at""",
+            (args.harness, args.route, at))
     return {"settings": next(row for row in config_show(db)["harnesses"] if row["harness"] == args.harness)}
 
 
@@ -1130,12 +1171,13 @@ def add_catalog_row(db, table, args):
 def matrix_report(db, rows, args):
     capabilities = args.capability or []
     for name in capabilities:
-        require_catalog_name(db, "capabilities", name)
+        require_catalog_name(db, "capabilities", name, args=args)
     if capabilities:
         tagged = {row["harness"] for row in config_show(db)["harnesses"]
                   if set(capabilities).issubset(row["capabilities"])}
         rows = [row for row in rows if row["harness"] in tagged]
     if args.role is not None:
+        require_catalog_name(db, "roles", args.role, args=args)
         rows = [row for row in rows if row["role"] == args.role]
     return {"rows": rows, "markdown": render(rows)}
 
@@ -1235,6 +1277,8 @@ def read_report(db, args, command):
     at = timestamp(now())
     if command == "matrix":
         return matrix_report(db, matrix_rows(db, at) if db is not None else [], args)
+    if command == "log" and args.role is not None:
+        require_catalog_name(db, "roles", args.role, args=args)
     if db is None:
         report = {"assignments": [], "decisions": [], "missing": True}
         if command == "log":
@@ -1277,8 +1321,10 @@ def write_report(db, args, command, at):
     if command == "note_clear":
         return clear_worker_note(db, args)
     if command == "acceptance_record":
+        route = args.route or default_route(db, args.harness)
+        validate_identity(route=route)
         row = dict(harness=args.harness, harness_version=args.harness_version,
-                   route=args.route or default_route(db, args.harness), launch_mode=args.launch_mode,
+                   route=route, launch_mode=args.launch_mode,
                    result=args.result, report=args.report, actor=args.actor, created_at=at)
         row["id"] = insert(db, "acceptances", row)
         return {"acceptance": row}

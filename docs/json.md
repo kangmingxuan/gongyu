@@ -86,17 +86,21 @@ A **worker** contains strings `harness`, `model`, and `effort`, and a string or 
 | `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
 | `config show` | Array `harnesses` of settings, `primary_lead` as an agent object or null, and array `workers`. |
 | `config lead` | `primary_lead` as the selected agent object, or null after `--clear`. Requires `--actor owner`. An unselected or worker-only harness returns `invalid_state`. |
-| `config worker add` / `config worker remove` | Array `workers` after the change. Duplicate additions or unknown removals return `invalid_state`. |
+| `config worker add` / `config worker remove` | Array `workers` after the change. Duplicate additions, template filename collisions, and unknown removals return `invalid_state`. |
 | `config route` / `config capabilities` | Object `settings` for the updated harness. |
 | `config capability list` / `config capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
 
 Settings have string `harness` and `default_route`, a string array `capabilities`, and boolean `can_lead`. The `launch_guards` object has booleans `nested_delegation` and `hc_lifecycle` for the verified worker launch guards in the registry. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. With an existing ledger, these lists reflect its stored catalog. A successful `apply` synchronizes built-in entries when the linked SQLite supports ledger writes. Ledger and config writes also synchronize them. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with a null lead. These reads do not create files.
+
+Settings include `worker_permission_modes` as a string array. An empty array means the harness has no Gongyu worker mode option. The `effort_choices` field is either a string array that contains `default` and the values from captured help, or null when no choices have been verified. A new assignment, lead selection, or decision that creates a binding can include a `warnings` string array when the supplied effort falls outside the captured choices. A new worker registration returns `invalid_usage` in that case.
+
+An undeclared `--role` on `ledger matrix` or `ledger log` returns exit code 2 and `unknown_role`.
 
 ### Event Objects
 
 Each log event and each open decision has integer `event_id`, string `created_at`, and string or null `attempt_id` and `task_id`. Timestamps written by Gongyu use UTC ISO 8601 with six fractional digits.
 
 - Log assignments have binding fields and strings `mode` and `trust_level`.
-- Log assessments have integer `assessment_id`, strings `outcome`, `assessor`, `reason`, and `lesson`, and integer or null `supersedes`.
+- Log assessments have integer `assessment_id`, strings `outcome`, `assessor`, `reason`, and `lesson`, and integer or null `supersedes`. They include boolean or null `scope_clean` and boolean `guardrail_breach`.
 - Log transitions have binding fields, strings `from_state` and `to_state`, and integer `cause`. They report what changed at the cause receipt. Later corrections can change the recomputed state.
 - Decisions have integer `decision_id`, strings `action`, `actor`, and `reason`, nullable string binding fields, string or null `target` and `expires_at`, and integer array `evidence_ids`. An agent cooldown has agent fields with null role. A pool has its target in `pool`; a cooldown or its revoke has `scope`. A grant or cooldown includes string `status` with value `active`, `expired`, or `revoked`. A revoked decision includes integer `revoked_by`. A revoke includes integer `revoked_decision_id` and presents the original decision's target and assignment context when available.

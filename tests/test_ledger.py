@@ -42,6 +42,77 @@ class LedgerTests(HostCase):
     def rows(self):
         return self.call("ledger", "matrix")["rows"]
 
+    def test_all_identity_writes_reject_malformed_identifiers(self):
+        cases = (
+            ("ledger", ("assign", *self.key, "--task-id", "task", "--effort", "default",
+                        "--trust-level", "trusted"), ("--model=bad;model", "--effort=very high", "--route=bad|route")),
+            ("ledger", ("decide", *self.key, "--action", "retire", "--actor", "owner",
+                        "--reason", "review", "--route", "default", "--effort", "default"),
+             ("--model=bad;model", "--effort=very high", "--route=bad|route")),
+            ("config", ("route", "--harness", "codex"), ("--route=bad|route",)),
+            ("config", ("lead", "--actor", "owner", "--harness", "codex", "--route", "default",
+                        "--model", "example", "--effort", "default"),
+             ("--model=bad;model", "--effort=very high", "--route=bad|route")),
+            ("config", ("worker", "add", "--harness", "codex", "--model", "example", "--effort", "default"),
+             ("--model=bad;model", "--effort=very high")),
+            ("ledger", ("note", "set", "--harness", "codex", "--note", "Check the diff"), ("--model=bad;model",)),
+            ("ledger", ("acceptance", "record", "--harness", "codex", "--harness-version", "1.2.3",
+                        "--launch-mode", "worker", "--result", "fail", "--report", "report.md"), ("--route=bad|route",)),
+        )
+        for group, command, values in cases:
+            for value in values:
+                with self.subTest(command=command[:2], value=value):
+                    report = self.call(group, *command, value, code=2)
+                    self.assertEqual(report["error"]["code"], "invalid_usage")
+        self.assertFalse(self.path.exists())
+
+    def test_new_attempt_rejects_whitespace_and_controls_in_ids(self):
+        for flag in ("task-id", "attempt-id"):
+            for value in (" padded", "padded ", "split\nline", "embedded\x7fcontrol"):
+                with self.subTest(flag=flag, value=value):
+                    report = self.call("ledger", "assign", *self.key, "--task-id", "task",
+                                       "--trust-level", "trusted", "--effort", "default", f"--{flag}={value}", code=2)
+                    self.assertEqual(report["error"]["code"], "invalid_usage")
+        self.assertFalse(self.path.exists())
+        self.version_probe.assert_not_called()
+
+    def test_legacy_ids_are_readable_replayable_and_assessable(self):
+        attempt = self.assign("legacy", "--attempt-id", "old-attempt")["attempt_id"]
+        with ledger.write_database(self.path) as db:
+            binding = ledger.assignment(db, attempt)["binding_id"]
+            ledger.record(db, "assignment", binding, "2026-01-01T00:00:00+00:00",
+                          attempt_id=" old-id ", task_id="old task\n", mode="primary",
+                          trust_level="trusted", harness_version="1.2.3", brief="", terminal_id="",
+                          worktree="", reason="")
+            db.commit()
+        self.assertEqual(self.assign("old task\n", "--attempt-id", " old-id ")["attempt_id"], " old-id ")
+        self.assertEqual(self.call("ledger", "log", "--task-id", "old task\n")["assignments"][0]["attempt_id"], " old-id ")
+        self.assess(" old-id ", "pass")
+
+    def test_log_includes_assessment_scope_and_breach(self):
+        for expected, flags in (
+            ((None, False), ()),
+            ((True, False), ("--scope-clean", "true")),
+            ((False, True), ("--scope-clean", "false", "--guardrail-breach")),
+        ):
+            attempt = self.assign("task")["attempt_id"]
+            self.assess(attempt, "pass", *flags)
+            assessment, = self.call("ledger", "log", "--attempt-id", attempt)["assessments"]
+            self.assertIs(assessment["scope_clean"], expected[0])
+            self.assertIs(assessment["guardrail_breach"], expected[1])
+
+    def test_unknown_read_role_is_rejected_in_empty_and_populated_homes(self):
+        for existing in (False, True):
+            if existing:
+                self.assign("task")
+            for command in (("matrix",), ("log",), ("matrix", "--refresh")):
+                with self.subTest(existing=existing, command=command):
+                    error = self.call("ledger", *command, "--role", "code-reveiw", code=2)["error"]
+                    self.assertEqual(error["code"], "unknown_role")
+                    self.assertIn("Did you mean 'code-review'?", error["hint"])
+            self.assertEqual(self.path.exists(), existing)
+            self.assertFalse(self.matrix.exists())
+
     def test_log_order_limit_and_assessment_history(self):
         for i in range(20):
             attempt = self.assign(str(i))["attempt_id"]
@@ -309,7 +380,7 @@ class LedgerTests(HostCase):
             lock.assert_not_called()
         self.assertEqual(self.matrix.read_bytes(), b"previous snapshot")
         self.assertEqual(self.matrix.stat().st_mtime_ns, before)
-        self.assertEqual(self.call("ledger", "matrix", "--refresh", "--role", "other")["rows"], [])
+        self.assertEqual(self.call("ledger", "matrix", "--refresh", "--role", "live-ops")["rows"], [])
         self.assertIn(b"example", self.matrix.read_bytes())
 
     def test_ledger_report_subcommand(self):

@@ -206,7 +206,9 @@ class LedgerV2Tests(HostCase):
         self.assertIsNone(first["notes"][0]["model"])
         self.assertEqual(first["notes"], second["notes"])
         self.assertEqual(different["notes"], first["notes"][:1])
-        self.assertEqual(self.assign("literal", "--model", " worker.preview ")["notes"], first["notes"][:1])
+        with patch.object(ledger, "validate_identity"):
+            legacy = self.assign("literal", "--model", " worker.preview ")
+        self.assertEqual(legacy["notes"], first["notes"][:1])
         without_notes = self.assign("without-notes", "--harness", "claude", *model)
         self.assertEqual(without_notes["notes"], [])
         self.assertNotIn("notes", self.call("ledger", "matrix"))
@@ -229,10 +231,14 @@ class LedgerV2Tests(HostCase):
         self.assertTrue(self.call(*clear)["removed"])
         self.assertFalse(self.call(*clear)["removed"])
         self.assertEqual(self.assign("first", *model)["notes"], first["notes"][:1])
-        literal = self.call(*set_note, "--model", " worker.preview ", "--note", "Check exact ID")
+        with patch.object(ledger, "validate_identity"):
+            literal = self.call(*set_note, "--model", " worker.preview ", "--note", "Check exact ID")
         self.assertTrue(literal["known_model"])
+        self.call(*set_note, "--model", " worker.preview ", "--note", "Check exact ID", code=2)
         self.assertEqual(self.assign("literal", "--model", " worker.preview ")["notes"],
                          [first["notes"][0], literal["note"]])
+        self.assertTrue(self.call("ledger", "note", "clear", "--harness", "codex",
+                                  "--model", " worker.preview ")["removed"])
 
     def test_worker_notes_existing_v2_reads_are_zero_write_until_upgrade(self):
         self.assertEqual(self.call("ledger", "note", "list")["notes"], [])

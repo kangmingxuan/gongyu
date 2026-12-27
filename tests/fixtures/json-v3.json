@@ -1336,7 +1336,7 @@
       }
     ],
     "subcommand": "acceptance list",
-    "next": "gongyu doctor --probe-versions --home <home>"
+    "next": "gongyu ledger open --home <home>"
   },
   "doctor probed acceptances": {
     "clis": {

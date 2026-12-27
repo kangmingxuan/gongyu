@@ -48,7 +48,7 @@ def output_options(parser, *, verbose=False):
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto",
                         help="Select terminal styling (default: auto). NO_COLOR disables styling.")
     if verbose:
-        parser.add_argument("-v", "--verbose", action="store_true", help="Show full paths and individual records.")
+        parser.add_argument("-v", "--verbose", action="store_true", help=verbose if isinstance(verbose, str) else "Show full paths and individual records.")
 
 
 def ledger_options(parser, *, verbose=False):
@@ -87,7 +87,7 @@ def config_parser(commands):
     lead = command(subs, "lead", "Set or clear the Primary Tech Lead. Requires --actor owner.",
                    "config lead --harness codex --route default --model example --effort default --actor owner")
     for sub in (show, route, caps, lead):
-        ledger_options(sub)
+        ledger_options(sub, verbose="Show launch guards, permission modes, and effort choices." if sub is show else False)
     for sub in (route, caps):
         harness_option(sub, required=True)
     route.add_argument("--route", required=True, metavar="ROUTE", help="Route for new attempts.")
@@ -168,7 +168,7 @@ def ledger_parser(commands):
                      summary="Show open attempts, grants, and cooldowns.")
     log = command(subs, "log", "Read recent assignments, assessments, decisions, and state transitions.", "ledger log --task-id docs-1")
     for sub in (assign, assess, decide, matrix, opened, log):
-        ledger_options(sub, verbose=sub in (matrix, opened, log))
+        ledger_options(sub, verbose={matrix: "Show routes.", opened: "Show full IDs, expiry, evidence, reasons, worktrees, and timestamps.", log: "Show full reasons and details."}.get(sub, False))
     attempt_help = f"Exact attempt ID or a unique prefix of at least {ledger.MIN_PREFIX} characters."
     for sub in (assign, decide):
         sub.add_argument("--attempt-id", help="Create or replay this ID (default: generate one)." if sub is assign
@@ -230,6 +230,7 @@ def ledger_parser(commands):
                      "ledger remove-agent --harness codex --route default --model example --effort default "
                      "--actor owner --reason 'Model withdrawn'")
     ledger_options(remove)
+    remove.add_argument("--dry-run", action="store_true", help="Preview the removal without writing.")
     harness_option(remove, required=True)
     for name in ("route", "model", "effort"):
         remove.add_argument("--" + name, required=True, help=f"Exact agent {name}.")
@@ -349,6 +350,25 @@ def exception_details(exc, command, *, json_output):
     return parts[0], parts[1:]
 
 
+def ledger_recovery_hint(args):
+    from .guidance import follow
+    home = Path(args.home).expanduser() if args.home else Path.home()
+    path = home / ".agents/local/ledger.db"
+    return (f"Ledger may be damaged or unreadable: {path}. Stop writers and back up the ledger "
+            "and any -wal, -shm, and -journal files together. Restore a verified backup, "
+            "or preserve those files and matrix before recreating an empty ledger. "
+            f"After recovery, run {follow(args, 'ledger open')}.")
+
+
+def ledger_file_error(exc):
+    trace = exc.__traceback__
+    while trace is not None:
+        if trace.tb_frame.f_code is ledger.database_info.__code__:
+            return True
+        trace = trace.tb_next
+    return False
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     for stream in (sys.stdout, sys.stderr):
@@ -422,6 +442,8 @@ def main(argv=None):
         message, error_notes = exception_details(exc, cmd, json_output=json_output)
         data = {"error": message}
         error_hint = exc.hint
+        if exc.code in ("unsupported_schema", "invalid_ledger") and cmd in ("ledger", "config") and args is not None:
+            error_hint = ((error_hint + " ") if error_hint else "") + ledger_recovery_hint(args)
     except (OSError, ValueError, RuntimeError, OverflowError, sqlite3.Error) as exc:
         if isinstance(exc, sqlite3.Error):
             error_code = "database_error"
@@ -430,6 +452,13 @@ def main(argv=None):
         else:
             error_code = "operation_failed"
         message, error_notes = exception_details(exc, cmd, json_output=json_output)
+        if cmd in ("ledger", "config") and args is not None:
+            home = Path(args.home).expanduser() if args.home else Path.home()
+            path = home / ".agents/local/ledger.db"
+            ledger_files = {str(path) + suffix for suffix in ("", "-wal", "-shm", "-journal")}
+            if (isinstance(exc, sqlite3.DatabaseError) or getattr(exc, "filename", None) in ledger_files
+                    or isinstance(exc, ValueError) and ledger_file_error(exc)):
+                error_hint = ledger_recovery_hint(args)
         code, data = 1, {"error": message}
     if subcommand:
         data["subcommand"] = subcommand

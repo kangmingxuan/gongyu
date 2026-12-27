@@ -82,7 +82,7 @@ class UITests(HostCase):
         self.call("apply", "--harnesses", "agy", "--runtime", "none")
         self.call("config", "worker", "add", "--harness", "agy", "--model", "example",
                   "--effort", "default", "--permission-mode", "auto")
-        show = self.output("config", "show", *home)
+        show = self.output("config", "show", *home, "-v")
         self.assertIn("Worker permission modes: accept-edits, auto", show)
         self.assertIn("Effort choices from captured help: default, none, low, medium, high, xhigh, max", show)
         self.assertIn("Effort choices: unverified", show)
@@ -482,13 +482,17 @@ assert 'rich' not in sys.modules
             self.assertNotIn("Active Cooldowns", work)
             self.assertNotIn(attempt, work)
             lines = work.splitlines()
-            start = next(i for i, line in enumerate(lines) if line.startswith("    Target: "))
-            target_lines = [lines[start][12:]]
-            for line in lines[start + 1:]:
-                if not line.startswith(" " * 12):
-                    break
-                target_lines.append(line[12:])
-            self.assertEqual("".join(target_lines), target)
+            if stream is Terminal:
+                start = lines.index("    Target:")
+                self.assertEqual(lines[start + 1], target)
+            else:
+                start = next(i for i, line in enumerate(lines) if line.startswith("    Target: "))
+                target_lines = [lines[start][12:]]
+                for line in lines[start + 1:]:
+                    if not line.startswith(" " * 12):
+                        break
+                    target_lines.append(line[12:])
+                self.assertEqual("".join(target_lines), target)
             self.assertNotIn("fixture-tree", work)
             for value in ("fixture-tree", "Terminal: t1", "Created:", attempt):
                 self.assertIn(value, ledger("open", "-v", stream=stream()))
@@ -600,7 +604,7 @@ assert 'rich' not in sys.modules
             self.assertIn("default/worker: unverified", self.output(*doctor))
 
     def test_config_show_reports_worker_launch_guards(self):
-        output = self.output("config", "show", "--home", self.home, "--color=never")
+        output = self.output("config", "show", "--home", self.home, "--color=never", "-v")
         self.assertIn("claude | route default | capabilities - | lead and worker | "
                       "worker guards: nested delegation launch, hc lifecycle launch", output)
         self.assertIn("copilot | route default | capabilities - | lead and worker | "
@@ -708,7 +712,7 @@ assert 'rich' not in sys.modules
                     if flags:
                         self.assertIn("end", text)
                     for line in text.splitlines():
-                        if line != attempt:
+                        if line != attempt and not line.startswith("Next: "):
                             self.assertLessEqual(len(line) + line.count("\u4e2d"), 80, line)
 
     def test_log_preserves_long_target_tokens(self):
@@ -782,8 +786,7 @@ assert 'rich' not in sys.modules
     def test_narrow_catalog_preserves_asset_ids_and_descriptions(self):
         with patch.dict(os.environ, COLUMNS="80"):
             text = SGR.sub("", self.output("show"))
-        lines = [line.split("│")[-2].strip() for line in text.splitlines() if line.startswith("│")]
-        descriptions = " ".join(" ".join(lines).split())
+        descriptions = " ".join(text.split())
         for asset, description in assets.CATALOG.items():
             self.assertIn(asset, text)
             self.assertIn(description, descriptions)
@@ -807,7 +810,7 @@ assert 'rich' not in sys.modules
             text = SGR.sub("", self.output(*flags))
             filtered = SGR.sub("", self.output(*flags, "--role", "design-consultation"))
             verbose = SGR.sub("", self.output(*flags, "--role", "design-consultation", "-v"))
-        self.assertIn("4 bindings with unassessed attempts", text)
+        self.assertIn("4 bindings with unassessed attempts", " ".join(text.split()))
         self.assertLess(text.index("code-review"), text.index("design-consultation"))
         self.assertLess(filtered.index("high"), filtered.rindex(models[0]))
         for model in models:
@@ -835,7 +838,7 @@ assert 'rich' not in sys.modules
             self.assertNotIn("expired fixture", text)  # SQL excludes decisions that already expired.
             lines = text.splitlines()
             start = next(i for i, line in enumerate(lines) if line.startswith("    Target:"))
-            self.assertTrue(lines[start + 1].startswith("            "))
+            self.assertEqual(lines[start + 1], target)
             self.assertIn("x" * 90, text)
             self.assertTrue(any(line.rstrip().endswith("final clause.") for line in lines))
             verbose = self.output(*flags, "-v")
@@ -1066,7 +1069,7 @@ assert 'rich' not in sys.modules
                          {"assignments": [], "decisions": [row]})
         raw = stream.getvalue()
         text = SGR.sub("", raw)
-        self.assertIn("[bold red]markup[/bold red] (1) | expires in 8d", text)
+        self.assertIn("[bold red]markup[/bold red] (1) | expires in 8d", " ".join(text.split()))
         header = next(line for line in raw.splitlines() if "Standing" in line)
         self.assertIn("\x1b[2m", header)
         self.assertNotIn("\x1b[31m", raw)

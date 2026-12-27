@@ -210,6 +210,20 @@ class UITests(HostCase):
         blocked = doctor("needs-attention")
         self.assertLess(blocked.index("[issue]"), blocked.index("Harnesses"))
 
+    @has_rich
+    def test_converged_doctor_uses_panel_at_80_columns(self):
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "codex", "--runtime", "none")
+        self.set_lead(effort="high")
+        with patch.dict(os.environ, COLUMNS="80", CODEX_HOME=str(self.home / ".codex")), \
+                patch.object(Path, "home", return_value=self.home):
+            text = SGR.sub("", self.output("doctor", "--home", self.home, "--strict"))
+        self.assertIn("Status: Ready (converged)", text)
+        self.assertIn("╭", text)
+        for line in text.splitlines():
+            content = line.strip().strip("│").strip()
+            self.assertFalse(content.startswith(("~/", "<home>/", ":", "|")), text)
+
     def test_onboarding_problems_and_apply_warning(self):
         self.which.side_effect = lambda name: name if name in ("claude", "codex") else None
         path = self.home / ".agents/local/tech-lead.md"

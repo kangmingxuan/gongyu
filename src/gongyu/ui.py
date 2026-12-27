@@ -67,6 +67,10 @@ def cell_width(value):
     return len(value) + sum(east_asian_width(c) in ("F", "W") for c in value)
 
 
+def needs_path_protection(path, width):
+    return any(char.isspace() for char in path) or cell_width(path) > width
+
+
 class Display:
     """Use the same literal cells and report sections in both output formats."""
 
@@ -118,6 +122,8 @@ class Display:
                 return
             if cell_width(value) > width:
                 for path in sorted(self.paths, key=len, reverse=True):
+                    if not needs_path_protection(path, width):
+                        continue
                     match = re.search(r'''(?<![^\s"'(\[=:])''' + re.escape(path)
                                       + r'''(?=$|[\s"')\]]|[.,;:]+(?=$|[\s"')\]]))''', value)
                     if match:
@@ -231,9 +237,17 @@ class Display:
                 if isinstance(block, DeferredTable):
                     columns = list(zip(*block.rows)) if block.rows else []
                     widths = [max(cell_width(value) for value in column) for column in columns]
-                    return sum(widths) + 3 * len(widths) + 4 > width
+                    if sum(widths) + 3 * len(widths) + 4 <= width:
+                        return False
+                    if block.headers:
+                        return True
+                    return any(path in str(value) and needs_path_protection(
+                        path, max(1, width - 4 - sum(widths[:index] + widths[index + 1:])
+                                  - 2 * (len(widths) - 1)))
+                               for row in block.rows for index, value in enumerate(row) for path in self.paths)
                 value = str(block)
-                return cell_width(value) + 4 > width and any(path in value for path in self.paths)
+                return cell_width(value) + 4 > width and any(
+                    path in value and needs_path_protection(path, width - 4) for path in self.paths)
             if not self.console or any(needs_flat(block) for block in blocks):
                 self.line(title, "bold")
                 for block in blocks:

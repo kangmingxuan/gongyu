@@ -277,13 +277,18 @@ def check_program_entries(data):
 
 def ownership(record):
     saved = (record or {}).get("herdr_assets", {})
-    return {"templates": dict(saved.get("templates", {})), "programs": list(saved.get("programs", []))}
+    ownership = {"templates": dict(saved.get("templates", {})), "programs": list(saved.get("programs", []))}
+    if digests := saved.get("program_digests"):
+        ownership["program_digests"] = dict(digests)
+    return ownership
 
 
 def validate_ownership(saved):
-    if not isinstance(saved, dict) or set(saved) != {"templates", "programs"} or not any(saved.values()):
+    if not isinstance(saved, dict) or set(saved) - {"program_digests"} != {"templates", "programs"}:
         raise ValueError("invalid Herdr ownership record")
     templates, programs = saved["templates"], saved["programs"]
+    if not (templates or programs):
+        raise ValueError("invalid Herdr ownership record")
     if isinstance(programs, dict) or (isinstance(templates, dict) and any(isinstance(v, list) for v in templates.values())):
         raise ValueError("Unreleased directory-based Herdr receipt. Back up the receipt and Herdr files. "
                          "Move the old receipt aside and review the old launch assets before applying again.")
@@ -299,6 +304,24 @@ def validate_ownership(saved):
     if (not isinstance(programs, list) or not all(key in PROGRAM_KEYS.values() for key in programs)
             or len(programs) != len(set(programs))):
         raise ValueError("invalid Herdr launcher keys")
+    digests = saved.get("program_digests", {})
+    if not isinstance(digests, dict) or any(
+        key not in programs or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        for key, digest in digests.items()
+    ):
+        raise ValueError("invalid Herdr launcher digests")
+
+
+def program_digest(program):
+    # Keep object key order and file formatting out of the ownership check.
+    try:
+        canonical = json.dumps(program, sort_keys=True, separators=(",", ":"), allow_nan=False, default=float)
+        if json.loads(canonical, parse_float=Decimal) == program:
+            return sha256(canonical.encode("utf-8")).hexdigest()
+    except (OverflowError, ValueError):
+        pass
+    # A Decimal that cannot round-trip cannot match a recorded entry.
+    return None
 
 
 def template_digest(data):

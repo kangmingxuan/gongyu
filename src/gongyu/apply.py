@@ -189,36 +189,65 @@ def plan_herdr(plan, ownership, launch_data, ledger_issues, *, inspect):
     lead, workers = launch_data if launch_data is not None else (None, None)
     managed_program = (lead is not None and lead["harness"] in LEAD_HARNESSES and lead["harness"] in scope.harnesses
                        and ledger.launchable_lead(lead["model"], lead["effort"]))
-    if managed_program:
-        plan_program(plan, lead, ownership)
+    check_programs = managed_program or bool(ownership.get("program_digests"))
+    if check_programs:
+        plan_program(plan, lead if managed_program else None, ownership)
     managed_templates = set(ownership["templates"])
-    if workers is not None:
+    if workers is not None and check_worker_scope(plan, workers):
         managed_templates.update(plan_templates(plan, workers, ownership["templates"]))
     findings = herdr.inspect(
         homes, warnings=plan.herdr_warnings if inspect else None, managed_templates=managed_templates,
-        managed_programs=managed_program)
+        managed_programs=check_programs)
     plan.herdr_issues = ledger_issues + plan.issues[issues_before:] + findings
     plan.issues.extend(findings)
 
 
 def plan_program(plan, lead, ownership):
     path = plan.homes.herdr_app / "programs.json"
-    harness = lead["harness"]
     with plan.checking("herdr-programs", path):
         info, previous = herdr.managed_snapshot(path)
         data = herdr.read_programs(previous.decode("utf-8")) if info else {"programs": {}}
+        programs = data["programs"]
+        digests = ownership.get("program_digests", {})
+        for key, digest in digests.items():
+            if key in programs and herdr.program_digest(programs[key]) != digest:
+                raise ValueError(f"Generated launcher {key} was edited. Restore its original entry "
+                                 "or remove or rename it, then rerun apply.")
+        if lead is None:
+            herdr.check_program_entries(data)
+            return
+        harness = lead["harness"]
         if paths.launcher_home_differs(plan.homes, harness):
             variable = f"{harness.upper()}_HOME"
             raise ValueError(f"Herdr run cannot set {variable}. Set {variable} to {getattr(plan.homes, harness)} "
                              "in both the Herdr app and Gongyu environments, or select the ambient harness home.")
         key = herdr.PROGRAM_KEYS[harness]
         desired = herdr.lead_program(harness, lead["model"], lead["effort"])
-        changed = data["programs"].get(key) != desired
-        data["programs"][key] = desired
+        digest = herdr.program_digest(desired)
+        if digest is None:
+            raise ValueError(f"Cannot record a digest for launcher {key}")
+        changed = key not in programs or herdr.program_digest(programs[key]) != digest
+        if changed and key in programs and key not in digests:
+            reason = "has no recorded digest" if key in ownership["programs"] else "is unowned"
+            raise ValueError(f"Launcher {key} {reason} and differs from the generated entry. "
+                             "Remove or rename it, then rerun apply.")
+        programs[key] = desired
         herdr.check_program_entries(data)
         output = herdr.program_bytes(data) if changed else previous
         plan.file_snapshot("herdr-programs", path, output, info, previous)
         ownership["programs"] = sorted({*ownership["programs"], key})
+        ownership["program_digests"] = dict(sorted({**digests, key: digest}.items()))
+
+
+def check_worker_scope(plan, workers):
+    selected = plan.scope.harnesses
+    outside = sorted({worker["harness"] for worker in workers} - set(selected))
+    if outside:
+        expanded = ",".join([*selected, *outside])
+        plan.issues.append(f"Registered workers use harnesses outside the selected scope: {', '.join(outside)}. "
+                           "Remove those workers with gongyu config worker remove or add the harnesses with "
+                           f"gongyu apply --harnesses {expanded}. Use the same runtime and home flags.")
+    return not outside
 
 
 def plan_templates(plan, workers, ownership):
@@ -291,9 +320,9 @@ def plan_ledger(plan, *, require_workers, launch_state):
         lead, workers, snapshot = None, [], ledger.HEADER
         if existing is not None:
             with ledger.read_database(database) as db:
+                workers = ledger.workers(db, required=require_workers)
                 if plan.scope.runtime == "herdr":
                     lead = ledger.primary_lead(db)
-                    workers = ledger.workers(db, required=require_workers)
                 if matrix_checked and not preserve:
                     snapshot = ledger.render(ledger.matrix_rows(db, ledger.timestamp(ledger.now())))
             plan.existing_ledger = existing
@@ -351,12 +380,15 @@ def build(homes, scope, *, update=False, inspect=False, launch_state=None):
             if plan.overlay is None and not inspect:
                 plan.overlay = assets.read("roles/local-tech-lead.md.template").decode("utf-8")
                 plan.file("overlay", homes.overlay, plan.overlay.encode(), preserve=True)
+        launch_data = launch_state[1:] if launch_state is not None else (None, None)
+        issues_before = len(plan.issues)
         if not inspect or scope.runtime == "herdr":
-            issues_before = len(plan.issues)
             require_workers = scope.runtime == "herdr" and bool(ownership["templates"])
             launch_data = plan_ledger(plan, require_workers=require_workers, launch_state=launch_state)
-            if scope.runtime == "herdr":
-                plan_herdr(plan, ownership, launch_data, plan.issues[issues_before:], inspect=inspect)
+        if scope.runtime == "herdr":
+            plan_herdr(plan, ownership, launch_data, plan.issues[issues_before:], inspect=inspect)
+        elif launch_data is not None and launch_data[1] is not None:
+            check_worker_scope(plan, launch_data[1])
         name, description, body = roles.parse_tech_lead_source(policy.decode("utf-8"))
         body = roles.compose_markdown(body, plan.overlay)
         for key in scope.harnesses:

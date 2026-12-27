@@ -31,14 +31,14 @@ Clients must accept additive keys within a version. Gongyu increments `schema_ve
 
 An action has string fields `group`, `path`, and `status`. A selection has a string array `harnesses`, a string `runtime`, and an `origin` object with a string value for each of `harnesses` and `runtime`. The fields `issues`, `legacy_manuals`, and `shadows` are string arrays where present.
 
-Herdr launch actions use groups `herdr-programs` and `herdr-template`. A stale worker template appears as `remove` and counts toward apply's `planned_writes`. A launcher-key removal counts as an uninstall removal of the selected keys in the reported file. The file stays in place.
+Herdr launch actions use groups `herdr-programs` and `herdr-template`. A stale worker template appears as `remove` and counts toward apply's `planned_writes`. A launcher-key removal counts as one uninstall removal for the reported file. The file stays in place. Launcher ownership conflicts and worker scope violations appear in the `issues` string array of apply and doctor. With runtime `herdr`, doctor also includes them in `herdr.issues`.
 
 | Command | Success or diagnostic fields |
 | --- | --- |
 | `show` | `assets` is an array of objects with string `id` and `description`. |
 | `show ASSET` | String `id` and `content`. |
 | `apply`, `apply --check`, `apply --dry-run` | `selection`, `actions`, `issues`, `legacy_manuals`, `overlay` with string `path` and `status`, `summary` with string `mode` and nonnegative integer `planned_writes`, and optional string array `notes`. Issues return 1. In check mode pending file actions also return 1. |
-| `uninstall`, `uninstall --dry-run` | `actions`, `issues`, optional string array `warnings` for edited templates that are skipped, and `summary` with string `mode` and nonnegative integer `planned_removals`. Issues return 1. On exit 2 the report also includes the required fields, with empty actions, the error message in issues, and zero planned removals. |
+| `uninstall`, `uninstall --dry-run` | `actions`, `issues`, optional string array `warnings` for edited launch assets and launcher entries without a digest that are skipped, and `summary` with string `mode` and nonnegative integer `planned_removals`. Issues return 1. On exit 2 the report also includes the required fields, with empty actions, the error message in issues, and zero planned removals. |
 | `doctor`, `doctor --strict` | `selection`, `actions`, `issues`, `legacy_manuals`, `shadows`, and the diagnostic fields below. Ordinary doctor returns 1 for `needs-attention`. Strict doctor returns 1 for any state other than `converged`. |
 
 Apply notes are informational. The preview and check report planned catalog synchronization for an existing valid ledger. On SQLite older than 3.27, apply reports that it skips that sync. Sync does not contribute to `planned_writes` or the check exit code.
@@ -86,7 +86,7 @@ A **worker** contains strings `harness`, `model`, and `effort`, and a string or 
 | `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
 | `config show` | Array `harnesses` of settings, `primary_lead` as an agent object or null, and array `workers`. |
 | `config lead` | `primary_lead` as the selected agent object, or null after `--clear`. Requires `--actor owner`. An unselected or worker-only harness returns `invalid_state`. |
-| `config worker add` / `config worker remove` | Array `workers` after the change. Duplicate additions, template filename collisions, and unknown removals return `invalid_state`. |
+| `config worker add` / `config worker remove` | Array `workers` after the change. Adding a worker without an installation receipt that selects its harness returns `invalid_state`. Duplicate additions, template filename collisions, and unknown removals also return `invalid_state`. |
 | `config route` / `config capabilities` | Object `settings` for the updated harness. |
 | `config capability list` / `config capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
 

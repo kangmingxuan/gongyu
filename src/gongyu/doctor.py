@@ -393,7 +393,7 @@ def diagnose(homes, scope, probe=False):
     use_herdr = scope.runtime == "herdr"
     require_workers = use_herdr and bool(herdr.ownership(scope.saved)["templates"])
     history, lead, latest, workers, grants = ledger.diagnostics(
-        homes.overlay.parent, include_acceptances=probe, include_workers=use_herdr, require_workers=require_workers)
+        homes.overlay.parent, include_acceptances=probe, include_workers=True, require_workers=require_workers)
     plan = apply.build(homes, scope, inspect=True, launch_state=(history, lead, workers))
     permission_report = permissions.inspect(homes, scope, grants)
     plan.issues.extend(issue["message"] for issue in permission_report["issues"])

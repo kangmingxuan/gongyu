@@ -72,6 +72,7 @@ class HerdrAssetTests(HostCase):
 
     def test_worker_list_and_captured_permission_modes(self):
         self.assertEqual(self.call("config", "show")["workers"], [])
+        self.call("apply", "--harnesses", "all", "--runtime", "none")
         expected = dict(harness="codex", model="vendor/example:preview", effort="high", permission_mode=None)
         self.worker("add")
         self.assertEqual(self.call("config", "show")["workers"], [expected])
@@ -115,8 +116,8 @@ class HerdrAssetTests(HostCase):
         data = json.loads(self.programs.read_bytes())
         catalog = json.loads(assets.read("herdr/programs.json.template"))["programs"]
         self.assertEqual(data, {"programs": {"codex-tech-lead": {**catalog["codex-tech-lead"], "run": expected}}})
-        starter = {"extra": {"owner": 2}, "programs": {"my-tool": {"run": ["example"], "color": True},
-                                                        "codex-tech-lead": {"run": ["old"]}}}
+        starter = {"extra": {"owner": 2}, "programs": {**data["programs"],
+                                                       "my-tool": {"run": ["example"], "color": True}}}
         self.put(self.programs, json.dumps(starter))
         if os.name != "nt":
             self.programs.chmod(0o640)
@@ -131,6 +132,114 @@ class HerdrAssetTests(HostCase):
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(self.programs.stat().st_mode), 0o640)
         self.assertEqual(self.call("doctor", "--strict", *self.flags)["summary"]["state"], "converged")
+
+    def test_unrecorded_different_launcher_blocks_all_writes(self):
+        self.call("apply", "--runtime", "herdr", *self.flags)
+        self.set_lead()
+        self.worker("add")
+        self.put(self.programs, '{"programs":{"codex-tech-lead":{"run":["custom"]}}}')
+        before = {path: path.read_bytes() for path in (self.programs, self.receipt, self.database)}
+        for command in ("apply", "doctor"):
+            report = self.call(command, *self.flags, code=1)
+            issue, = report["issues"]
+            self.assertIn("codex-tech-lead", issue)
+            self.assertIn("remove or rename", issue.lower())
+            self.assertEqual({path: path.read_bytes() for path in before}, before)
+            self.assertFalse(self.template.exists())
+
+    def test_unrecorded_equal_launcher_is_adopted_without_rewriting(self):
+        self.call("apply", "--runtime", "herdr", *self.flags)
+        self.set_lead()
+        desired = herdr.lead_program("codex", "example", "default")
+        before = json.dumps({"programs": {"codex-tech-lead": desired}}, sort_keys=True).encode()
+        self.put(self.programs, before)
+        report = self.call("apply", *self.flags)
+        self.assertIn({"group": "herdr-programs", "path": str(self.programs), "status": "ok"}, report["actions"])
+        self.assertEqual(self.programs.read_bytes(), before)
+        receipt = json.loads(self.receipt.read_bytes())
+        self.assertRegex(receipt["herdr_assets"]["program_digests"]["codex-tech-lead"], r"^[0-9a-f]{64}$")
+        self.call("apply", "--check", *self.flags)
+        self.call("uninstall", *self.flags)
+        self.assertEqual(json.loads(self.programs.read_bytes()), {"programs": {}})
+
+    def test_edited_retained_launcher_blocks_apply_and_is_kept_on_uninstall(self):
+        self.install()
+        self.set_lead("claude")
+        self.call("apply", *self.flags)
+        data = json.loads(self.programs.read_bytes())
+        edited = data["programs"]["codex-tech-lead"]
+        edited["color"] = 0.125
+        self.put(self.programs, json.dumps(data))
+        receipt = self.receipt.read_bytes()
+        for lead in ("codex", "claude"):
+            self.set_lead(lead, model="another example")
+            for command in ("apply", "doctor"):
+                report = self.call(command, *self.flags, code=1)
+                self.assertIn("codex-tech-lead", " ".join(report["issues"]))
+                self.assertIn("edited", " ".join(report["issues"]))
+                self.assertEqual(json.loads(self.programs.read_bytes()), data)
+                self.assertEqual(self.receipt.read_bytes(), receipt)
+        report = self.call("uninstall", *self.flags)
+        self.assertIn("codex-tech-lead", " ".join(report["warnings"]))
+        self.assertEqual(json.loads(self.programs.read_bytes()), {"programs": {"codex-tech-lead": edited}})
+
+    def test_legacy_launcher_requires_current_match_before_adoption(self):
+        self.install()
+        receipt = json.loads(self.receipt.read_bytes())
+        receipt["herdr_assets"] = {"templates": {}, "programs": ["codex-tech-lead"]}
+        legacy = json.dumps(receipt).encode()
+        self.put(self.receipt, legacy)
+        original = self.programs.read_bytes()
+        self.set_lead(model="replacement")
+        report = self.call("apply", *self.flags, code=1)
+        self.assertIn("codex-tech-lead", " ".join(report["issues"]))
+        self.assertEqual(self.receipt.read_bytes(), legacy)
+        self.assertEqual(self.programs.read_bytes(), original)
+        preview = self.call("uninstall", "--dry-run", *self.flags)
+        self.assertIn("codex-tech-lead", " ".join(preview["warnings"]))
+        self.set_lead()
+        self.call("apply", *self.flags)
+        self.assertEqual(self.programs.read_bytes(), original)
+        self.assertIn("program_digests", json.loads(self.receipt.read_bytes())["herdr_assets"])
+        self.put(self.receipt, legacy)
+        report = self.call("uninstall", *self.flags)
+        self.assertIn("codex-tech-lead", " ".join(report["warnings"]))
+        self.assertEqual(self.programs.read_bytes(), original)
+
+    def test_worker_add_requires_a_receipt_with_the_harness_selected(self):
+        for installed in (False, True):
+            with self.subTest(installed=installed):
+                if installed:
+                    self.call("apply", "--harnesses", "claude", "--runtime", "herdr", *self.flags)
+                original = self.database.read_bytes() if installed else None
+                report = self.worker("add", code=1)
+                self.assertEqual(report["error"]["code"], "invalid_state")
+                self.assertIn("codex", report["error"]["message"])
+                self.assertIn("gongyu apply --harnesses", report["error"]["hint"])
+                self.assertEqual(self.call("config", "show")["workers"], [])
+                self.assertEqual(self.database.read_bytes() if self.database.exists() else None, original)
+
+    def test_legacy_out_of_scope_worker_blocks_apply_and_doctor(self):
+        self.call("apply", "--harnesses", "claude", "--runtime", "herdr", *self.flags)
+        self.set_lead("claude")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO workers VALUES ('codex', 'vendor/example:preview', 'high', NULL)")
+        before = self.receipt.read_bytes()
+        for runtime in ("herdr", "none"):
+            for command in ("apply", "doctor"):
+                report = self.call(command, "--runtime", runtime, *self.flags, code=1)
+                issue, = report["issues"]
+                self.assertIn("codex", issue)
+                self.assertIn("gongyu config worker remove", issue)
+                self.assertIn("gongyu apply --harnesses claude,codex", issue)
+                self.assertNotIn(str(self.template), [a["path"] for a in report["actions"]])
+                self.assertFalse(self.template.exists())
+                self.assertEqual(self.receipt.read_bytes(), before)
+                if command == "doctor":
+                    self.assertNotIn("codex", {row["harness"] for row in report["permissions"]["issues"]})
+        self.call("apply", "--harnesses", "claude,codex", *self.flags)
+        self.assertTrue(self.template.exists())
+        self.call("doctor", "--strict", *self.flags)
 
     def test_template_refresh_stale_deletion_and_uninstall(self):
         self.call("apply", "--runtime", "herdr", *self.flags)
@@ -223,6 +332,7 @@ class HerdrAssetTests(HostCase):
         self.assertFalse((self.core / "templates").exists())
 
     def test_worker_add_rejects_filename_collisions(self):
+        self.call("apply", "--harnesses", "codex", "--runtime", "none")
         self.worker("add", model="vendor/example")
         for model in ("vendor:example", "Vendor/example"):
             with self.subTest(model=model):
@@ -237,6 +347,7 @@ class HerdrAssetTests(HostCase):
             home = self.root / f"order-{order}"
             home.mkdir()
             with self.subTest(first=first), patch.object(self, "home", home):
+                self.call("apply", "--harnesses", "codex", "--runtime", "none")
                 self.worker("add", model=first)
                 before = self.call("config", "show")["workers"]
                 self.assertEqual([row["model"] for row in before], [first])
@@ -324,6 +435,8 @@ class HerdrAssetTests(HostCase):
         self.assertEqual(saved["herdr_assets"], {
             "templates": {self.template.name: hashlib.sha256(self.template.read_bytes()).hexdigest()},
             "programs": ["codex-tech-lead"],
+            "program_digests": {"codex-tech-lead": herdr.program_digest(
+                json.loads(self.programs.read_bytes())["programs"]["codex-tech-lead"])},
         })
         alternate = ("--herdr-app-home", self.home / "Other App", "--herdr-core-home", self.home / "Other Core")
         self.call("uninstall", *alternate)
@@ -339,6 +452,10 @@ class HerdrAssetTests(HostCase):
                                  ("codex-example.md", "invalid"), (r"codex-escape\file.md", "a" * 64)):
             with self.subTest(template=template, digest=digest), self.assertRaises(ValueError):
                 parse_record(json.dumps({**saved, "herdr_assets": {**valid, "templates": {template: digest}}}).encode())
+        for digests in (["a" * 64], {"codex-tech-lead": None}, {"codex-tech-lead": "invalid"},
+                        {"claude-tech-lead": "a" * 64}):
+            with self.subTest(digests=digests), self.assertRaisesRegex(ValueError, "invalid Herdr launcher digests"):
+                parse_record(json.dumps({**saved, "herdr_assets": {**valid, "program_digests": digests}}).encode())
         other = self.put(self.home / "Other/templates/codex-personal.md", b"owner file")
         old = {"templates": {str(other.parent): [other.name]}, "programs": {}}
         self.put(self.receipt, json.dumps({**saved, "herdr_assets": old}))
@@ -554,6 +671,8 @@ class HerdrAssetTests(HostCase):
 
     def test_program_rewrites_reject_duplicates_nonfinite_and_precision_loss(self):
         self.install()
+        original = self.programs.read_text(encoding="utf-8").strip()
+        self.set_lead(model="replacement")
         for literal, message in (('"programs":{}', "duplicate JSON key"),
                                  ('"meta":{"duplicate":1,"duplicate":2}', "duplicate JSON key"),
                                  ('"meta":NaN', "nonfinite"),
@@ -562,7 +681,7 @@ class HerdrAssetTests(HostCase):
                                  ('"meta":1e400', "numeric"),
                                  ('"meta":0.1234567890123456789', "numeric")):
             with self.subTest(literal=literal):
-                previous = ('{"programs":{"codex-tech-lead":{"run":["old"]}},' + literal + '}').encode()
+                previous = (original[:-1] + "," + literal + "}").encode()
                 self.put(self.programs, previous)
                 for cmd in ("apply", "doctor", "uninstall"):
                     report = self.call(cmd, *self.flags, code=1)

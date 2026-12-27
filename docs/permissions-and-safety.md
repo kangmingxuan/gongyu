@@ -1,6 +1,6 @@
 # Permissions, Sandboxes, and Safety Boundaries
 
-Gongyu separates **non-negotiable safety invariants** from **per-machine permission knobs**. Gongyu never edits your personal global instruction files (`AGENTS.md`, `CLAUDE.md`) or your global harness configuration files (`~/.claude/settings.json`, `<effective Codex home>/config.toml`, `~/.copilot/settings.json`, `~/.gemini/antigravity-cli/settings.json`). Run `gongyu doctor --strict` to verify managed roles, links, shadows, and Herdr configuration (making no managed installation writes). Because `gongyu doctor` cannot inspect active OS sandboxes or effective harness tool permissions, verify both per harness before every launch.
+Gongyu separates **non-negotiable safety invariants** from **per-machine permission knobs**. Gongyu never edits your personal global instruction files (`AGENTS.md`, `CLAUDE.md`) or your global harness configuration files. Run `gongyu doctor --strict` to check the selected harnesses' shared permission baseline along with the managed roles, links, shadows, and Herdr configuration. Verify the full launch and active OS sandbox separately before every launch.
 
 ---
 
@@ -94,6 +94,33 @@ External side effects (ticket updates, API calls, remote host commands, deployme
 
 ---
 
+## Shared permission baseline in doctor
+
+Doctor reads the files below for each selected harness, including worker-only harnesses. Paths start at the installation home unless an effective harness home is indicated. Doctor reports a missing or unreadable required file or a missing deny as a blocking issue. It prints the relevant reference snippet. Obtain owner approval before merging it into the existing settings.
+
+| Harness | User-level files | Checks |
+| --- | --- | --- |
+| Claude | `.claude/settings.json` | Checks the two shared Bash denies and flags `permissions.defaultMode` of `auto` or `bypassPermissions`. |
+| Codex | `<effective Codex home>/rules/*.rules` and `<effective Codex home>/config.toml` | Uses Codex to check both shared denies and flags `approval_policy = "never"`, `sandbox_mode = "danger-full-access"`, or `approvals_reviewer = "auto_review"` (also recognized as `guardian_subagent`). |
+| Antigravity | `.gemini/antigravity-cli/settings.json` | Checks the two shared `command(...)` denies. Verify automated approval settings at launch. |
+| Copilot | `<effective Copilot home>/settings.json` | Flags `defaultPermissionMode` of `allow-all`, `autopilot`, or `assisted`. Under Herdr, the worker template check covers launch guards. |
+| Kimi | None | Doctor reports the permission check as uninspected in verbose and JSON output. |
+
+Use the two reference denies for `hc exec` and `hc send --force`. Doctor requires Claude's reference command spellings with a trailing ` *` or `:*`. A bare rule matches only the command without arguments. A broad `hc send` deny also blocks worker callbacks.
+
+For Codex, put a native CLI with `execpolicy check` support in an absolute directory on `PATH`. The bare command and the checker must select the same absolute executable. Keep a regular file named exactly `default.rules` in the effective rules directory. Doctor includes regular file names that end in lowercase `.rules` and have a nonempty stem. It skips file symlinks. Both probes must match a forbidden prefix that covers the required command without depending on the sample arguments. The policy and optional Codex version probes use a temporary `CODEX_HOME` outside the effective home. The checks start no agent session. If the checker rejects a file, review the reported category and location with the owner.
+
+Doctor checks the listed files only. Verify the remaining Tier-1 denies, other settings layers, and shell wrapper behavior in the effective launch.
+
+Each reported automated setting blocks strict doctor until it changes or the ledger contains an active host-wide owner grant with the exact target `permission-mode: <harness> <key>=<value>`. Obtain the owner's explicit approval before recording a grant. Use the exact target from doctor and substitute the approved duration and reason:
+
+```sh
+gongyu ledger decide --action approve-grant --actor owner \
+  --target "permission-mode: claude permissions.defaultMode=auto" --expires-in <dur> --reason "<why>"
+```
+
+Doctor prints the installation's effective `--home` in the grant command because it locates the ledger. Use the original harness home flags when rerunning doctor. Record a separate host-wide grant for each setting and value. Doctor checks the grant's creation and expiration as UTC instants and requires canonical UTC timestamps from the ledger writer. Expired, revoked, attempt-scoped, and binding-scoped grants do not satisfy the check.
+
 ## Pre-Launch Effective Permission Gate
 
 Before launching any Tech Lead or worker session, verify the **exact invocation**:
@@ -106,9 +133,9 @@ Before launching any Tech Lead or worker session, verify the **exact invocation*
 Specifically:
 
 - **Antigravity (`agy`):** Check `agentMode`, `toolPermission`, terminal sandbox settings, `allowNonWorkspaceAccess`, and `permissions.allow` / `permissions.deny` in `~/.gemini/antigravity-cli/settings.json`. Require explicit owner opt-in before using `accept-edits` or `auto`.
-- **Claude (`claude`):** Inspect user (`~/.claude/settings.json`), project, local, and managed settings for active `sandbox` configuration (off by default; check unsandboxed-fallback behavior) and `permissions.defaultMode`, `permissions.allow`, `permissions.ask`, and `permissions.deny`. Interactive sessions omitting `--permission-mode` can default to `auto` (automated classifier review) where eligible; set a verified human-prompt `defaultMode` or pass `--permission-mode default` with explicit `ask`/`deny` rules.
+- **Claude (`claude`):** Inspect user (`~/.claude/settings.json`), project, local, and managed settings for active `sandbox` configuration (off by default; check unsandboxed-fallback behavior) and `permissions.defaultMode`, `permissions.allow`, `permissions.ask`, and `permissions.deny`. Interactive sessions omitting `--permission-mode` can default to `auto` (automated classifier review) where eligible; set a verified human-prompt `defaultMode` or pass `--permission-mode manual` with explicit `ask`/`deny` rules.
 - **Copilot (`copilot`):** Inspect `~/.copilot/settings.json` (or `$COPILOT_HOME/settings.json`), managed policy, and `permissions-config.json` for `defaultPermissionMode`—specifically checking whether it is set to **`allow-all`**, `assisted`, or `autopilot`—and verify active sandbox support. Note `--mode interactive` sets agent mode, not permission mode; require a verified human-prompt permission mode unless the owner explicitly opted in.
-- **Codex (`codex`):** Inspect `<effective Codex home>/config.toml` (`sandbox_mode`, `approval_policy`) and `<effective Codex home>/rules/default.rules` (default `~/.codex/`), confirming active sandboxing and human `prompt` gates. Verify `--no-daemon` isolation behavior on the installed Codex version; template text alone is not proof.
+- **Codex (`codex`):** Inspect `<effective Codex home>/config.toml` (`sandbox_mode`, `approval_policy`, and `approvals_reviewer`) and `<effective Codex home>/rules/default.rules`. With `approvals_reviewer = "auto_review"`, Codex can approve eligible requests silently. For human review, have the owner explicitly opt out of automated review with `approvals_reviewer = "user"` and verify that the active policy allows human prompts. Verify `--no-daemon` isolation behavior on the installed Codex version.
 
 ---
 
@@ -159,7 +186,7 @@ Shared `~/.claude/settings.json` (safe for both `claude --agent tech-lead` and w
 When launching a **Claude worker**, scope worker-only orchestration denies to that worker invocation (or pass a worker-only `--settings` file):
 
 ```sh
-claude --permission-mode default --model "<claude-worker-model>" \
+claude --permission-mode manual --model "<claude-worker-model>" \
   --disallowedTools Agent "Bash(hc run *)" "Bash(hc exec *)" \
   "Bash(hc kill *)" "Bash(hc rm *)" "Bash(hc send --force *)"
 ```
@@ -174,8 +201,8 @@ Shared rules (safe when `codex -p tech-lead` uses this Codex home):
 
 ```python
 # Tier 1: Universal Hard Deny across all sessions
-prefix_rule(pattern = ["hc", "exec"],            decision = "forbidden", justification = "Never exec via herdr")
-prefix_rule(pattern = ["hc", "send", "--force"], decision = "forbidden", justification = "Never force-submit worker/lead input")
+prefix_rule(pattern = ["hc", "exec"], decision = "forbidden")
+prefix_rule(pattern = ["hc", "send", "--force"], decision = "forbidden")
 
 # Tier 2: Human-Gated Red Lines (requires human approval_policy)
 prefix_rule(pattern = ["git", "push"],            decision = "prompt", justification = "Human gate before remote push")
@@ -195,7 +222,15 @@ prefix_rule(pattern = ["hc", "kill"], decision = "forbidden", justification = "W
 prefix_rule(pattern = ["hc", "rm"],   decision = "forbidden", justification = "Workers must not remove terminals")
 ```
 
+For human review, merge this setting into the top level of `<effective Codex home>/config.toml` after owner approval. Verify the active sandbox and approval policy separately.
+
+```toml
+approvals_reviewer = "user"
+```
+
 ### 3. GitHub Copilot CLI (Worker Per-Dispatch Flags & `~/.copilot/settings.json`)
+
+If the shared settings file is missing, the minimal JSON object is `{}`. Verify the effective human-prompt permission mode at launch.
 
 For both Tech Lead and worker launches, pass `--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage` as one argument before `--model`. The exclusion was verified with Copilot CLI 1.0.126 on macOS. Check the startup message for all three disabled tools on the target host.
 

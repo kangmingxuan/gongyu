@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import patch
 
-from tests import HostCase, OVERLAY, ROOT
+from tests import HostCase, OVERLAY, ROOT, seed_permissions
 from gongyu import __version__, assets, guidance, harnesses, ledger, ui
 from gongyu.cli import main
 
@@ -40,6 +40,8 @@ has_rich = skipUnless(importlib.util.find_spec("rich"), "Rich rendering requires
 
 
 class UITests(HostCase):
+    permission_harnesses = ("codex", "claude", "agy", "copilot")
+
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, NO_COLOR="", FORCE_COLOR="", TERM="xterm-256color",
@@ -285,6 +287,7 @@ class UITests(HostCase):
     def test_launch_resolves_ambient_codex_tilde(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         codex_home = self.home / "codex profile"
+        seed_permissions(codex_home, "codex")
         self.call("apply", "--codex-home", codex_home, "--runtime", "none")
         self.set_lead()
         with (patch.object(Path, "home", return_value=self.home),
@@ -328,13 +331,14 @@ class UITests(HostCase):
                     self.assertEqual("\x1b[" in result, styled)
 
     def test_module_propagates_strict_doctor_exit_code_without_writes(self):
+        initial = set(self.home.rglob("*"))
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), HOME=str(self.home), USERPROFILE=str(self.home))
         argv = [sys.executable, "-B", "-m", "gongyu", "doctor", "--strict", "--home", str(self.home),
                 "--runtime", "none", "--harnesses", "codex", "--json"]
         proc = subprocess.run(argv, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["exit_code"], 1)
-        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual(set(self.home.rglob("*")), initial)
 
     def test_payloads_help_and_version_never_load_rich(self):
         script = """
@@ -369,6 +373,7 @@ assert 'rich' not in sys.modules
                     self.assertFalse((self.home / ".agents").exists())
 
     def test_apply_and_uninstall_modes(self):
+        initial = set(self.home.rglob("*"))
         def run(command, *args, code=0):
             return SGR.sub("", self.output(command, "--home", self.home, *args, code=code))
 
@@ -379,7 +384,7 @@ assert 'rich' not in sys.modules
             self.assertIn("~/.agents/local/ledger.db", dry)
             self.assertIn("Plan:", dry)
             self.assertIn("gongyu apply --check", run("apply", "--check", code=1))
-            self.assertFalse(any(self.home.iterdir()))
+            self.assertEqual(set(self.home.rglob("*")), initial)
             count = self.call("apply", "--dry-run")["summary"]["planned_writes"]
             self.assertIn(f"Applied {count} changes", run("apply"))
             self.assertIn("No files changed", run("apply"))
@@ -569,7 +574,7 @@ assert 'rich' not in sys.modules
     def test_selected_probe_results_and_ledger_health(self):
         self.which.side_effect = lambda name: name if name in ("codex", "claude") else None
 
-        def timeout(name):
+        def timeout(name, **kwargs):
             raise harnesses.VersionProbeError("probe timeout on " + name)
 
         with patch.object(harnesses, "probe_version", side_effect=timeout):
@@ -1097,6 +1102,7 @@ assert 'rich' not in sys.modules
 
         flags = ("--home", self.home, "--codex-home", self.root / "codex config",
                  "--copilot-home", self.root / "copilot owner's config", "--harnesses", "codex", "--runtime", "none")
+        seed_permissions(self.root / "codex config", "codex")
         fresh = compare("doctor", *flags)
         compare("apply", "--dry-run", *flags)
         applied = compare("apply", *flags)
@@ -1184,6 +1190,7 @@ assert 'rich' not in sys.modules
     def test_json_output_is_ascii_escaped_for_non_ascii_paths_and_errors(self):
         special_home = self.root / "o'brien \u6d4b\u8bd5 100% %TESTVAR%"
         special_home.mkdir()
+        seed_permissions(special_home / ".codex", "codex")
         overlay_path = str(special_home / ".agents" / "local" / "tech-lead.md")
         doctor_argv = ["doctor", "--home", str(special_home), "--runtime", "none", "--harnesses", "codex", "--json"]
 
@@ -1227,6 +1234,7 @@ assert 'rich' not in sys.modules
     def test_legacy_codepage_tty_streams_render_without_crashing(self):
         special_home = self.root / "o'brien \u6d4b\u8bd5 100% %TESTVAR%"
         special_home.mkdir()
+        seed_permissions(special_home / ".codex", "codex")
         self.call("apply", "--home", special_home, "--runtime", "none", "--harnesses", "codex")
         (special_home / ".agents/local/tech-lead.md").write_text(OVERLAY, encoding="utf-8")
         self.call("apply", "--home", special_home, "--runtime", "none", "--harnesses", "codex")

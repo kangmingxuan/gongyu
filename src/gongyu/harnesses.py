@@ -108,10 +108,10 @@ def resolve_executable(key):
                  if (path := shutil.which(os.path.join(directory, key + suffix)))), None)
 
 
-def capture_version(argv):
+def capture_version(argv, *, env=None):
     """Read a bounded stdout prefix and discard any remaining output before waiting."""
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            shell=False)
+                            shell=False, env=env)
     deadline = time.monotonic() + VERSION_TIMEOUT
     output = Future()
 
@@ -147,12 +147,13 @@ def capture_version(argv):
             proc.wait()
 
 
-def probe_version(key):
+def probe_version(key, *, env=None):
     try:
         executable = resolve_executable(key)
-        if executable is None:
+        if executable is None or (env is not None and not os.path.isabs(executable)):
             raise VersionProbeError("executable not found on PATH")
-        status, stdout = capture_version([executable, "--version"])
+        argv = [executable, "--version"]
+        status, stdout = capture_version(argv) if env is None else capture_version(argv, env=env)
     except subprocess.TimeoutExpired as exc:
         raise VersionProbeError(f"probe timed out after {VERSION_TIMEOUT} seconds") from exc
     except OSError as exc:

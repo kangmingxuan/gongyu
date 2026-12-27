@@ -9,7 +9,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from . import apply, assets, harnesses, herdr, ledger, paths
+from . import apply, assets, harnesses, herdr, ledger, paths, permissions
 from .guidance import powershell_literal
 from .herdr import PLACEHOLDER
 
@@ -146,15 +146,23 @@ def launch_command(binding, homes):
     return prefix + " ".join(argv)
 
 
-def cli_details(name, executable, probe):
+def cli_details(name, executable, probe, homes):
     result = {"installed": executable is not None, "path": executable, "version": None}
     if not probe or not executable:
         return result
     if name in harnesses.REGISTRY:
         try:
-            result["version"] = harnesses.probe_version(name)
-        except harnesses.VersionProbeError as exc:
+            if name == "codex":
+                with permissions.codex_probe_environment(homes.codex) as env:
+                    result["version"] = harnesses.probe_version(name, env=env)
+            else:
+                result["version"] = harnesses.probe_version(name)
+        except (harnesses.VersionProbeError, permissions.RuleCheckError) as exc:
             result["version_error"] = str(exc)
+        except (OSError, RuntimeError):
+            if name != "codex":
+                raise
+            result["version_error"] = "Could not prepare the temporary Codex home for the version probe."
         return result
     try:
         proc = subprocess.run([executable, "--version"], capture_output=True, stdin=subprocess.DEVNULL, timeout=5)
@@ -384,15 +392,17 @@ def legacy_suggestions(homes, manuals, overlay):
 def diagnose(homes, scope, probe=False):
     use_herdr = scope.runtime == "herdr"
     require_workers = use_herdr and bool(herdr.ownership(scope.saved)["templates"])
-    history, lead, latest, workers = ledger.diagnostics(
+    history, lead, latest, workers, grants = ledger.diagnostics(
         homes.overlay.parent, include_acceptances=probe, include_workers=use_herdr, require_workers=require_workers)
     plan = apply.build(homes, scope, inspect=True, launch_state=(history, lead, workers))
+    permission_report = permissions.inspect(homes, scope, grants)
+    plan.issues.extend(issue["message"] for issue in permission_report["issues"])
     for key in scope.harnesses:
         if not scope.clis[key]:
             plan.issues.append(f"Selected harness is missing from PATH: {key}")
     local = check_overlay(plan.overlay, checked=plan.overlay_checked)
     local["path"] = str(homes.overlay)
-    clis = {name: cli_details(name, path, probe) for name, path in scope.clis.items()}
+    clis = {name: cli_details(name, path, probe, homes) for name, path in scope.clis.items()}
     if probe:
         for name in harnesses.REGISTRY:
             clis[name]["acceptances"] = []
@@ -446,6 +456,7 @@ def diagnose(homes, scope, probe=False):
         **({"primary_launch_command": launch_command(lead, homes)} if state == "converged" else {}),
         "runtime_session": {"in_herdr_session": bool(terminal), "terminal_id": terminal},
         "ledger": history,
+        "permissions": permission_report,
         "shadows": plan.shadows,
         "herdr": {"issues": plan.herdr_issues, "warnings": plan.herdr_warnings} if scope.runtime == "herdr" else None,
         "issues": plan.issues,

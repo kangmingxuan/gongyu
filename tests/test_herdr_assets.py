@@ -8,13 +8,15 @@ import stat
 from contextlib import closing, redirect_stdout
 from unittest.mock import patch
 
-from tests import HostCase, OVERLAY, ROOT
+from tests import HostCase, OVERLAY, ROOT, seed_permissions
 from gongyu import apply, assets, harnesses, herdr, ledger, paths, uninstall
 from gongyu.cli import main
 from gongyu.scope import parse_record
 
 
 class HerdrAssetTests(HostCase):
+    permission_harnesses = ("codex", "claude", "agy", "copilot")
+
     def setUp(self):
         super().setUp()
         self.which.side_effect = lambda name: name
@@ -188,6 +190,7 @@ class HerdrAssetTests(HostCase):
         self.call("apply", "--runtime", "herdr", *self.flags)
         self.set_lead()
         custom = self.home / "Owner's Codex"
+        seed_permissions(custom, "codex")
         flags = ("--codex-home", custom, *self.flags)
         report = self.call("apply", *flags, code=1)
         self.assertIn("CODEX_HOME", " ".join(report["issues"]))
@@ -371,10 +374,11 @@ class HerdrAssetTests(HostCase):
                      self.home / ".kimi-code"):
             flags = ("--harnesses", "codex", "--runtime", "herdr", *self.flags, "--herdr-app-home", root)
             with self.subTest(root=root):
+                before = (root.exists(), set(root.rglob("*")))
                 for cmd in ("doctor", "apply"):
                     report = self.call(cmd, *flags, code=1)
                     self.assertIn("Herdr home overlaps", " ".join(report["issues"]))
-                self.assertFalse(root.exists())
+                self.assertEqual((root.exists(), set(root.rglob("*"))), before)
         flags = ("--harnesses", "codex", "--runtime", "herdr", *self.flags,
                  "--copilot-home", self.core / "external-copilot")
         for cmd in ("doctor", "apply"):

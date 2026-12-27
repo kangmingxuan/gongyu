@@ -16,6 +16,8 @@ class JunctionTests(HostCase):
         self.which.side_effect = lambda name: name
         self.home = self.home / "owner & %TEMP% !notes!"
         self.home.mkdir()
+        self.seed_permission_baseline("agy")
+        self.seed_permission_baseline("claude")
         self.put(".agents/local/tech-lead.md", OVERLAY.replace("codex", "agy"))
         with patch.object(paths, "can_create_symlinks", return_value=False):
             self.call("apply", "--harnesses", "agy,claude", "--runtime", "none")

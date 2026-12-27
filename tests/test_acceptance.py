@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
@@ -91,6 +92,8 @@ class AcceptanceTests(HostCase):
             self.assertEqual(self.listing("--harness", "codex"), [first])
 
     def test_doctor_missing_and_invalid_ledger(self):
+        self.seed_permission_baseline("codex")
+        initial = set(self.home.rglob("*"))
         scope = ("--harnesses", "codex", "--runtime", "none")
         for info in self.call("doctor", *scope)["clis"].values():
             self.assertNotIn("acceptances", info)
@@ -107,9 +110,10 @@ class AcceptanceTests(HostCase):
                 else:
                     self.assertNotIn("acceptances", info)
             if not invalid:
-                self.assertEqual(list(self.home.iterdir()), [])
+                self.assertEqual(set(self.home.rglob("*")), initial)
 
     def test_unreadable_acceptances_preserve_converged_lead(self):
+        self.seed_permission_baseline("codex")
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
         self.set_lead()
@@ -135,7 +139,11 @@ class AcceptanceTests(HostCase):
             error = None if probe_ok else harnesses.VersionProbeError("probe failed")
             with patch.object(harnesses, "probe_version", return_value="0.177.4", side_effect=error) as probe:
                 report = self.call("doctor", *scope, "--probe-versions", code=1)
-                probe.assert_called_once_with("codex")
+                probe.assert_called_once()
+                self.assertEqual(probe.call_args.args, ("codex",))
+                scratch = Path(probe.call_args.kwargs["env"]["CODEX_HOME"])
+                self.assertFalse(scratch.is_relative_to(self.home / ".codex"))
+                self.assertFalse(scratch.exists())
             self.assertEqual(report["summary"], summary)
             rows = report["clis"]["codex"]["acceptances"]
             self.assertEqual({r["id"]: r["verified"] for r in rows},

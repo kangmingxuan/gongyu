@@ -230,6 +230,7 @@ class LedgerTests(HostCase):
         self.call(*flags, "--attempt-id", "abcdefgh-more", "--trust-level", "trusted", code=1)
 
     def test_expiry_and_revocation_are_append_only(self):
+        self.seed_permission_baseline("codex")
         attempt = self.assign("task")["attempt_id"]
         cooldown = self.decide("cooldown", "--attempt-id", attempt, "--expires-in", "15m")["decision_id"]
         grant = self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "exact",
@@ -323,6 +324,7 @@ class LedgerTests(HostCase):
                 self.assertEqual(self.call("ledger", command, *flags, code=code)["subcommand"], command)
 
     def test_assignment_idempotency_metadata_open_and_wal(self):
+        self.seed_permission_baseline("codex")
         first = self.assign("work", "--route", "batch", "--effort", "high", "--harness-version", "v1",
                             "--mode", "shadow-trial", "--trust-level", "untrusted-external",
                             "--terminal-id", "t1", "--worktree", "work", "--brief", "brief.md")
@@ -733,6 +735,7 @@ class LedgerTests(HostCase):
                 self.assertIn(option, err.getvalue())
 
     def test_reject_aliased_sidecars_and_preserve_unrecognized_database(self):
+        self.seed_permission_baseline("codex")
         self.call("ledger", "matrix", "--refresh")
         other = self.put(self.root / "unrelated", b"keep")
         sidecar = self.path.with_suffix(".db-wal")

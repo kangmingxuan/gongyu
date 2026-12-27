@@ -209,7 +209,7 @@ Match an existing binding exactly. The CLI trims and lowercases harness, route, 
 
 For a binding cooldown, select an attempt or supply the binding tuple. For `--scope agent`, supply the full agent tuple. For `--scope pool`, supply the route. A pool on route `default` also requires the harness. A named pool matches all harnesses on that route, including agents created later. Use `gongyu ledger open` to check active cooldowns and `gongyu ledger matrix` to see affected bindings.
 
-For a cooldown or grant, specify one future ISO 8601 time with `--expires-at` (UTC by default) or a positive whole duration with `--expires-in` (for example, `30m`, `2h`, or `1d`).
+For a cooldown or grant, specify one future ISO 8601 time with `--expires-at` (UTC by default) or a positive whole duration with `--expires-in` (for example, `30m`, `2h`, or `1d`). Grants with more than 7 days remaining fold by category in `gongyu ledger open`. Use `gongyu ledger open -v` to list every grant. Use a `<category>: <exact-target>` target for grants longer than 7 days.
 
 ```sh
 # Temporary cooldown for a rate limit
@@ -236,12 +236,12 @@ gongyu ledger decide --action approve-grant --actor owner \
   --expires-in 30m --reason "Owner confirmed branch push after review"
 ```
 
-Use `--evidence-ids` to cite assessment IDs from `gongyu ledger log` in order. Confirm the active decision ID in `gongyu ledger open`. Either actor can end an active cooldown or grant early. Use the same `--home` and verify that the original ID disappears from the active list. The ledger preserves the original decision and appends the revocation.
+Use `--evidence-ids` to cite assessment IDs from `gongyu ledger log` in order. Confirm the active decision ID in `gongyu ledger open -v` or `gongyu ledger open --json`. Either actor can end an active cooldown or grant early. Use the same `--home`. Check revocation with `gongyu ledger open -v` or `gongyu ledger open --json` by decision ID because a folded row is not visible in the default view. The ledger preserves the original decision and appends the revocation.
 
 ```sh
-gongyu ledger open
+gongyu ledger open -v
 gongyu ledger decide --action revoke --decision-id "<decision-id>" --reason "No longer needed"
-gongyu ledger open
+gongyu ledger open -v
 ```
 
 ### Roles and Harness Settings

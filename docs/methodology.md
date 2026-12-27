@@ -78,7 +78,7 @@ stateDiagram-v2
   - `gongyu ledger decide --action retest --actor owner --harness <harness> --route "<route>" --model "<model>" --effort "<effort>" --role <role> --reason "<why>"` re-opens an `owner_excluded` row into `trial` and clears `owner_excluded`.
   - `gongyu ledger decide --action promote-primary --actor owner --harness <harness> --route "<route>" --model "<model>" --effort "<effort>" --role <role> --reason "<why>"` promotes an `untested`, `trial`, or `retired` row directly to `qualified` + `is_primary=1` (clearing `owner_excluded`, resetting the score window if not already `qualified`, and clearing any previous primary for that `role`).
   - `gongyu ledger decide --action approve-grant --actor owner --target "<exact-op>" --expires-in 30m --reason "<why>"` records an already confirmed, exact, finite-expiry human grant.
-- **Early revocation**. Find the active grant or cooldown ID with `gongyu ledger open`. Either actor can run `gongyu ledger decide --action revoke --decision-id "<decision-id>" --reason "<why>"`. Run `gongyu ledger open` again and confirm that the original ID is absent.
+- **Early revocation**. Find the active grant or cooldown ID with `gongyu ledger open -v`. Either actor can run `gongyu ledger decide --action revoke --decision-id "<decision-id>" --reason "<why>"`. Run `gongyu ledger open -v` again and confirm that the original ID is absent.
 
 ---
 

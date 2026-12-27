@@ -119,14 +119,22 @@ def plan_herdr(plan, homes, ownership):
             if action.info is None:
                 return
             data = herdr.read_programs(action.previous.decode("utf-8"))
-            if set(keys).isdisjoint(data["programs"]):
-                action.status = "skip"
-                return
-            paths.require_writable_file(action.path, action.info)
+            programs = data["programs"]
+            digests = ownership.get("program_digests", {})
+            action.status = "skip"
             for key in keys:
-                data["programs"].pop(key, None)
-            action.data = herdr.program_bytes(data)
-            action.status = "remove"
+                if key not in programs:
+                    continue
+                if key not in digests:
+                    plan.warnings.append(f"{action.path}: Launcher {key} has no recorded digest. Preserving it.")
+                elif herdr.program_digest(programs[key]) != digests[key]:
+                    plan.warnings.append(f"{action.path}: Generated launcher {key} was edited. Preserving it.")
+                else:
+                    del programs[key]
+                    action.status = "remove"
+            if action.status == "remove":
+                paths.require_writable_file(action.path, action.info)
+                action.data = herdr.program_bytes(data)
 
 
 def build(homes):

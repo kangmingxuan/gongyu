@@ -11,10 +11,10 @@ Gongyu separates upstream portable assets, owner-maintained prose, and dynamic l
 | `~/.agents/local/runs/` | **Cold** dynamic state | Raw run directories (`YYYY/MM/YYYY-MM-DD-<topic>/`) holding dispatch briefs, worker result files, and verification outputs. Never removed by `uninstall`. |
 | `~/.agents/local/dispatch-log.md` | Legacy notes | Doctor suggests optional manual cleanup. Apply and uninstall preserve any existing file. |
 | `~/.agents/skills/hc/SKILL.md` and `~/.agents/skills/herdr-app/SKILL.md` | Legacy Herdr skills | Owner-managed. Gongyu leaves both files and their links untouched, including during `apply --update-core` and `uninstall`. |
-| `~/.agents/gongyu.json` | Installation scope and ownership | Schema 2 stores `harnesses` and `runtime` with the schema and Gongyu versions. Schema 3 also stores generated template filenames with the SHA-256 of the last written bytes and owned launcher keys. Custom home paths resolve live on every invocation. |
-| `<herdr-core-dir>/templates/`, `<herdr-app-dir>/programs.json` | Herdr launch assets | Apply checks the receipt and bytes before updating or removing a template. Gongyu owns the recorded launcher keys by name and preserves the other keys and fields. |
+| `~/.agents/gongyu.json` | Installation scope and ownership | Schema 2 stores `harnesses` and `runtime` with the schema and Gongyu versions. Schema 3 adds generated template filenames with SHA-256 digests and the launcher key list. Schema 4 adds SHA-256 digests for verified launcher entries. Custom home paths resolve live on every invocation. |
+| `<herdr-core-dir>/templates/`, `<herdr-app-dir>/programs.json` | Herdr launch assets | Apply verifies the recorded digests before updating an owned launcher entry or updating or removing an owned template. It preserves the other keys and fields. |
 
-The installation receipt is unauthenticated. A template hash match checks that the file bytes match the bytes recorded when Gongyu wrote the template. The hash cannot verify who wrote the receipt.
+The installation receipt is unauthenticated. A digest match verifies the current template bytes or launcher entry against the corresponding digest in the receipt. Trust in the receipt depends on who can modify it.
 
 ## Prose Overlay
 
@@ -51,9 +51,9 @@ Gongyu links `dispatch-brief` and `capability-probe` from `~/.agents/skills/` in
 
 ## Safe Uninstall
 
-Pass the same custom `--home`, `--codex-home`, `--copilot-home`, `--herdr-core-home`, and `--herdr-app-home` flags on both `gongyu uninstall --dry-run` and `gongyu uninstall`. Uninstall checks generated role headers, ownership of core files, and exact link targets for `dispatch-brief` and `capability-probe`. It removes verified links without traversing them. It removes managed core files separately. It accepts receipt schemas 1, 2, and 3. It preserves personal global instructions, independent custom agents, and all of `~/.agents/local/`.
+Pass the same custom `--home`, `--codex-home`, `--copilot-home`, `--herdr-core-home`, and `--herdr-app-home` flags on both `gongyu uninstall --dry-run` and `gongyu uninstall`. Uninstall checks generated role headers, ownership of core files, and exact link targets for `dispatch-brief` and `capability-probe`. It removes verified links without traversing them. It removes managed core files separately. It accepts receipt schemas 1 through 4. It preserves personal global instructions, independent custom agents, and all of `~/.agents/local/`.
 
-Uninstall resolves the Herdr directories from the current invocation. It removes recorded templates only when their bytes match the receipt. It warns and skips edited files. It removes the recorded launcher keys from `programs.json` and preserves the file, other keys and fields, and the rest of the Herdr configuration.
+Uninstall resolves the Herdr directories from the current invocation. It removes recorded templates and launcher entries only when their digests match the receipt. It warns and skips edited launch assets and launcher entries without a recorded digest. It preserves `programs.json`, other keys and fields, and the rest of the Herdr configuration.
 
 For either runtime, `doctor` and `apply` report any detected legacy skill files above in `legacy_manuals`. They also list `hc` and `herdr-app` directory links or junctions in the Claude and Antigravity skill directories only when they point to the corresponding `~/.agents/skills/` directory. Review these paths before any optional manual cleanup. The list does not establish ownership.
 

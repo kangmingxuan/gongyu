@@ -79,6 +79,7 @@ class UITests(HostCase):
 
     def test_config_settings_and_effort_warnings_in_terminal(self):
         home = ("--home", self.home, "--color=never")
+        self.call("apply", "--harnesses", "agy", "--runtime", "none")
         self.call("config", "worker", "add", "--harness", "agy", "--model", "example",
                   "--effort", "default", "--permission-mode", "auto")
         show = self.output("config", "show", *home)
@@ -88,7 +89,6 @@ class UITests(HostCase):
         self.assertRegex(show, r"(?m)^agy +example +default +auto *$")
 
         warning = "Warning: agy effort 'unlisted' is absent from captured help."
-        self.call("apply", "--harnesses", "agy", "--runtime", "none")
         lead = self.output("config", "lead", *home, "--actor", "owner", "--harness", "agy",
                            "--route", "default", "--model", "example", "--effort", "unlisted")
         self.assertIn(warning, lead)

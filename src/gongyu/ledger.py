@@ -1374,14 +1374,19 @@ def run(home, args):
     with paths.installation_lock(home, timeout=5):
         if command == "note_clear" and database_info(path) is None:
             return clear_worker_note(None, args)
-        if command == "lead":
-            if args.clear and database_info(path) is None:
-                return {"primary_lead": None}
-            if not args.clear:
-                receipt = saved_record(home / ".agents/gongyu.json")
-                if receipt is None or args.harness not in receipt["harnesses"]:
+        if command == "lead" and args.clear and database_info(path) is None:
+            return {"primary_lead": None}
+        if command == "worker_add" or (command == "lead" and not args.clear):
+            receipt = saved_record(home / ".agents/gongyu.json")
+            selected = receipt["harnesses"] if receipt else []
+            if args.harness not in selected:
+                if command == "lead":
                     raise LedgerError("invalid_state", f"Primary Tech Lead harness {args.harness} is not selected in the installation receipt.",
                                       "Run gongyu apply to select the harness, then retry gongyu config lead.")
+                expanded = ",".join([*selected, args.harness])
+                raise LedgerError("invalid_state", f"Worker harness {args.harness} is not selected in the installation receipt.",
+                                  f"Run {follow(args, f'apply --harnesses {expanded}')} with the intended runtime "
+                                  "and installation home flags, then retry gongyu config worker add.")
         require_writer_sqlite()
         database = check_database_creation(path)
         if command == "assign" and args.harness_version is None:

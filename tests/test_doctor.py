@@ -230,6 +230,7 @@ class DoctorTests(HostCase):
             for effort in ("default", "high"):
                 with (self.subTest(harness=harness, effort=effort),
                       patch.object(doctor, "os", SimpleNamespace(name="nt", environ={})),
+                      patch("gongyu.paths.identity", side_effect=lambda path: path),
                       patch.object(Path, "home", return_value=home)):
                     self.assertEqual(doctor.launch_command(dict(harness=harness, model="example", effort=effort), homes),
                                      command + (suffix if effort == "high" else ""))

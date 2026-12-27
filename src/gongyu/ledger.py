@@ -262,6 +262,7 @@ def write_database(path):
         db.execute("PRAGMA foreign_keys=ON")
         validate_database(db, path)
         db.execute("BEGIN IMMEDIATE")
+        workers(db)
         yield db
 
 
@@ -280,11 +281,12 @@ def latest_acceptances(db):
         ORDER BY harness, route, launch_mode""")]
 
 
-def diagnostics(local, *, include_acceptances=False):
+def diagnostics(local, *, include_acceptances=False, include_workers=False, require_workers=False):
     path = local / "ledger.db"
     result = dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0, active_decisions=0)
     lead = None
     latest = []
+    worker_rows = []
     try:
         result["exists"] = paths.regular(path) is not None
         matrix = paths.regular(local / "matrix.md")
@@ -300,6 +302,8 @@ def diagnostics(local, *, include_acceptances=False):
                 if check != "ok":
                     raise ValueError(check)
                 lead = primary_lead(db)
+                if include_workers:
+                    worker_rows = workers(db, required=require_workers)
                 result["valid"] = True
                 if include_acceptances:
                     try:
@@ -307,11 +311,14 @@ def diagnostics(local, *, include_acceptances=False):
                     except sqlite3.Error as exc:
                         # An unreadable drill history does not invalidate an independently verified lead.
                         result.update(valid=False, error=str(exc).split("\n", 1)[0][:256])
+        elif require_workers:
+            workers(None, required=True)
     except (OSError, sqlite3.Error, ValueError) as exc:
         result.update(valid=False, open_attempts=0, active_decisions=0, error=str(exc).split("\n", 1)[0][:256])
         lead = None
         latest = []
-    return result, lead, latest
+        worker_rows = None
+    return result, lead, latest, worker_rows
 
 
 def insert(db, table, values):
@@ -1006,11 +1013,24 @@ def has_workers(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workers'").fetchone() is not None
 
 
-def workers(db):
+def workers(db, *, required=False):
     if db is None or not has_workers(db):
+        if required:
+            raise LedgerError("invalid_ledger", "The worker list is missing while the installation receipt records templates. "
+                              "Restore ledger.db or its workers table from a backup before applying.")
         return []
-    return [dict(row) for row in db.execute("SELECT harness, model, effort, permission_mode FROM workers "
-                                           "ORDER BY harness, model, effort")]
+    rows = [dict(row) for row in db.execute("SELECT harness, model, effort, permission_mode FROM workers "
+                                            "ORDER BY harness, model, effort")]
+    for row in rows:
+        harness, model, effort, mode = (row[key] for key in ("harness", "model", "effort", "permission_mode"))
+        try:
+            if (not all(isinstance(value, str) for value in (harness, model, effort))
+                    or harness not in harnesses.REGISTRY or not launchable_lead(model, effort)):
+                raise ValueError("invalid launch identity")
+            validate_worker_mode(harness, mode)
+        except ValueError as exc:
+            raise LedgerError("invalid_ledger", "Invalid worker row in ledger.db. Restore or repair the worker list.") from exc
+    return rows
 
 
 def validate_worker_mode(harness, mode):

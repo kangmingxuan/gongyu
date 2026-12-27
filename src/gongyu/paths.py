@@ -87,6 +87,11 @@ def is_readonly(mode: int) -> bool:
     return stat.S_IMODE(mode) == 0o400
 
 
+def require_writable_file(path, info):
+    if not info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH):
+        raise ValueError(f"Read-only destination: {path}")
+
+
 def is_reparse_point(info: os.stat_result) -> bool:
     return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
@@ -305,9 +310,20 @@ def launcher_home_differs(homes, harness, environ=None):
         shell_home = Path(ambient) if ambient else Path.home() / f".{harness}"
         if harness == "codex" and shell_home.parts[:1] == ("~",):
             shell_home = absolute(ambient, tilde=Path.home())
-    except (RuntimeError, ValueError):
-        shell_home = None
-    return getattr(homes, harness) != shell_home
+        return not shell_home.is_absolute() or identity(getattr(homes, harness)) != identity(shell_home)
+    except (OSError, RuntimeError, ValueError):
+        return True
+
+
+def check_herdr_homes(homes, harnesses):
+    home, agents = identity(homes.home), identity(homes.agents)
+    roots = {"claude": homes.home / ".claude", "agy": homes.home / ".gemini",
+             "codex": homes.codex, "copilot": homes.copilot, "kimi": homes.home / ".kimi-code"}
+    selected = {identity(roots[key]) for key in harnesses}
+    for root in (homes.herdr_core, homes.herdr_app):
+        key = identity(root)
+        if key.is_relative_to(agents) or home.is_relative_to(key) or any(overlap(key, other) for other in selected):
+            raise ValueError(f"Herdr home overlaps the installation home, agent state, or a selected harness home: {root}")
 
 
 def identity(path: Path, *, follow: bool = True) -> Path:

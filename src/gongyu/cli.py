@@ -305,7 +305,8 @@ def run(args):
             plan = uninstall.Plan(issues=[str(exc)])
         summary = {"mode": "dry-run" if args.dry_run else "uninstall",
                    "planned_removals": sum(a.status == "remove" for a in plan.actions)}
-        return int(bool(plan.issues)), {"actions": [a.report() for a in plan.actions], "issues": plan.issues, "summary": summary}
+        return int(bool(plan.issues)), {"actions": [a.report() for a in plan.actions], "issues": plan.issues,
+                                       **({"warnings": plan.warnings} if plan.warnings else {}), "summary": summary}
     mode = "check" if args.check else "dry-run" if args.dry_run else "apply"
     try:
         with installation_lock(homes.home) if mode == "apply" else nullcontext():

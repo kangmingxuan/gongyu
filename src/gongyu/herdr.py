@@ -5,10 +5,13 @@ import re
 import shlex
 import stat
 import tomllib
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 from pathlib import Path
 
 from . import assets, harnesses
-from .paths import absolute, entry
+from . import paths
+from .paths import entry
 from .text import unique_keys
 
 TOOLS = ("hc", "herdr-app")
@@ -230,15 +233,28 @@ def check_template(text):
         return check_worker_guards(harness, args, fields["command"])
 
 
+def reject_nonfinite(value):
+    raise ValueError(f"nonfinite JSON number: {value}")
+
+
 def read_programs(text):
-    data = json.loads(text, object_pairs_hook=unique_keys)
+    try:
+        data = json.loads(text, object_pairs_hook=unique_keys, parse_float=Decimal, parse_constant=reject_nonfinite)
+    except InvalidOperation as exc:
+        raise ValueError("unsupported numeric value in programs.json") from exc
     if not isinstance(data, dict) or not isinstance(data.get("programs"), dict):
         raise ValueError("expected a programs object")
     return data
 
 
 def program_bytes(data):
-    return (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    try:
+        serialized = json.dumps(data, allow_nan=False, default=float, indent=2) + "\n"
+    except (OverflowError, ValueError) as exc:
+        raise ValueError("programs.json rewrite would lose an unrelated numeric value") from exc
+    if read_programs(serialized) != data:
+        raise ValueError("programs.json rewrite would lose an unrelated numeric value")
+    return serialized.encode("utf-8")
 
 
 def lead_program(harness, model, effort):
@@ -247,7 +263,10 @@ def lead_program(harness, model, effort):
 
 
 def check_programs(text):
-    data = read_programs(text)
+    check_program_entries(read_programs(text))
+
+
+def check_program_entries(data):
     for program in data["programs"].values():
         run = program.get("run") if isinstance(program, dict) else None
         if not isinstance(run, list) or not run or not all(isinstance(arg, str) for arg in run) or not run[0].strip():
@@ -257,29 +276,30 @@ def check_programs(text):
 
 def ownership(record):
     saved = (record or {}).get("herdr_assets", {})
-    return {kind: dict(saved.get(kind, {})) for kind in ("templates", "programs")}
+    return {"templates": dict(saved.get("templates", {})), "programs": list(saved.get("programs", []))}
 
 
 def validate_ownership(saved):
     if not isinstance(saved, dict) or set(saved) != {"templates", "programs"} or not any(saved.values()):
         raise ValueError("invalid Herdr ownership record")
-    for kind, directories in saved.items():
-        if not isinstance(directories, dict):
-            raise ValueError("invalid Herdr ownership directories")
-        for directory, names in directories.items():
-            path = absolute(directory)
-            if kind == "templates" and path.name != "templates":
-                raise ValueError("invalid Herdr template directory")
-            if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
-                raise ValueError("invalid Herdr ownership entries")
-            if len(set(names)) != len(names):
-                raise ValueError("duplicate Herdr ownership entries")
-            if kind == "programs":
-                if not all(n in PROGRAM_KEYS.values() for n in names):
-                    raise ValueError("invalid Herdr launcher key")
-            elif not all(Path(n).name == n and re.fullmatch(r"[\w.@+ -]+\.md", n)
-                         and n.partition("-")[0] in harnesses.REGISTRY for n in names):
-                raise ValueError("invalid Herdr template filename")
+    templates, programs = saved["templates"], saved["programs"]
+    if isinstance(programs, dict) or (isinstance(templates, dict) and any(isinstance(v, list) for v in templates.values())):
+        raise ValueError("Unreleased directory-based Herdr receipt. Back up the receipt and Herdr files. "
+                         "Move the old receipt aside and review the old launch assets before applying again.")
+    if not isinstance(templates, dict):
+        raise ValueError("invalid Herdr template ownership")
+    for name, digest in templates.items():
+        if not (re.fullmatch(r"[\w.@+ -]+\.md", name) and name.partition("-")[0] in harnesses.REGISTRY):
+            raise ValueError("invalid Herdr template filename")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("invalid Herdr template SHA-256")
+    if (not isinstance(programs, list) or not all(key in PROGRAM_KEYS.values() for key in programs)
+            or len(programs) != len(set(programs))):
+        raise ValueError("invalid Herdr launcher keys")
+
+
+def template_digest(data):
+    return sha256(data).hexdigest()
 
 
 def template_name(harness, model, effort):
@@ -287,7 +307,7 @@ def template_name(harness, model, effort):
 
 
 def render_template(harness, model, effort, permission_mode=None):
-    source = assets.read(f"herdr/templates/{harness}.md.template").decode("utf-8")
+    source = assets.read(f"herdr/templates/{harness}.md.template").decode("utf-8").replace("\r\n", "\n")
     header, body = source.removeprefix("---\n").split("\n---\n", 1)
     fields = parse_herdr_template_frontmatter(source)
     description = fields["description"]
@@ -333,6 +353,17 @@ def read_target(path, *, directory=False):
     if not directory and not stat.S_ISREG(mode):
         raise ValueError("expected a regular file")
     return target
+
+
+def managed_snapshot(path):
+    """Inspect link validity, then take one snapshot of an ordinary destination."""
+    if read_target(path) is None:
+        paths.ancestors(path)
+        return None, None
+    info = paths.regular(path)
+    if info is None:
+        raise ValueError(f"Destination changed during inspection: {path}")
+    return info, path.read_bytes()
 
 
 def inspect(homes, *, warnings=None, managed_templates=(), managed_programs=False):

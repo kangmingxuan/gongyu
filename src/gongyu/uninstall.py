@@ -4,7 +4,6 @@ import os
 import stat
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from . import assets, herdr, paths, roles
 from .apply import SKILLS, Action
@@ -15,6 +14,7 @@ from .scope import parse_record
 class Plan:
     actions: list[Action] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
     @contextmanager
     def checking(self, group, path):
@@ -97,25 +97,40 @@ def protected_paths(homes, *, herdr_roots=()):
     return reserved
 
 
-def plan_herdr(plan, record):
+def plan_herdr(plan, homes, record):
     ownership = herdr.ownership(record)
-    for directory, names in ownership["templates"].items():
-        for name in names:
-            with plan.checking("herdr-template", Path(directory) / name) as action:
-                if herdr.read_target(action.path) is not None:
-                    inspect_file(action)
-    for directory, keys in ownership["programs"].items():
-        with plan.checking("herdr-programs", Path(directory) / "programs.json") as action:
-            target = herdr.read_target(action.path)
-            if target is None:
-                continue
-            previous = target.read_bytes()
-            data = herdr.read_programs(previous.decode("utf-8"))
+    if not any(ownership.values()):
+        return
+    errors = [message for owner, message in homes.errors if owner == "herdr"]
+    if errors:
+        plan.issues.extend(errors)
+        return
+    paths.check_herdr_homes(homes, record["harnesses"])
+    directory = homes.herdr_core / "templates"
+    seen = set()
+    for name, digest in ownership["templates"].items():
+        with plan.checking("herdr-template", directory / name) as action:
+            identity = paths.identity(action.path, follow=False)
+            if identity in seen:
+                raise ValueError("Receipt entries refer to the same Herdr destination")
+            seen.add(identity)
+            action.info, action.previous = herdr.managed_snapshot(action.path)
+            if action.info is not None:
+                if herdr.template_digest(action.previous) == digest:
+                    action.status = "remove"
+                else:
+                    action.status = "skip"
+                    plan.warnings.append(f"{action.path}: Generated worker template was edited. Preserving it.")
+    if keys := ownership["programs"]:
+        with plan.checking("herdr-programs", homes.herdr_app / "programs.json") as action:
+            action.info, action.previous = herdr.managed_snapshot(action.path)
+            if action.info is None:
+                return
+            data = herdr.read_programs(action.previous.decode("utf-8"))
             if set(keys).isdisjoint(data["programs"]):
                 action.status = "skip"
-                continue
-            action.info = paths.regular(action.path)
-            action.previous = previous
+                return
+            paths.require_writable_file(action.path, action.info)
             for key in keys:
                 data["programs"].pop(key, None)
             action.data = herdr.program_bytes(data)
@@ -155,7 +170,7 @@ def build(homes):
         with plan.checking("core", homes.agents / rel) as action:
             inspect_file(action, lambda data: owns_core(asset, data))
     ordinary_actions = list(plan.actions)
-    plan_herdr(plan, saved)
+    plan_herdr(plan, homes, saved)
 
     removals = {a.path for a in plan.actions if a.status == "remove"}
     for directory in [*(skill_dir / skill for skill in SKILLS), skill_dir, homes.agents / "sources"]:

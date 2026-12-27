@@ -9,7 +9,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from . import apply, assets, harnesses, ledger, paths
+from . import apply, assets, harnesses, herdr, ledger, paths
 from .guidance import powershell_literal
 from .herdr import PLACEHOLDER
 
@@ -382,13 +382,16 @@ def legacy_suggestions(homes, manuals, overlay):
 
 
 def diagnose(homes, scope, probe=False):
-    plan = apply.build(homes, scope, inspect=True)
+    use_herdr = scope.runtime == "herdr"
+    require_workers = use_herdr and bool(herdr.ownership(scope.saved)["templates"])
+    history, lead, latest, workers = ledger.diagnostics(
+        homes.overlay.parent, include_acceptances=probe, include_workers=use_herdr, require_workers=require_workers)
+    plan = apply.build(homes, scope, inspect=True, launch_state=(history, lead, workers))
     for key in scope.harnesses:
         if not scope.clis[key]:
             plan.issues.append(f"Selected harness is missing from PATH: {key}")
     local = check_overlay(plan.overlay, checked=plan.overlay_checked)
     local["path"] = str(homes.overlay)
-    history, lead, latest = ledger.diagnostics(homes.overlay.parent, include_acceptances=probe)
     clis = {name: cli_details(name, path, probe) for name, path in scope.clis.items()}
     if probe:
         for name in harnesses.REGISTRY:

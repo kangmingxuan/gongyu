@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import assets, harnesses, herdr, ledger, paths, roles
+from . import assets, herdr, ledger, paths, roles
 from .harnesses import LEAD_HARNESSES
 from .scope import Scope
 
@@ -84,9 +84,8 @@ class Plan:
                 self.issues.append(f"{path} differs from the bundled asset. Review it and use --update-core.")
             if status == "update" and info.st_nlink > 1:
                 raise ValueError(f"Refusing to change a file with multiple hard links: {path}")
-            if (status == "update" and not role and group != "herdr-programs"
-                    and not info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)):
-                raise ValueError(f"Read-only destination: {path}")
+            if status == "update" and not role:
+                paths.require_writable_file(path, info)
         self.actions.append(Action(group, path, status, data=data, previous=previous, info=info))
 
     def link(self, path, target):
@@ -181,38 +180,33 @@ def legacy_manual_paths(homes):
     return found
 
 
-def plan_herdr(plan, ownership, *, inspect):
+def plan_herdr(plan, ownership, launch_data, ledger_issues, *, inspect):
     homes, scope = plan.homes, plan.scope
     issues_before = len(plan.issues)
     for tool in herdr.TOOLS:
         if not scope.clis[tool]:
             plan.issues.append(f"Herdr dispatch requires {tool} on PATH")
-    database = homes.overlay.with_name("ledger.db")
-    lead, workers = None, []
-    with plan.checking("ledger", database):
-        if ledger.database_info(database) is not None:
-            with ledger.read_database(database) as db:
-                lead, workers = ledger.primary_lead(db), ledger.workers(db)
-
+    lead, workers = launch_data if launch_data is not None else (None, None)
     managed_program = (lead is not None and lead["harness"] in LEAD_HARNESSES and lead["harness"] in scope.harnesses
                        and ledger.launchable_lead(lead["model"], lead["effort"]))
     if managed_program:
-        plan_program(plan, lead, ownership["programs"])
-    managed_templates = plan_templates(plan, workers, ownership["templates"])
-    plan.herdr_issues = plan.issues[issues_before:] + herdr.inspect(
+        plan_program(plan, lead, ownership)
+    managed_templates = set(ownership["templates"])
+    if workers is not None:
+        managed_templates.update(plan_templates(plan, workers, ownership["templates"]))
+    findings = herdr.inspect(
         homes, warnings=plan.herdr_warnings if inspect else None, managed_templates=managed_templates,
         managed_programs=managed_program)
-    plan.issues[issues_before:] = plan.herdr_issues
+    plan.herdr_issues = ledger_issues + plan.issues[issues_before:] + findings
+    plan.issues.extend(findings)
 
 
 def plan_program(plan, lead, ownership):
     path = plan.homes.herdr_app / "programs.json"
     harness = lead["harness"]
     with plan.checking("herdr-programs", path):
-        target = herdr.read_target(path)
-        info = target.stat() if target else None
-        previous = target.read_bytes() if target else None
-        data = herdr.read_programs(previous.decode("utf-8")) if target else {"programs": {}}
+        info, previous = herdr.managed_snapshot(path)
+        data = herdr.read_programs(previous.decode("utf-8")) if info else {"programs": {}}
         if paths.launcher_home_differs(plan.homes, harness):
             variable = f"{harness.upper()}_HOME"
             raise ValueError(f"Herdr run cannot set {variable}. Set {variable} to {getattr(plan.homes, harness)} "
@@ -221,58 +215,99 @@ def plan_program(plan, lead, ownership):
         desired = herdr.lead_program(harness, lead["model"], lead["effort"])
         changed = data["programs"].get(key) != desired
         data["programs"][key] = desired
-        output = herdr.program_bytes(data)
-        herdr.check_programs(output.decode("utf-8"))
-        paths.regular(path)  # Manage only ordinary paths even when inspection followed a link.
-        plan.file_snapshot("herdr-programs", path, output if changed else previous, info, previous)
-        directory = str(paths.identity(path.parent, follow=False))
-        ownership[directory] = sorted({*ownership.get(directory, ()), key})
+        herdr.check_program_entries(data)
+        output = herdr.program_bytes(data) if changed else previous
+        plan.file_snapshot("herdr-programs", path, output, info, previous)
+        ownership["programs"] = sorted({*ownership["programs"], key})
 
 
 def plan_templates(plan, workers, ownership):
     directory = plan.homes.herdr_core / "templates"
-    location = str(paths.identity(directory, follow=False))
-    owned = {paths.identity(directory / name, follow=False): name for name in ownership.get(location, ())}
+    owned = {paths.identity(directory / name, follow=False): name for name in ownership}
     wanted = {}
+    generated = {}
     for worker in workers:
         harness, model, effort = (worker[field] for field in ("harness", "model", "effort"))
-        if harness not in harnesses.REGISTRY or not ledger.launchable_lead(model, effort):
-            with plan.checking("herdr-template", directory):
-                raise ValueError("Invalid worker launch identity in ledger.db")
-            continue
         path = directory / herdr.template_name(harness, model, effort)
         with plan.checking("herdr-template", path):
-            ledger.validate_worker_mode(harness, worker["permission_mode"])
             identity = paths.identity(path, follow=False)
             if identity in wanted:
                 raise ValueError("Worker identities map to the same Herdr filename. Remove one with gongyu config worker remove.")
             wanted[identity] = path.name
-            target = herdr.read_target(path)
-            if target is not None and identity not in owned:
-                raise ValueError("Unowned worker template. Move it to another filename or remove this worker from the list.")
+            info, previous = herdr.managed_snapshot(path)
+            check_template_owner(previous, ownership.get(owned.get(identity)))
             data = herdr.render_template(**worker)
             if (warning := herdr.check_template(data)):
                 raise ValueError(warning)
-            plan.file("herdr-template", path, data.encode("utf-8"))
+            output = data.encode("utf-8")
+            plan.file_snapshot("herdr-template", path, output, info, previous)
+            generated[path.name] = herdr.template_digest(output)
     for name in sorted(owned[key] for key in owned.keys() - wanted.keys()):
         path = directory / name
         with plan.checking("herdr-template", path):
-            if herdr.read_target(path) is None:
+            info, previous = herdr.managed_snapshot(path)
+            if info is None:
                 continue
-            info = paths.regular(path)
+            check_template_owner(previous, ownership[name])
             if info.st_nlink != 1:
                 raise ValueError("Refusing to remove a file with multiple hard links")
             if os.name == "nt" and paths.is_readonly(info.st_mode):
                 raise ValueError("Read-only destination. Make the generated template writable and retry.")
-            plan.actions.append(Action("herdr-template", path, "remove", previous=path.read_bytes(), info=info))
-    if wanted:
-        ownership[location] = sorted(wanted.values())
-    else:
-        ownership.pop(location, None)
-    return set(owned.values()) | set(wanted.values())
+            plan.actions.append(Action("herdr-template", path, "remove", previous=previous, info=info))
+    ownership.clear()
+    ownership.update(sorted(generated.items()))
+    return set(wanted.values())
 
 
-def build(homes, scope, *, update=False, inspect=False):
+def check_template_owner(previous, digest):
+    if previous is None:
+        return
+    if digest is None:
+        raise ValueError("Unowned worker template. Move it to another filename or remove this worker from the list.")
+    if herdr.template_digest(previous) != digest:
+        raise ValueError("Generated worker template was edited. Restore the original bytes or move the file aside.")
+
+
+def plan_ledger(plan, *, require_workers, launch_state):
+    local = plan.homes.overlay.parent
+    database, matrix = local / "ledger.db", local / "matrix.md"
+    if launch_state is not None:  # Doctor has already read the ledger for its diagnostics.
+        history, lead, workers = launch_state
+        with plan.checking("ledger", database):
+            if workers is None:
+                raise ValueError(history["error"])
+            return lead, workers
+        return None
+
+    matrix_checked = False
+    with plan.checking("matrix", matrix):
+        matrix_info = paths.regular(matrix)
+        preserve = matrix_info is not None and matrix_info.st_size > 0
+        matrix_checked = True
+    with plan.checking("ledger", database):
+        existing = ledger.check_database_creation(database)
+        lead, workers, snapshot = None, [], ledger.HEADER
+        if existing is not None:
+            with ledger.read_database(database) as db:
+                if plan.scope.runtime == "herdr":
+                    lead = ledger.primary_lead(db)
+                    workers = ledger.workers(db, required=require_workers)
+                if matrix_checked and not preserve:
+                    snapshot = ledger.render(ledger.matrix_rows(db, ledger.timestamp(ledger.now())))
+            plan.existing_ledger = existing
+        else:
+            if require_workers:
+                ledger.workers(None, required=True)
+            ledger.require_writer_sqlite()
+        plan.file("ledger", database, None, preserve=True)
+        if matrix_checked:
+            with plan.checking("matrix", matrix):
+                plan.file("matrix", matrix, snapshot.encode(), preserve=preserve)
+        return lead, workers
+    return None
+
+
+def build(homes, scope, *, update=False, inspect=False, launch_state=None):
     plan = Plan(homes, scope)
     try:
         if not paths.directory(homes.home):
@@ -297,7 +332,7 @@ def build(homes, scope, *, update=False, inspect=False):
                     plan.issues.append(f"Active harness shadow: {shadow}")
         ownership = herdr.ownership(scope.saved)
         if scope.runtime == "herdr":
-            plan_herdr(plan, ownership, inspect=inspect)
+            paths.check_herdr_homes(homes, scope.harnesses)
 
         policy = assets.read(assets.CORE["sources/tech-lead.md"])
         for rel, asset in assets.CORE.items():
@@ -314,26 +349,12 @@ def build(homes, scope, *, update=False, inspect=False):
             if plan.overlay is None and not inspect:
                 plan.overlay = assets.read("roles/local-tech-lead.md.template").decode("utf-8")
                 plan.file("overlay", homes.overlay, plan.overlay.encode(), preserve=True)
-        if not inspect:
-            database = local / "ledger.db"
-            matrix = local / "matrix.md"
-            with plan.checking("ledger", database):
-                existing = ledger.check_database_creation(database)
-                if existing is not None:
-                    with ledger.read_database(database):
-                        pass
-                    plan.existing_ledger = existing
-                else:
-                    ledger.require_writer_sqlite()
-                plan.file("ledger", database, None, preserve=True)
-            with plan.checking("matrix", matrix):
-                snapshot = ledger.HEADER
-                info = paths.regular(matrix)
-                preserve = info is not None and info.st_size > 0
-                if not preserve and paths.regular(database):
-                    with ledger.read_database(database) as db:
-                        snapshot = ledger.render(ledger.matrix_rows(db, ledger.timestamp(ledger.now())))
-                plan.file("matrix", matrix, snapshot.encode(), preserve=preserve)
+        if not inspect or scope.runtime == "herdr":
+            issues_before = len(plan.issues)
+            require_workers = scope.runtime == "herdr" and bool(ownership["templates"])
+            launch_data = plan_ledger(plan, require_workers=require_workers, launch_state=launch_state)
+            if scope.runtime == "herdr":
+                plan_herdr(plan, ownership, launch_data, plan.issues[issues_before:], inspect=inspect)
         name, description, body = roles.parse_tech_lead_source(policy.decode("utf-8"))
         body = roles.compose_markdown(body, plan.overlay)
         for key in scope.harnesses:

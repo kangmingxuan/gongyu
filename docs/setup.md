@@ -48,12 +48,18 @@ The next successful `gongyu apply` migrates `~/.agents/gongyu.json` from schema 
 
 When apply records ownership of Herdr launch assets, it saves the receipt as schema 3. Earlier releases that support only schemas 1 and 2 cannot read it.
 
+### Downgrade an installation
+
+Check the target release's supported receipt versions and harnesses. If it can read the receipt version but predates Kimi support, remove Kimi from the selection with `gongyu apply --harnesses <lead-capable-harnesses>`. Pass the same home flags.
+
+If the target release cannot read the receipt version, use the current version to retire the installation. Preview `gongyu uninstall --dry-run` with the same home flags. Review the removal and skip actions, then run `gongyu uninstall` with those flags after approval. It removes the managed launch assets and the receipt. It preserves edited templates and all of `~/.agents/local/`, including the ledger and overlay. Back up the local state and check that the target release can read the ledger before reinstalling with it.
+
 Gongyu no longer generates, links, or removes `hc` or `herdr-app` skills. Both `doctor` and `apply` list [detected legacy paths](overlays.md) in `legacy_manuals` for owner review. Cleanup is optional. These paths do not block convergence, `doctor --strict`, or `apply --check`.
 
 ## 2. Confirm the scope
 
 - For `fresh` or `needs-onboarding`, verify available harnesses and local model catalogs. Ask the owner which harnesses (`claude`, `agy`, `codex`, `copilot`, `kimi`) to configure and which verified agent identity to set as Primary Tech Lead.
-- Kimi is worker-only. Add a lead-capable harness to the installation scope before setting a Primary Tech Lead. Gongyu records the Kimi selection and exposes its template source through `gongyu show`. Register Kimi workers to generate their Herdr templates. Kimi has no harness-specific lead role, skill links, or lead launcher entry. Releases before 0.15.0 cannot read an installation record that selects Kimi. Before downgrading, run `gongyu apply --harnesses <lead-capable-harnesses>` with the same home flags.
+- Kimi is worker-only. Add a lead-capable harness to the installation scope before setting a Primary Tech Lead. Gongyu records the Kimi selection and exposes its template source through `gongyu show`. Register Kimi workers to generate their Herdr templates. Kimi has no harness-specific lead role, skill links, or lead launcher entry. Releases before 0.15.0 cannot read a receipt that selects Kimi. See [downgrade an installation](#downgrade-an-installation).
 - Choose `--runtime herdr` for worker dispatch inside **Herdr GUI**. Both `hc` and `herdr-app` must be on `PATH`. See [advanced setup](advanced.md).
 - Choose `--runtime none` to skip Herdr checks and worker dispatch. Both runtimes install the same core assets, local scaffolding, selected roles, and bundled skills (`dispatch-brief` and `capability-probe`).
 - Confirm ownership of conflicting files with the owner when doctor reports `needs-attention`.
@@ -114,6 +120,6 @@ gongyu config show
 
 - Uninstall removes generated roles and frontmatter-verified core assets.
 - Uninstall removes target-verified skill symlinks and Windows NTFS junctions while preserving their targets.
-- Uninstall removes recorded Herdr worker templates and launcher keys. Other keys and the `programs.json` file remain.
+- Uninstall removes recorded Herdr worker templates whose bytes match the receipt and removes recorded launcher keys. It warns and preserves edited templates. Other keys and the `programs.json` file remain.
 - Uninstall leaves existing `hc` and `herdr-app` skills and links untouched regardless of the receipt version.
 - Uninstall preserves `~/.agents/local/`.

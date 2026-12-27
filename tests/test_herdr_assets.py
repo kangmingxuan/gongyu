@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -8,8 +9,9 @@ from contextlib import closing, redirect_stdout
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY, ROOT
-from gongyu import assets, harnesses, herdr, paths
+from gongyu import apply, assets, harnesses, herdr, ledger, paths
 from gongyu.cli import main
+from gongyu.scope import parse_record
 
 
 class HerdrAssetTests(HostCase):
@@ -21,11 +23,21 @@ class HerdrAssetTests(HostCase):
         self.app = self.home / "Herdr App"
         self.programs = self.app / "programs.json"
         self.flags = ("--herdr-core-home", self.core, "--herdr-app-home", self.app)
+        self.receipt = self.home / ".agents/gongyu.json"
+        self.database = self.home / ".agents/local/ledger.db"
+        self.template = self.core / "templates/codex-vendor-example-preview-high.md"
         self.put(".agents/local/tech-lead.md", OVERLAY)
 
     def worker(self, operation, harness="codex", model="vendor/example:preview", effort="high", *options, code=0):
         return self.call("config", "worker", operation, "--harness", harness,
                          f"--model={model}", f"--effort={effort}", *options, code=code)
+
+    def install(self, *, worker=False, lead="codex"):
+        self.call("apply", "--runtime", "herdr", *self.flags)
+        self.set_lead(lead)
+        if worker:
+            self.worker("add")
+        self.call("apply", *self.flags)
 
     def test_launch_argv_for_all_harnesses(self):
         exclusion, *denies = harnesses.REGISTRY["copilot"].worker_guard_argv
@@ -136,7 +148,7 @@ class HerdrAssetTests(HostCase):
             claude.read_text(encoding="utf-8"))["command"])
         self.assertEqual(shlex.split(command)[:5], ["claude", "--model", "vendor/example:preview build",
                                                   "--permission-mode", "dontAsk"])
-        self.put(claude, "owner edited the generated file")
+        claude.unlink()
         self.assertEqual(self.call("doctor", "--strict", *self.flags, code=1)["summary"]["state"], "needs-apply")
         self.call("apply", *self.flags)
         self.assertIsNone(herdr.check_template(claude.read_text(encoding="utf-8")))
@@ -226,3 +238,284 @@ class HerdrAssetTests(HostCase):
         self.assertEqual(template.read_bytes(), previous)
         self.call("apply", *self.flags)
         self.assertFalse(template.exists())
+
+    def test_receipt_uses_logical_entries_in_live_homes(self):
+        self.install(worker=True)
+        saved = json.loads(self.receipt.read_bytes())
+        self.assertEqual(saved["herdr_assets"], {
+            "templates": {self.template.name: hashlib.sha256(self.template.read_bytes()).hexdigest()},
+            "programs": ["codex-tech-lead"],
+        })
+        alternate = ("--herdr-app-home", self.home / "Other App", "--herdr-core-home", self.home / "Other Core")
+        self.call("uninstall", *alternate)
+        self.assertTrue(self.template.is_file())
+        self.assertIn("codex-tech-lead", json.loads(self.programs.read_bytes())["programs"])
+
+    def test_receipt_rejects_paths_and_unreleased_directory_format(self):
+        self.install()
+        saved = json.loads(self.receipt.read_bytes())
+        valid = {"templates": {"codex-example-default.md": "a" * 64}, "programs": ["codex-tech-lead"]}
+        self.assertEqual(parse_record(json.dumps({**saved, "herdr_assets": valid}).encode())["herdr_assets"], valid)
+        for template, digest in (("../codex-example.md", "a" * 64), ("codex-example.md", 1),
+                                 ("codex-example.md", "invalid"), (r"codex-escape\file.md", "a" * 64)):
+            with self.subTest(template=template, digest=digest), self.assertRaises(ValueError):
+                parse_record(json.dumps({**saved, "herdr_assets": {**valid, "templates": {template: digest}}}).encode())
+        other = self.put(self.home / "Other/templates/codex-personal.md", b"owner file")
+        old = {"templates": {str(other.parent): [other.name]}, "programs": {}}
+        self.put(self.receipt, json.dumps({**saved, "herdr_assets": old}))
+        for command in ("apply", "doctor", "uninstall"):
+            report = self.call(command, *self.flags, code=1)
+            self.assertIn("directory-based", " ".join(report["issues"]))
+            self.assertEqual(other.read_bytes(), b"owner file")
+
+    def test_hash_mismatch_blocks_rewrite_and_stale_deletion_then_warns_on_uninstall(self):
+        self.install(worker=True)
+        owner = b"---\nname: owner\ncommand: example\n---\nOwner notes\n"
+        self.put(self.template, owner)
+        for stale in (False, True):
+            if stale:
+                self.worker("remove")
+            for command in ("apply", "doctor"):
+                report = self.call(command, *self.flags, code=1)
+                self.assertIn("edited", " ".join(report["issues"]).lower())
+                self.assertEqual(self.template.read_bytes(), owner)
+        removed = self.call("uninstall", *self.flags)
+        self.assertIn("edited", " ".join(removed["warnings"]).lower())
+        self.assertIn({"group": "herdr-template", "path": str(self.template), "status": "skip"}, removed["actions"])
+        self.assertEqual(self.template.read_bytes(), owner)
+
+    def test_create_never_replaces_a_file_that_appears_after_check(self):
+        self.install()
+        self.worker("add")
+        read_target = herdr.read_target
+
+        def create_after_check(path, **kwargs):
+            target = read_target(path, **kwargs)
+            if path == self.template and target is None:
+                self.put(path, b"owner file")
+            return target
+
+        with patch.object(herdr, "read_target", side_effect=create_after_check):
+            self.call("apply", *self.flags, code=1)
+        self.assertEqual(self.template.read_bytes(), b"owner file")
+
+    def test_missing_worker_source_blocks_stale_removals(self):
+        self.install(worker=True)
+        previous = self.template.read_bytes()
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute("DROP TABLE workers")
+        for move_database in (False, True):
+            if move_database:
+                self.database.rename(self.database.with_suffix(".backup"))
+            for command in ("apply", "doctor"):
+                report = self.call(command, *self.flags, code=1)
+                self.assertIn("restore", " ".join(report["issues"]).lower())
+                self.assertFalse(any(a["status"] == "remove" for a in report["actions"]))
+                self.assertEqual(self.template.read_bytes(), previous)
+
+    def test_doctor_uses_the_same_lead_snapshot_for_plan_and_launch(self):
+        self.install()
+        build = apply.build
+        primary_lead, workers = ledger.primary_lead, ledger.workers
+
+        def change_after_planning(*args, **kwargs):
+            plan = build(*args, **kwargs)
+            with patch.object(ledger, "primary_lead", primary_lead), patch.object(ledger, "workers", workers):
+                self.set_lead(model="replacement")
+                self.worker("add")
+            return plan
+
+        with (patch.object(apply, "build", side_effect=change_after_planning),
+              patch.object(ledger, "primary_lead", wraps=primary_lead) as read_lead,
+              patch.object(ledger, "workers", wraps=workers) as read_workers):
+            report = self.call("doctor", "--strict", *self.flags)
+            self.assertEqual((read_lead.call_count, read_workers.call_count), (1, 1))
+        self.assertEqual(report["primary_lead"]["model"], "example")
+        self.assertEqual(self.call("doctor", "--strict", *self.flags, code=1)["summary"]["state"], "needs-apply")
+
+    def test_herdr_home_boundaries_apply_only_to_herdr_runtime(self):
+        self.install()
+        for option in ("--herdr-core-home", "--herdr-app-home"):
+            for root in (self.home, self.root, self.home / ".agents/local/Herdr", self.home / ".codex/Herdr"):
+                with self.subTest(option=option, root=root):
+                    for cmd in ("doctor", "apply"):
+                        report = self.call(cmd, *self.flags, option, root, code=1)
+                        self.assertIn("Herdr", " ".join(report["issues"]))
+        self.call("apply", "--runtime", "none", *self.flags, "--herdr-app-home", self.home)
+
+    def test_read_only_programs_conflict_for_update_and_uninstall(self):
+        self.install()
+        self.set_lead(model="change")
+        previous = self.programs.read_bytes()
+        self.programs.chmod(stat.S_IREAD)
+        try:
+            for cmd in ("apply", "doctor", "uninstall"):
+                report = self.call(cmd, *self.flags, code=1)
+                self.assertIn("Read-only destination", " ".join(report["issues"]))
+                self.assertEqual(self.programs.read_bytes(), previous)
+        finally:
+            self.programs.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+    def test_program_rewrites_reject_duplicates_nonfinite_and_precision_loss(self):
+        self.install()
+        for literal, message in (('"programs":{}', "duplicate JSON key"),
+                                 ('"meta":{"duplicate":1,"duplicate":2}', "duplicate JSON key"),
+                                 ('"meta":NaN', "nonfinite"),
+                                 ('"meta":Infinity', "nonfinite"),
+                                 ('"meta":-Infinity', "nonfinite"),
+                                 ('"meta":1e400', "numeric"),
+                                 ('"meta":0.1234567890123456789', "numeric")):
+            with self.subTest(literal=literal):
+                previous = ('{"programs":{"codex-tech-lead":{"run":["old"]}},' + literal + '}').encode()
+                self.put(self.programs, previous)
+                for cmd in ("apply", "doctor", "uninstall"):
+                    report = self.call(cmd, *self.flags, code=1)
+                    self.assertIn(message, " ".join(report["issues"]))
+                    self.assertEqual(self.programs.read_bytes(), previous)
+
+    def test_managed_destination_links_are_preserved(self):
+        if os.name == "nt" and not paths.can_create_symlinks():
+            self.skipTest("Host cannot create file symlinks")
+        self.install(worker=True)
+        for path in (self.programs, self.template):
+            original = path.read_bytes()
+            target = self.home / "linked target"
+            path.rename(target)
+            try:
+                path.symlink_to(target)
+                for broken in (False, True):
+                    if broken:
+                        target.unlink()
+                    with self.subTest(path=path.name, broken=broken):
+                        for cmd in ("apply", "doctor", "uninstall"):
+                            report = self.call(cmd, *self.flags, code=1)
+                            self.assertIn(str(path), " ".join(report["issues"]))
+                            self.assertTrue(path.is_symlink())
+                            if broken:
+                                self.assertFalse(target.exists())
+                            else:
+                                self.assertEqual(target.read_bytes(), original)
+            finally:
+                path.unlink(missing_ok=True)
+                target.unlink(missing_ok=True)
+                self.put(path, original)
+
+    def test_legacy_herdr_receipt_and_ledger_upgrade_then_uninstall(self):
+        self.call("apply", "--runtime", "herdr", *self.flags)
+        self.set_lead()
+        self.assertEqual(json.loads(self.receipt.read_bytes())["schema_version"], 2)
+        manual = self.put(self.core / "templates/manual.md", "---\nname: manual\ncommand: owner\n---\n")
+        self.put(self.programs, '{"programs":{"owner":{"run":["owner"]}}}')
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute("DROP TABLE workers")
+        before = self.database.read_bytes()
+        self.assertEqual(self.call("doctor", "--strict", *self.flags, code=1)["summary"]["state"], "needs-apply")
+        self.assertEqual(self.database.read_bytes(), before)
+        self.call("apply", *self.flags)
+        self.worker("add")
+        self.call("apply", *self.flags)
+        self.call("uninstall", *self.flags)
+        self.assertTrue(manual.exists())
+        self.assertFalse(self.template.exists())
+        self.assertEqual(json.loads(self.programs.read_bytes()), {"programs": {"owner": {"run": ["owner"]}}})
+
+    def test_copilot_home_mismatch_blocks_program_creation(self):
+        self.call("apply", "--runtime", "herdr", *self.flags)
+        self.set_lead("copilot")
+        home = self.home / "Copilot Config"
+        with patch.dict(os.environ, COPILOT_HOME=str(self.home / "Another Copilot")):
+            blocked = self.call("apply", *self.flags, "--copilot-home", home, code=1)
+            self.assertIn("COPILOT_HOME", " ".join(blocked["issues"]))
+            self.assertFalse(self.programs.exists())
+        with patch.dict(os.environ, COPILOT_HOME=str(home)):
+            self.call("apply", *self.flags, "--copilot-home", home)
+        self.assertIn("copilot-tech-lead", json.loads(self.programs.read_bytes())["programs"])
+
+    def test_program_creation_and_update_rollback(self):
+        self.call("apply", "--runtime", "herdr", *self.flags)
+        self.set_lead()
+        for update in (False, True):
+            with self.subTest(update=update):
+                before = self.programs.read_bytes() if update else None
+                mode = stat.S_IMODE(self.programs.stat().st_mode) if update else None
+                with patch.object(ledger, "sync_catalogs", side_effect=OSError("test transaction failure")):
+                    report = self.call("apply", *self.flags, code=1)
+                self.assertIn("test transaction failure", " ".join(report["issues"]))
+                if update:
+                    self.assertEqual(self.programs.read_bytes(), before)
+                    self.assertEqual(stat.S_IMODE(self.programs.stat().st_mode), mode)
+                else:
+                    self.assertFalse(self.programs.exists())
+                self.call("apply", *self.flags)
+                if not update:
+                    if os.name != "nt":
+                        self.programs.chmod(0o640)
+                    self.set_lead(model="replacement")
+
+    def test_uninstall_after_primary_switch_removes_both_owned_keys(self):
+        self.install()
+        before = json.loads(self.programs.read_bytes())
+        before["programs"]["owner"] = {"run": ["owner"]}
+        self.put(self.programs, json.dumps(before))
+        self.set_lead("claude")
+        self.call("apply", *self.flags)
+        after = json.loads(self.programs.read_bytes())
+        self.assertEqual(after["programs"]["codex-tech-lead"], before["programs"]["codex-tech-lead"])
+        self.assertIn("claude-tech-lead", after["programs"])
+        self.call("uninstall", *self.flags)
+        self.assertEqual(json.loads(self.programs.read_bytes()), {"programs": {"owner": {"run": ["owner"]}}})
+
+    def test_invalid_worker_rows_are_reported_before_writes(self):
+        self.install(worker=True)
+        for column, value in (("model", b"example"), ("harness", "unknown"), ("effort", "!invalid"),
+                              ("permission_mode", "invalid")):
+            with self.subTest(column=column):
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    before = db.execute(f"SELECT {column} FROM workers").fetchone()[0]
+                    db.execute(f"UPDATE workers SET {column}=?", (value,))
+                try:
+                    self.assertEqual(self.call("config", "show", code=1)["error"]["code"], "invalid_ledger")
+                    self.assertEqual(self.worker("add", model="other", code=1)["error"]["code"], "invalid_ledger")
+                    report = self.call("doctor", *self.flags, code=1)
+                    self.assertIn("worker row", " ".join(report["issues"]).lower())
+                    with closing(sqlite3.connect(self.database)) as db:
+                        self.assertEqual(db.execute("SELECT COUNT(*) FROM workers").fetchone()[0], 1)
+                finally:
+                    with closing(sqlite3.connect(self.database)) as db, db:
+                        db.execute(f"UPDATE workers SET {column}=?", (before,))
+
+    def test_render_normalizes_crlf_source(self):
+        expected = herdr.render_template("codex", "example", "high")
+        original = assets.read("herdr/templates/codex.md.template")
+        with patch.object(assets, "read", return_value=original.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")):
+            self.assertEqual(herdr.render_template("codex", "example", "high"), expected)
+
+    def test_harness_home_comparison_uses_filesystem_identity(self):
+        with patch.object(paths, "identity", return_value=self.home / "resolved"):
+            homes = paths.Homes(self.home, self.home / "Codex", self.home / "Copilot", self.core, self.app)
+            for harness in ("codex", "copilot"):
+                variable = f"{harness.upper()}_HOME"
+                self.assertFalse(paths.launcher_home_differs(homes, harness, {variable: str(self.home / "alias")}))
+
+    def test_corrupt_herdr_ledger_has_one_conflict(self):
+        self.install()
+        self.put(self.database, b"corrupt")
+        for cmd in ("apply", "doctor"):
+            result = self.call(cmd, *self.flags, code=1)
+            self.assertEqual([a for a in result["actions"] if a["group"] == "ledger"], [
+                {"group": "ledger", "path": str(self.database), "status": "conflict"},
+            ])
+            self.assertEqual(len([issue for issue in result["issues"] if str(self.database) in issue]), 1)
+
+    def test_installed_agy_argv_includes_explicit_modes_and_omits_default(self):
+        self.install()
+        for mode in ("accept-edits", "auto", None):
+            opts = ("--permission-mode", mode) if mode else ()
+            self.worker("add", "agy", mode or "example", "default", *opts)
+        self.call("apply", *self.flags)
+        for mode in ("accept-edits", "auto", None):
+            model = mode or "example"
+            data = (self.core / "templates" / f"agy-{model}-default.md").read_text(encoding="utf-8")
+            raw = herdr.parse_herdr_template_frontmatter(data)["command"]
+            argv = shlex.split(herdr.decode_herdr_scalar(raw))
+            self.assertEqual(argv, ["agy", "--model", model] + (["--mode", mode] if mode else []))

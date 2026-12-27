@@ -225,15 +225,18 @@ def plan_templates(plan, workers, ownership):
     directory = plan.homes.herdr_core / "templates"
     owned = {paths.identity(directory / name, follow=False): name for name in ownership}
     wanted = {}
+    wanted_names = set()
     generated = {}
     for worker in workers:
         harness, model, effort = (worker[field] for field in ("harness", "model", "effort"))
         path = directory / herdr.template_name(harness, model, effort)
         with plan.checking("herdr-template", path):
             identity = paths.identity(path, follow=False)
-            if identity in wanted:
+            folded = path.name.casefold()
+            if identity in wanted or folded in wanted_names:
                 raise ValueError("Worker identities map to the same Herdr filename. Remove one with gongyu config worker remove.")
             wanted[identity] = path.name
+            wanted_names.add(folded)
             info, previous = herdr.managed_snapshot(path)
             check_template_owner(previous, ownership.get(owned.get(identity)))
             data = herdr.render_template(**worker)
@@ -251,8 +254,7 @@ def plan_templates(plan, workers, ownership):
             check_template_owner(previous, ownership[name])
             if info.st_nlink != 1:
                 raise ValueError("Refusing to remove a file with multiple hard links")
-            if os.name == "nt" and paths.is_readonly(info.st_mode):
-                raise ValueError("Read-only destination. Make the generated template writable and retry.")
+            paths.require_writable_file(path, info)
             plan.actions.append(Action("herdr-template", path, "remove", previous=previous, info=info))
     ownership.clear()
     ownership.update(sorted(generated.items()))
@@ -332,7 +334,7 @@ def build(homes, scope, *, update=False, inspect=False, launch_state=None):
                     plan.issues.append(f"Active harness shadow: {shadow}")
         ownership = herdr.ownership(scope.saved)
         if scope.runtime == "herdr":
-            paths.check_herdr_homes(homes, scope.harnesses)
+            paths.check_herdr_homes(homes)
 
         policy = assets.read(assets.CORE["sources/tech-lead.md"])
         for rel, asset in assets.CORE.items():

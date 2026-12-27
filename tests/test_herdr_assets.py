@@ -9,7 +9,7 @@ from contextlib import closing, redirect_stdout
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY, ROOT
-from gongyu import apply, assets, harnesses, herdr, ledger, paths
+from gongyu import apply, assets, harnesses, herdr, ledger, paths, uninstall
 from gongyu.cli import main
 from gongyu.scope import parse_record
 
@@ -313,6 +313,29 @@ class HerdrAssetTests(HostCase):
                 self.assertFalse(any(a["status"] == "remove" for a in report["actions"]))
                 self.assertEqual(self.template.read_bytes(), previous)
 
+    def test_recreated_ledger_without_agent_history_blocks_stale_removal(self):
+        self.install(worker=True)
+        previous = self.template.read_bytes()
+        self.database.rename(self.database.with_suffix(".backup"))
+        self.call("config", "route", "--harness", "codex", "--route", "example")
+        self.assertEqual(self.call("config", "show")["workers"], [])
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 0)
+        for command in ("doctor", "apply"):
+            with self.subTest(command=command):
+                report = self.call(command, *self.flags, code=1)
+                self.assertIn("restore", " ".join(report["issues"]).lower())
+                self.assertFalse(any(a["status"] == "remove" for a in report["actions"]))
+                self.assertEqual(self.template.read_bytes(), previous)
+
+    def test_deliberately_empty_worker_list_with_agents_removes_templates(self):
+        self.install(worker=True)
+        self.worker("remove")
+        report = self.call("doctor", "--strict", *self.flags, code=1)
+        self.assertEqual(report["summary"]["state"], "needs-apply")
+        self.call("apply", *self.flags)
+        self.assertFalse(self.template.exists())
+
     def test_doctor_uses_the_same_lead_snapshot_for_plan_and_launch(self):
         self.install()
         build = apply.build
@@ -342,6 +365,98 @@ class HerdrAssetTests(HostCase):
                         report = self.call(cmd, *self.flags, option, root, code=1)
                         self.assertIn("Herdr", " ".join(report["issues"]))
         self.call("apply", "--runtime", "none", *self.flags, "--herdr-app-home", self.home)
+
+    def test_herdr_homes_cannot_overlap_unselected_harnesses(self):
+        for root in (self.home / ".claude", self.home / ".gemini", self.home / ".copilot",
+                     self.home / ".kimi-code"):
+            flags = ("--harnesses", "codex", "--runtime", "herdr", *self.flags, "--herdr-app-home", root)
+            with self.subTest(root=root):
+                for cmd in ("doctor", "apply"):
+                    report = self.call(cmd, *flags, code=1)
+                    self.assertIn("Herdr home overlaps", " ".join(report["issues"]))
+                self.assertFalse(root.exists())
+        flags = ("--harnesses", "codex", "--runtime", "herdr", *self.flags,
+                 "--copilot-home", self.core / "external-copilot")
+        for cmd in ("doctor", "apply"):
+            report = self.call(cmd, *flags, code=1)
+            self.assertIn("Herdr home overlaps", " ".join(report["issues"]))
+
+    def test_uninstall_ignores_herdr_roots_without_owned_assets(self):
+        args = ("--herdr-app-home", self.home, "--herdr-core-home", self.home / ".codex")
+        self.call("apply", "--runtime", "none", *args)
+        self.assertEqual(json.loads(self.receipt.read_bytes())["schema_version"], 2)
+        self.call("uninstall", *args)
+        self.assertFalse(self.receipt.exists())
+
+    def test_uninstall_build_reports_overlap_inside_harness_home(self):
+        self.install(worker=True)
+        for root in (self.home / ".agents/local/Herdr", self.home / ".codex/Herdr"):
+            with self.subTest(root=root):
+                owned = self.put(root / "templates" / self.template.name, self.template.read_bytes())
+                homes = paths.Homes(self.home, self.home / ".codex", self.home / ".copilot", root, self.app)
+                plan = uninstall.build(homes)
+                self.assertIn("Herdr home overlaps", " ".join(plan.issues))
+                self.assertFalse(any(a.group == "herdr-template" and a.status == "remove" for a in plan.actions))
+                self.call("uninstall", *self.flags, "--herdr-core-home", root, code=1)
+                self.assertEqual(owned.read_bytes(), self.template.read_bytes())
+                self.assertTrue(self.receipt.exists())
+
+    def test_herdr_home_cannot_contain_effective_home_with_external_harness_roots(self):
+        codex, copilot = self.root / "external-codex", self.root / "external-copilot"
+        homes = paths.Homes(self.home, codex, copilot, self.home, self.app)
+        aliases = {self.home / leaf: self.root / ("external-" + leaf[1:])
+                   for leaf in (".claude", ".gemini", ".codex", ".copilot", ".kimi-code")}
+        resolve = paths.identity
+
+        def resolve_alias(path, **kwargs):
+            return resolve(aliases.get(path, path), **kwargs)
+
+        with patch.object(paths, "identity", side_effect=resolve_alias), self.assertRaisesRegex(ValueError, "Herdr home"):
+            paths.check_herdr_homes(homes)
+
+    def test_case_colliding_receipt_filenames_are_rejected(self):
+        self.install(worker=True)
+        saved = json.loads(self.receipt.read_bytes())
+        templates = saved["herdr_assets"]["templates"]
+        alt = self.template.name.replace("example", "Example")
+        templates[alt] = templates[self.template.name]
+        raw = json.dumps(saved).encode()
+        self.put(self.receipt, raw)
+        for cmd in ("doctor", "apply", "uninstall"):
+            with self.subTest(cmd=cmd):
+                report = self.call(cmd, *self.flags, code=1)
+                self.assertIn("case-insensitive", " ".join(report["issues"]))
+                self.assertEqual(self.receipt.read_bytes(), raw)
+                self.assertTrue(self.template.exists())
+
+    def test_case_colliding_workers_cannot_create_an_invalid_receipt(self):
+        self.install()
+        self.worker("add", model="example")
+        self.worker("add", model="Example")
+        before = self.receipt.read_bytes()
+        with patch.object(paths, "is_volume_case_insensitive", return_value=False):
+            report = self.call("apply", *self.flags, code=1)
+        self.assertIn("same Herdr filename", " ".join(report["issues"]))
+        self.assertFalse(self.template.parent.exists())
+        self.assertEqual(self.receipt.read_bytes(), before)
+
+    def test_read_only_stale_template_blocks_reconciliation(self):
+        self.install(worker=True)
+        self.worker("remove")
+        previous = self.template.read_bytes()
+        self.template.chmod(stat.S_IREAD)
+        try:
+            for cmd in ("doctor", "apply"):
+                with self.subTest(cmd=cmd):
+                    report = self.call(cmd, *self.flags, code=1)
+                    self.assertIn("Read-only destination", " ".join(report["issues"]))
+                    self.assertFalse(any(a["status"] == "remove" for a in report["actions"]))
+                    self.assertEqual(self.template.read_bytes(), previous)
+        finally:
+            if self.template.exists():
+                self.template.chmod(stat.S_IREAD | stat.S_IWRITE)
+        self.call("apply", *self.flags)
+        self.assertFalse(self.template.exists())
 
     def test_read_only_programs_conflict_for_update_and_uninstall(self):
         self.install()
@@ -483,6 +598,15 @@ class HerdrAssetTests(HostCase):
                 finally:
                     with closing(sqlite3.connect(self.database)) as db, db:
                         db.execute(f"UPDATE workers SET {column}=?", (before,))
+
+    def test_non_worker_writer_validates_workers_before_clearing_lead(self):
+        self.install(worker=True)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE workers SET model=?", (b"example",))
+        report = self.call("config", "lead", "--actor", "owner", "--clear", code=1)
+        self.assertEqual(report["error"]["code"], "invalid_ledger")
+        with ledger.read_database(self.database) as db:
+            self.assertEqual(ledger.primary_lead(db)["model"], "example")
 
     def test_render_normalizes_crlf_source(self):
         expected = herdr.render_template("codex", "example", "high")

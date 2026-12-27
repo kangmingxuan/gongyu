@@ -33,6 +33,8 @@ Apply updates only the Primary Tech Lead's launcher key in `<herdr-app-dir>/prog
 
 Apply writes `<harness>-<model>-<effort>.md` for each registered worker in `<herdr-core-dir>/templates/`. It replaces `/` and `:` in the model with `-` and uses the file stem as the template name. Apply refreshes templates after an upgrade and deletes templates for removed workers when their bytes match the receipt. If a filename collides with an unowned template, move that file aside with the owner's approval or remove the colliding worker entry. If a generated template has been edited, preserve the edits separately or restore the original bytes before applying. The installation receipt records filenames, template hashes, and launcher keys. The source templates are available through `gongyu show herdr/templates/<harness>.md.template`.
 
+Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. Restore the ledger or the worker list from a backup if these checks fail.
+
 - Use `--effort default` for the harness default. The worker command omits the effort flag in this case.
 - For Claude, `--permission-mode` accepts `manual`, `acceptEdits`, `auto`, or `dontAsk`. The generated command uses `manual` when you omit the option.
 - For Antigravity, `--permission-mode` accepts `accept-edits` or `auto`. When you omit the option, the generated command omits `--mode`.

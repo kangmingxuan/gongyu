@@ -381,8 +381,7 @@ class UninstallTests(HostCase):
                 if kind == "hardlink" and os.name == "nt":
                     alias.chmod(0o600)
                 alias.unlink()
-        for root in (self.home, self.home / ".agents/local", self.home / ".claude/CLAUDE.md/sub",
-                     reserved, self.home / ".config/herdr-app/private"):
+        for root in (self.home, self.home / ".agents/local", self.home / ".claude/CLAUDE.md/sub", reserved):
             before = snapshot(self.root)
             self.call("uninstall", *flags, "--codex-home", root, code=1)
             self.assertEqual(snapshot(self.root), before)

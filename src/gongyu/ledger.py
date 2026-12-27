@@ -1021,6 +1021,12 @@ def workers(db, *, required=False):
         return []
     rows = [dict(row) for row in db.execute("SELECT harness, model, effort, permission_mode FROM workers "
                                             "ORDER BY harness, model, effort")]
+    if required and not rows and not db.execute(
+            "SELECT 1 FROM agents UNION ALL SELECT 1 FROM events UNION ALL SELECT 1 FROM acceptances LIMIT 1"
+    ).fetchone():
+        raise LedgerError("invalid_ledger", "The worker list is empty and the ledger has no recorded history, but the "
+                          "installation receipt records templates. Restore ledger.db or its workers table from a backup "
+                          "before applying.")
     for row in rows:
         harness, model, effort, mode = (row[key] for key in ("harness", "model", "effort", "permission_mode"))
         try:

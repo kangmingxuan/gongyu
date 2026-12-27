@@ -288,6 +288,8 @@ def validate_ownership(saved):
                          "Move the old receipt aside and review the old launch assets before applying again.")
     if not isinstance(templates, dict):
         raise ValueError("invalid Herdr template ownership")
+    if len({name.casefold() for name in templates}) != len(templates):
+        raise ValueError("duplicate case-insensitive Herdr template filenames")
     for name, digest in templates.items():
         if not (re.fullmatch(r"[\w.@+ -]+\.md", name) and name.partition("-")[0] in harnesses.REGISTRY):
             raise ValueError("invalid Herdr template filename")

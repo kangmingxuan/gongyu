@@ -315,15 +315,14 @@ def launcher_home_differs(homes, harness, environ=None):
         return True
 
 
-def check_herdr_homes(homes, harnesses):
+def check_herdr_homes(homes):
     home, agents = identity(homes.home), identity(homes.agents)
-    roots = {"claude": homes.home / ".claude", "agy": homes.home / ".gemini",
-             "codex": homes.codex, "copilot": homes.copilot, "kimi": homes.home / ".kimi-code"}
-    selected = {identity(roots[key]) for key in harnesses}
+    roots = {identity(homes.home / name) for name in (".claude", ".gemini", ".codex", ".copilot", ".kimi-code")}
+    roots.update((identity(homes.codex), identity(homes.copilot)))
     for root in (homes.herdr_core, homes.herdr_app):
         key = identity(root)
-        if key.is_relative_to(agents) or home.is_relative_to(key) or any(overlap(key, other) for other in selected):
-            raise ValueError(f"Herdr home overlaps the installation home, agent state, or a selected harness home: {root}")
+        if key.is_relative_to(agents) or home.is_relative_to(key) or any(overlap(key, other) for other in roots):
+            raise ValueError(f"Herdr home overlaps the installation home, agent state, or a harness home: {root}")
 
 
 def identity(path: Path, *, follow: bool = True) -> Path:

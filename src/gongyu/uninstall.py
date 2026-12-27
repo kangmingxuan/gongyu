@@ -97,15 +97,7 @@ def protected_paths(homes, *, herdr_roots=()):
     return reserved
 
 
-def plan_herdr(plan, homes, record):
-    ownership = herdr.ownership(record)
-    if not any(ownership.values()):
-        return
-    errors = [message for owner, message in homes.errors if owner == "herdr"]
-    if errors:
-        plan.issues.extend(errors)
-        return
-    paths.check_herdr_homes(homes, record["harnesses"])
+def plan_herdr(plan, homes, ownership):
     directory = homes.herdr_core / "templates"
     seen = set()
     for name, digest in ownership["templates"].items():
@@ -147,7 +139,6 @@ def build(homes):
         plan.issues.extend(message for owner, message in homes.errors if owner != "herdr")
         if plan.issues:
             return plan
-        reserved = protected_paths(homes, herdr_roots=(homes.herdr_core, homes.herdr_app))
     except (OSError, ValueError, RuntimeError) as exc:
         plan.issues.append(str(exc))
         return plan
@@ -157,6 +148,20 @@ def build(homes):
         inspect_file(record)
         if record.previous is not None:
             saved = parse_record(record.previous)
+    ownership = herdr.ownership(saved)
+    manage_herdr = any(ownership.values())
+    try:
+        herdr_roots = ()
+        if manage_herdr:
+            plan.issues.extend(message for owner, message in homes.errors if owner == "herdr")
+            if plan.issues:
+                return plan
+            paths.check_herdr_homes(homes)
+            herdr_roots = (homes.herdr_core, homes.herdr_app)
+        reserved = protected_paths(homes, herdr_roots=herdr_roots)
+    except (OSError, ValueError, RuntimeError) as exc:
+        plan.issues.append(str(exc))
+        return plan
     for key, path in homes.roles().items():
         with plan.checking("role", path) as action:
             inspect_file(action, lambda data: roles.is_generated_file(key, data))
@@ -170,7 +175,8 @@ def build(homes):
         with plan.checking("core", homes.agents / rel) as action:
             inspect_file(action, lambda data: owns_core(asset, data))
     ordinary_actions = list(plan.actions)
-    plan_herdr(plan, homes, saved)
+    if manage_herdr:
+        plan_herdr(plan, homes, ownership)
 
     removals = {a.path for a in plan.actions if a.status == "remove"}
     for directory in [*(skill_dir / skill for skill in SKILLS), skill_dir, homes.agents / "sources"]:

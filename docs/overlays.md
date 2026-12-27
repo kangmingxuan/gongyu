@@ -14,6 +14,8 @@ Gongyu separates upstream portable assets, owner-maintained prose, and dynamic l
 | `~/.agents/gongyu.json` | Installation scope and ownership | Schema 2 stores `harnesses` and `runtime` with the schema and Gongyu versions. Schema 3 also stores generated template filenames with the SHA-256 of the last written bytes and owned launcher keys. Custom home paths resolve live on every invocation. |
 | `<herdr-core-dir>/templates/`, `<herdr-app-dir>/programs.json` | Herdr launch assets | Apply checks the receipt and bytes before updating or removing a template. Gongyu owns the recorded launcher keys by name and preserves the other keys and fields. |
 
+The installation receipt is unauthenticated. A template hash match checks that the file bytes match the bytes recorded when Gongyu wrote the template. The hash cannot verify who wrote the receipt.
+
 ## Prose Overlay
 
 Use these optional second-level headings. Use each heading at most once.

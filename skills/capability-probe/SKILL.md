@@ -91,12 +91,23 @@ Never infer write authority from a read.
 
 ## Record and use results
 
-Keep the report in the run directory.
+Keep the report in the run directory as `probe-<harness>-r<round>.md`. Record the dispatch identity fields above the table so a probe result is never applied to a different launch shape.
+
+```markdown
+- harness: <harness>
+- route: <route>
+- model: <model>
+- effort: <effort>
+- harness_version: <version>
+- launch_shape: <template or exact launch command and flags>
+- date: <YYYY-MM-DD>
+- result: <pass|no-tool|blocked|fail>
+```
 
 | Capability | Status | Tool name | Evidence |
 | --- | --- | --- | --- |
 | | | | |
 
-The owner records the complete verified set for each harness. The Tech Lead does this only on explicit owner instruction. Pass the comma-separated set to `gongyu config capabilities --harness HARNESS --set browser,image-input`, using the actual harness and verified names. The command replaces the previous set. Read back the harness capability tags with `gongyu config show`. Use `gongyu ledger matrix --capability NAME` to filter bindings during routing.
+The owner records the complete verified set for each harness. The Tech Lead does this only on explicit owner instruction. Pass the comma-separated set to `gongyu config capabilities --harness HARNESS --set browser,image-input`, using the actual harness and verified names. The command replaces the previous set. Read back the harness capability tags with `gongyu config show`. Treat `gongyu ledger matrix --capability NAME` as a candidate list; compare the recorded identity and launch flags with the planned dispatch before relying on a tag.
 
-State the required capabilities in dispatch briefs. Tell the worker to report `blocked` at once if the tool is unavailable. Do not substitute. Reroute a blocked dispatch. Remove a tag only after a re-probe fails. Re-probe after harness updates.
+State the required capabilities in dispatch briefs. Tell the worker to report `blocked` at once if the tool is unavailable. Do not substitute. Reroute a blocked dispatch. Remove a tag only after a re-probe fails. Re-probe after harness updates or when the route or launch flags change.

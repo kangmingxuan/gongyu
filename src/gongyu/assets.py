@@ -10,6 +10,8 @@ CORE = {
     "skills/capability-probe/SKILL.md": "skills/capability-probe/SKILL.md",
 }
 
+HERDR_WORKER_BODY = "herdr/templates/worker-body.md"
+
 CATALOG = {
     "docs/setup.md": "Follow the installation checklist.",
     "docs/json.md": "Read the JSON report contract.",
@@ -29,6 +31,7 @@ CATALOG = {
     "herdr/templates/codex.md.template": "Codex worker template.",
     "herdr/templates/copilot.md.template": "Copilot worker template.",
     "herdr/templates/kimi.md.template": "Kimi worker template.",
+    HERDR_WORKER_BODY: "Shared instructions for Herdr worker templates.",
 }
 
 
@@ -69,4 +72,7 @@ def read(asset_id: str) -> bytes:
         if source.parent.name != "src" or not (source.parents[1] / "pyproject.toml").is_file():
             raise FileNotFoundError("The installed Gongyu asset directory is missing.")
         root = source.parents[1]
-    return root.joinpath(*asset_id.split("/")).read_bytes()
+    data = root.joinpath(*asset_id.split("/")).read_bytes()
+    if asset_id.startswith("herdr/templates/") and asset_id.endswith(".md.template"):
+        data += root.joinpath(*HERDR_WORKER_BODY.split("/")).read_bytes()
+    return data

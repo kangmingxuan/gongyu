@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -16,6 +17,23 @@ COPILOT_AGENT_EXCLUSION = "--excluded-tools=task,run_dynamic_workflow,dynamic_wo
 
 
 class HarnessRegistryTests(unittest.TestCase):
+    def test_worker_templates_match_pre_deduplication_bytes(self):
+        # Captured from bd16e79, before the five identical bodies were extracted.
+        fixture = Path(__file__).with_name("fixtures") / "herdr-render-before-item6.json"
+        baseline = json.loads(fixture.read_text(encoding="utf-8"))
+        self.assertEqual(set(baseline), set(harnesses.REGISTRY))
+        model = "vendor/model:tag preview"
+        for harness, digests in baseline.items():
+            with self.subTest(harness=harness):
+                source = assets.read(f"herdr/templates/{harness}.md.template")
+                self.assertEqual(sha256(source).hexdigest(), digests["source"])
+                for effort in ("default", "high"):
+                    rendered = herdr.render_template(harness, model, effort)
+                    self.assertEqual(sha256(rendered.encode("utf-8")).hexdigest(), digests[effort])
+                for mode in harnesses.WORKER_PERMISSION_MODES.get(harness, ()):
+                    rendered = herdr.render_template(harness, model, "high", mode)
+                    self.assertEqual(sha256(rendered.encode("utf-8")).hexdigest(), digests[mode])
+
     def test_scope_order_matches_registry(self):
         self.assertEqual(HARNESSES, ("claude", "agy", "codex", "copilot", "kimi"))
         self.assertEqual(tuple(harnesses.REGISTRY), HARNESSES)

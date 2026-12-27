@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 from tests import FORBIDDEN_POLICY, OVERLAY, ROOT, seed_permissions
-from gongyu import __version__
+from gongyu import __version__, assets
 from gongyu.assets import CATALOG
 
 
@@ -115,8 +115,9 @@ class WheelTests(unittest.TestCase):
                 return data
 
             self.assertEqual(len(report("show")["assets"]), len(CATALOG))
-            kimi = "herdr/templates/kimi.md.template"
-            self.assertEqual(report("show", kimi)["content"], (ROOT / kimi).read_text(encoding="utf-8"))
+            for key in CATALOG:
+                if key.startswith("herdr/templates/"):
+                    self.assertEqual(report("show", key)["content"].encode("utf-8"), assets.read(key))
             self.assertEqual(report("show", "roles/tech-lead.md")["content"], (ROOT / "roles/tech-lead.md").read_text(encoding="utf-8"))
             probe = ROOT / "skills/capability-probe/SKILL.md"
             self.assertEqual(report("show", "capability-probe")["content"], probe.read_text(encoding="utf-8"))

@@ -184,6 +184,10 @@
       {
         "id": "herdr/templates/kimi.md.template",
         "description": "Kimi worker template."
+      },
+      {
+        "id": "herdr/templates/worker-body.md",
+        "description": "Shared instructions for Herdr worker templates."
       }
     ],
     "next": "gongyu show docs/setup.md"

@@ -27,7 +27,11 @@ Enforce two distinct mechanical tiers while keeping **worker-only orchestration 
 
 **Limits of command and path matching**: tool and prefix rules match literal command prefixes and tool patterns only. They do **not** provide a complete boundary against shell wrappers, inline scripts, unlisted credential locations, or every nested-agent mechanism. Pair command rules with active OS sandboxing or VM/WSL2/container isolation whenever untrusted inputs are in play.
 
-Run `gongyu config show` to see which worker guards the starter templates supply at launch. Check the live template's `command:` with `hc templates` before relying on its launch guards. The worker prompt prohibits all nested delegation and lifecycle escapes on every harness. When nested delegation is prompt-only, check `hc read` for subagent, swarm, or workflow activity before accepting the result.
+Run `gongyu config show` to see which worker guards the starter templates supply at launch. Run `gongyu doctor --runtime herdr --strict` after editing templates. Doctor recognizes guards only in the starter form. For Claude, keep the entire `--disallowedTools` sequence together in starter order. For Copilot, put the exact `--excluded-tools=...` argument before `--model` and keep each `--deny-tool=...` argument separate.
+
+Clear omissions and misplaced Copilot exclusions block convergence and `apply`. Other forms and unverifiable commands produce warnings. Doctor checks templates on disk for omissions and drift. It cannot detect deliberately disguised templates or verify runtime enforcement. For example, another option can consume a guard as its value even when all the starter arguments appear in the command.
+
+Treat unconfirmed guards as prompt-only. The worker prompt prohibits all nested delegation and lifecycle escapes on every harness. When the nested-delegation ban is prompt-only, check `hc read` for subagent, swarm, or workflow activity before accepting the result.
 
 | Harness | Nested delegation | `hc` lifecycle commands |
 | --- | --- | --- |

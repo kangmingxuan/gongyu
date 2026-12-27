@@ -5,11 +5,18 @@ import re
 import stat
 import tomllib
 
+from . import harnesses
 from .paths import entry
 
 TOOLS = ("hc", "herdr-app")
 PLACEHOLDER = re.compile(r"<(?!(?i:br\s*/?>|(?:https?|mailto):))[A-Za-z][A-Za-z0-9 _./:-]*>")
 WILDCARD = re.compile(r"shell\(\s*hc\s+send\s*:\s*\*\s*\)", re.I)
+BLOCK_COMMAND = re.compile(r"[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+#.*)?")
+WINDOWS_VARIABLE = re.compile(r"%[^%\s]+%")
+# Common shell, environment, process, and package launchers. Do not interpret their arguments.
+WRAPPERS = {"sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh", "env", "sudo", "mise", "direnv",
+            "nohup", "timeout", "nice", "caffeinate", "arch", "uv", "bunx", "pnpx", "npx", "wsl", "start"}
+
 
 def parse_herdr_template_frontmatter(text: str) -> dict[str, str] | None:
     """Parse name/description/command fields from a Herdr template YAML frontmatter header.
@@ -24,13 +31,18 @@ def parse_herdr_template_frontmatter(text: str) -> dict[str, str] | None:
     except ValueError:
         return None
     fields: dict[str, str] = {}
+    block = False
     for line in lines[1:end]:
         if not line or line.startswith("#"):
+            continue
+        if block and line.startswith(" "):
+            fields["command"] += "\n" + line
             continue
         if line[0].isspace() or ":" not in line:
             return None
         key, val = line.split(":", 1)
         k = key.strip()
+        block = k == "command" and bool(BLOCK_COMMAND.fullmatch(val.strip()))
         if k in {"name", "description", "command"}:
             if k in fields:
                 return None
@@ -101,14 +113,117 @@ def check_fields(values):
         raise ValueError("unresolved configuration placeholder")
 
 
+def command_words(command):
+    """Keep Windows separators. Mark globs and Windows variable references with None."""
+    if "\n" in command or "\r" in command:
+        raise ValueError("multiline command")
+    word = []
+    dynamic = False
+    quote = None
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        i += 1
+        if ch == quote:
+            quote = None
+        elif not quote and ch in "'\"":
+            quote = ch
+            word.append("")  # Preserve an empty quoted argument.
+        elif not quote and ch.isspace():
+            if word:
+                yield None if dynamic else "".join(word)
+                word = []
+                dynamic = False
+        elif quote != "'" and ch == "\\" and i < len(command) and command[i] in (
+                '"\\' if quote else " \t'\""):
+            word.append(command[i])
+            i += 1
+        elif not quote and (ch in "|&;<>()" or (ch == "#" and not word)):
+            raise ValueError("shell operator or comment")
+        elif quote != "'" and (ch == "`" or command.startswith("$(", i - 1)):
+            raise ValueError("command substitution")
+        else:
+            if (not quote and ch in "*?[]{}") or (quote != "'" and WINDOWS_VARIABLE.match(command, i - 1)):
+                dynamic = True
+            word.append(ch)
+    if quote:
+        raise ValueError("unterminated quote")
+    if word:
+        yield None if dynamic else "".join(word)
+
+
+def executable_name(token):
+    basename = re.split(r"[/\\]", token)[-1].lower()
+    return re.sub(r"^[a-z]:|\.(exe|cmd|bat|com|ps1)$", "", basename)
+
+
+def worker_command(command):
+    words = command_words(command)
+    executable = next((word for word in words if not re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word or "")), None)
+    # Scan even prompt text and unguarded harnesses for shell syntax before selecting options.
+    args = tuple(words)
+    if not executable or "$" in executable:
+        raise ValueError("unknown executable or expansion")
+    name = executable_name(executable)
+    if name in WRAPPERS:
+        for word in args:
+            target = harnesses.REGISTRY.get(executable_name(word or ""))
+            if target and target.worker_guard_argv:
+                raise ValueError("wrapper command")
+    harness = harnesses.REGISTRY.get(name)
+    if not harness or not harness.worker_guard_argv:
+        return None, ()
+    if "--" in args:
+        args = args[:args.index("--")]
+    if None in args:
+        raise ValueError("shell expansion")
+    return harness, args
+
+
+def check_worker_guards(harness, args, command):
+    """Recognize starter tokens without interpreting unrelated harness options."""
+    required = harness.worker_guard_argv
+    if harness.key == "claude":
+        if any(args[i:i + len(required)] == required for i in range(len(args))):
+            return
+        flags = (required[0], "--disallowed-tools")
+        items = required[1:]
+    elif harness.key == "copilot":
+        exclusion, *denies = required
+        model = next((i for i, arg in enumerate(args) if arg.partition("=")[0] == "--model"), len(args))
+        if exclusion in args:
+            if args.index(exclusion) > model:
+                raise ValueError(f"required worker launch guard before --model: {exclusion}")
+            if all(deny in args for deny in denies):
+                return
+        flag, _, tools = exclusion.partition("=")
+        flags = (flag, denies[0].partition("=")[0])
+        items = tools.split(",") + [deny.partition("=")[2] for deny in denies]
+    else:
+        return "Cannot verify worker launch guards for this harness."
+    if not any(arg.partition("=")[0] in flags for arg in args):
+        raise ValueError(f"missing worker launch guard: {flags[0]}")
+    for item in items:
+        if item not in command:
+            raise ValueError(f"missing worker launch guard: {item}")
+    return "Cannot verify nonstandard worker launch guards. Use the starter form."
+
+
 def check_template(text):
     fields = parse_herdr_template_frontmatter(text)
     if fields is None:
         raise ValueError("malformed template frontmatter")
-    fields = {k: decode_herdr_scalar(v) for k, v in fields.items()}
+    # Keep explicit YAML blocks intact for the existing field checks. Never interpret them as argv.
+    fields = {k: v if "\n" in v else decode_herdr_scalar(v) for k, v in fields.items()}
     if None in fields.values() or not all((fields.get(k) or "").strip() for k in ("name", "command")):
         raise ValueError("invalid template name or command")
     check_fields(fields.values())
+    try:
+        harness, args = worker_command(fields["command"])
+    except ValueError as exc:
+        return f"Cannot verify worker launch guards ({exc})."
+    if harness:
+        return check_worker_guards(harness, args, fields["command"])
 
 
 def check_programs(text):
@@ -155,7 +270,7 @@ def read_target(path, *, directory=False):
     return target
 
 
-def inspect(homes):
+def inspect(homes, *, warnings=None):
     issues = []
     files = [(homes.herdr_core / "config.toml", tomllib.loads), (homes.herdr_app / "settings.json", check_settings),
              (homes.herdr_app / "programs.json", check_programs)]
@@ -170,7 +285,9 @@ def inspect(homes):
         try:
             target = read_target(path)
             if target is not None:
-                validate(target.read_text(encoding="utf-8"))
+                result = validate(target.read_text(encoding="utf-8"))
+                if validate is check_template and result and warnings is not None:
+                    warnings.append(f"{path.name}: {result}")
         except (OSError, ValueError, RuntimeError) as exc:
             issues.append(f"{path}: {exc}")
     return issues

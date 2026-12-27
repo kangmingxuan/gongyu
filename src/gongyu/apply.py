@@ -46,6 +46,7 @@ class Plan:
     overlay_checked: bool = False
     shadows: list[str] = field(default_factory=list)
     herdr_issues: list[str] = field(default_factory=list)
+    herdr_warnings: list[str] = field(default_factory=list)
     legacy_manuals: list[str] = field(default_factory=list)
     use_junctions: bool = False
     existing_ledger: os.stat_result | None = None
@@ -200,7 +201,7 @@ def build(homes, scope, *, update=False, inspect=False):
             for tool in herdr.TOOLS:
                 if not scope.clis[tool]:
                     plan.issues.append(f"Herdr dispatch requires {tool} on PATH")
-            plan.herdr_issues = herdr.inspect(homes)
+            plan.herdr_issues = herdr.inspect(homes, warnings=plan.herdr_warnings if inspect else None)
             plan.issues.extend(plan.herdr_issues)
 
         policy = assets.read(assets.CORE["sources/tech-lead.md"])

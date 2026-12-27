@@ -143,7 +143,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | --- | --- |
 | `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints `Launch:` (`primary_launch_command` in JSON) (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, Windows NTFS directory junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr`, `--runtime none`). |
-| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and Routing Matrix capped at 6,000 UTF-8 bytes (`assign`, `assess`, `decide`, `matrix`, `open`). Read history with `log`. Use `gongyu ledger <subcommand> --json` for JSON. |
+| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and Routing Matrix (`assign`, `assess`, `decide`, `matrix`, `open`). The Markdown snapshot is capped at 6,000 UTF-8 bytes. Read history with `log`. Use `gongyu ledger <subcommand> --json` for JSON. |
 | `gongyu config worker add\|remove` | Maintains the worker list for Herdr templates. Read it with `gongyu config show`. |
 | `gongyu uninstall` | Removes verified roles, core assets, `dispatch-brief` and `capability-probe` links or junctions, recorded Herdr launch assets, and the installation record. Preserves `~/.agents/local/`, personal configs, and legacy Herdr skills (`--dry-run`, `--json`). See [ownership](docs/overlays.md). |
 | `gongyu show [ASSET] [--raw]` | List bundled assets or print one by full ID or unique short name (for example, `setup`). Use `--raw` for the original bytes on a terminal. |
@@ -156,7 +156,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | --- | --- |
 | [Tech Lead policy](roles/tech-lead.md) | Upstream orchestration rules installed to `~/.agents/sources/tech-lead.md`. |
 | [Local overlay starter](roles/local-tech-lead.md.template) | Owner-maintained prose in `~/.agents/local/tech-lead.md`. |
-| `local/ledger.db` & `local/matrix.md` | SQLite ledger and routing view capped at 6,000 UTF-8 bytes, managed via `gongyu ledger`. Task artifacts live in `local/runs/`. |
+| `local/ledger.db` & `local/matrix.md` | SQLite ledger and Routing Matrix snapshot (capped at 6,000 UTF-8 bytes), managed via `gongyu ledger`. Task artifacts live in `local/runs/`. |
 | [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Pre-dispatch and post-run verification skill (`dispatch-brief`), installed under `~/.agents/skills/` and linked for selected Claude Code and Antigravity harnesses. |
 | [Capability probe](skills/capability-probe/SKILL.md) | Harness capability verification skill (`capability-probe`), installed under `~/.agents/skills/` and linked for selected Claude Code and Antigravity harnesses. |
 | [Herdr assets](herdr/) | Source files for generated Herdr launch assets and an example Core setting. |

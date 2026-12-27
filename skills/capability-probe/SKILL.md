@@ -91,7 +91,7 @@ Never infer write authority from a read.
 
 ## Record and use results
 
-Keep the report in the run directory as `probe-<harness>-r<round>.md`. Record the dispatch identity fields above the table so a probe result is never applied to a different launch shape.
+Write one record per probe to a unique file per worker or launch shape in the run directory (`probe-<worker>-r<round>.md`). Keep prior probe files intact so you can compare dispatch identities later. Record the dispatch identity fields above the table and each capability's result in `Status` so a probe result is never applied to a different launch shape.
 
 ```markdown
 - harness: <harness>
@@ -101,7 +101,6 @@ Keep the report in the run directory as `probe-<harness>-r<round>.md`. Record th
 - harness_version: <version>
 - launch_shape: <template or exact launch command and flags>
 - date: <YYYY-MM-DD>
-- result: <pass|no-tool|blocked|fail>
 ```
 
 | Capability | Status | Tool name | Evidence |

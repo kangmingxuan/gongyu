@@ -16,10 +16,10 @@ Read the current role definitions and verification methods with `gongyu ledger r
 
 If the task needs a capability, name it and include “Report blocked at once if the tool is unavailable. Do not substitute.”
 
-1. **Orchestration guardrails**: prohibit spawning subagents, agent swarms, workflows, or nested workers for any reason. Include this rule in every brief: "Never run `hc run`, `hc exec`, `hc kill`, `hc rm`, or `hc send --force`." Write long or quote-heavy briefs to `RUN_DIR` (`brief-<worker>-r<round>.md`, or `brief.md` if one brief covers all workers) and send a short read-and-follow pointer. Repeat worker guardrails on direct launches and recovery resends. Interpolate the Tech Lead's literal `$HC_TERMINAL_ID` into the callback command (`hc send <parent-id> "<done|blocked|progress>: <task_id> [<round or worker>] — <result file name>"`). State that writing a result file without running `hc send` does not count as reporting. Assign a distinct per-worker, per-round result path (`result-<worker>-r<round>.md`) under `~/.agents/local/runs/<YYYY>/<MM>/<YYYY-MM-DD>-<topic>/` (outside the checkout). For long multi-stage tasks only, you may authorize a brief milestone heartbeat (`hc send <parent-id> "progress: <task_id> [<round or worker>] — <milestone>"`) at major phase boundaries. Omit heartbeats on short tasks to avoid interrupting the main session.
-2. **`trust_level` & taint propagation**: declare `trust_level: trusted` or `trust_level: untrusted-external` explicitly in both the brief and `gongyu ledger assign` (`ledger.db` records the label; the Tech Lead enforces containment). Mark `untrusted-external` whenever the worker inspects third-party PRs, external web pages, unvetted issues, or untrusted repositories, and suspend Tech Lead delegated prompt approval for the entire run. If an initially `trusted` worker encounters untrusted external input, stop it, close the attempt, and launch a new `untrusted-external` attempt; keep extracted notes, patches, and artifacts tainted until independently verified.
+1. **Orchestration guardrails**: prohibit spawning subagents, agent swarms, workflows, or nested workers for any reason. Include this rule in every brief: "Never run `hc run`, `hc exec`, `hc kill`, `hc rm`, or `hc send --force`." Repeat worker guardrails on direct launches and recovery resends. Put long or quote-heavy briefs in `RUN_DIR` and send a short read-and-follow pointer. Follow the paths, shared-brief pointer, and separate literal `done`/`blocked` callback rules below; writing a result file without running `hc send` does not count. Authorize `progress:` heartbeats only at major phase boundaries on long multi-stage tasks.
+2. **`trust_level` & taint propagation**: declare `trust_level: trusted` or `trust_level: untrusted-external` explicitly in both the brief and `gongyu ledger assign` (`ledger.db` records the label; the Tech Lead enforces containment). Mark `untrusted-external` whenever the worker inspects third-party PRs, external web pages, unvetted issues, or untrusted repositories, suspend Tech Lead delegated prompt approval for the entire run, and forbid connector use in the brief or route to a harness without the connector. If an initially `trusted` worker encounters untrusted external input, stop it, close the attempt, and launch a new `untrusted-external` attempt; keep extracted notes, patches, and artifacts tainted until independently verified.
 3. **Scope, worktrees & host resources**:
-   - Give collaborative parallel writers disjoint file ownership in separate `git worktree` checkouts, lock shared interfaces (`contract.md`) or stubs before fan-out, and isolate shared host resources (ports, Docker names, local test DBs, caches). Isolate even a single writer when a coordinator shares the checkout. Name task branches `<type>/<short-topic>` (lowercase kebab-case, unless repository conventions differ), derive `<branch-slug>` by replacing `/` with `-`, expand the configured worktree root to a host-OS absolute path at `WORKTREE_ROOT/REPO/<branch-slug>`, check destination collisions, and pass the resolved path. State whether an isolated primary writer must commit on its task branch or leave scoped unstaged diffs. If a single writer shares a checkout with read-only reviewers, forbid `git add` and `git commit` during the shared pass.
+   - Give collaborative parallel writers disjoint file ownership in separate `git worktree` checkouts, lock shared interfaces (`contract.md`) or stubs before fan-out, and isolate shared host resources (ports, Docker names, local test DBs, caches). Isolate even a single writer when a coordinator shares the checkout. Follow the branch and worktree naming rule below, expand the configured worktree root to a host-OS absolute path, check collisions on the final path, and pass the resolved path. State whether an isolated primary writer must commit on its task branch or leave scoped unstaged diffs. If a single writer shares a checkout with read-only reviewers, forbid `git add` and `git commit` during the shared pass.
    - Keep read-only reviewers and `Shadow Trials` in normal executable mode without forcing harness-native `plan` modes. Restrict read-only reviewers and read-only or live-ops `Shadow Trials` strictly to their own result file (plan-only for live ops) with zero repo/config edits, side-effecting dry runs, commits, pushes, or live mutations; restrict a writing `Shadow Trial` to in-scope edits inside its own isolated `git worktree` plus its result file, with zero commits, pushes, merges, shared-config edits, or live mutations.
    - **No Frankenstein code merges**: in `Shadow Trials`, the primary worker ships by default while verified shadow findings or standalone tests may be adopted selectively; in competitive parallel implementations (or when replacing a failed primary), adopt **one winning isolated worktree whole** rather than splicing code hunks across competing workers.
 4. **Decision attribution**: state what the user approved and what the Tech Lead decided within that scope, and require the result file to preserve both.
@@ -40,89 +40,55 @@ If the task needs a capability, name it and include “Report blocked at once if
 
 ## Naming & copyable skeletons
 
-- **Run directory**: `~/.agents/local/runs/<YYYY>/<MM>/<YYYY-MM-DD>-<topic>/` (use lowercase kebab-case `<topic>` and keep the same `task_id` across retries).
-- **Brief & result files**: `brief-<worker>-r<round>.md` (or `brief.md` when one brief covers all workers), `result-<worker>-r<round>.md`, and `contract.md` for shared interfaces.
-- **Branch & worktree**: branch `<type>/<short-topic>` (unless repository conventions differ); worktree at `WORKTREE_ROOT/REPO/<branch-slug>` with `/` replaced by `-`.
-- **Callback message (one line)**: `<done|blocked|progress>: <task_id> [<round or worker>] — <result file name>` (run via `hc send <parent-id> "<line>"`; use `progress:` only when authorized on long multi-stage tasks). The callback line is a wakeup only; the Tech Lead always reads the result file in full and verifies `git status --porcelain` before accepting the attempt.
+- **Paths**: `~/.agents/local/runs/<YYYY>/<MM>/<YYYY-MM-DD>-<topic>/` (reuse lowercase kebab-case `<topic>` as `task_id` across retries); files `brief-<worker>-r<round>.md`, `result-<worker>-r<round>.md`, `contract.md`. For a shared `brief.md`, put each worker's `attempt_id`, result path, and literal `done`/`blocked` commands in its launch pointer and mark those fields `see launch pointer`.
+- **Branch & worktree**: `<type>/<short-topic>` unless repository conventions differ; `<branch-slug>` replaces `/` with `-` and sanitizes reserved names and characters for the host OS; create at `WORKTREE_ROOT/REPO/<branch-slug>` after checking collisions on the final path.
+- **Callback (one line, wakeup only)**: `hc send <parent-id> "<done|blocked|progress>: <task_id> [<round, worker, or milestone>] — <result file name>"` (interpolate `$HC_TERMINAL_ID`; put any milestone in `[...]` and keep the result filename suffix). The Tech Lead reads the result file in full and checks `git status --porcelain`.
 
 **Brief skeleton:**
 
 ```markdown
-# Brief: <task-title>
-- task_id: <task-id>
-- attempt_id: <attempt-id-if-known>
-- trust_level: <trusted|untrusted-external>
-- role: <role-key-from-gongyu-ledger-role-list>
-- parent_terminal: <parent-id>
-- worktree: <abs-worktree-path> (branch `<type>/<short-topic>`) | read-only: <abs-checkout-path>
-- result_file: <abs-run-dir>/result-<worker>-r<round>.md
+# Brief: <title>
+- task_id: <id> | attempt_id: <id-if-known> | trust_level: <trusted|untrusted-external> | role: <role-key>
+- parent_terminal: <parent-id> | worktree: <abs-path> (branch `<type>/<short-topic>`) | result_file: <abs-run-dir>/result-<worker>-r<round>.md
 
 ## Guardrails
-- Never spawn subagents, agent swarms, workflows, or nested workers.
+- No subagents, swarms, workflows, or nested workers.
 - Never run `hc run`, `hc exec`, `hc kill`, `hc rm`, or `hc send --force`.
-- Allowed writes: <exact paths or result_file only>. Forbidden: <commits, pushes, edits outside scope>.
-- Required capabilities: <none | capability names>. Report `blocked` at once if unavailable; do not substitute.
+- On `untrusted-external` runs, do not use connectors.
+- Allowed writes: <paths or result_file only>. Forbidden: <commits, pushes, out-of-scope edits>.
+- Required capabilities: <none | names>. Report `blocked` at once if unavailable; do not substitute.
 
-## Decision attribution
-- Owner approved: <decision, date, scope>
-- Tech Lead decided: <choices within that scope; note any relay>
-
-## Scope & ownership
-- Target revision: <ref-or-sha>
-- Owned files: <disjoint paths>
-- Out of scope: <paths or systems>
-
-## Steps
-1. <step>
-
-## Verification
-- Required: `<command>`
-- Optional: `<command>`
-
-## Result format & callback
-Write `<result_file>` with Verdict, Decision attribution, Findings or changes, Verification, and Gaps.
-Writing the file without calling `hc send` does not count. Run literally:
-`hc send <parent-id> "<done|blocked>: <task_id> [<round-or-worker>] — result-<worker>-r<round>.md"`
+## Attribution, scope & verification
+- Owner approved: <decision, date, scope> | Tech Lead decided: <choices; relay if any>
+- Target rev: <ref-or-sha> | Owned: <paths> | Out of scope: <paths>
+- Steps: 1. <step>
+- Checks — Required: `<cmd>` | Optional: `<cmd>`
+- Result: write `<result_file>` using the result skeleton. Writing without `hc send` does not count.
+- Done: `hc send <parent-id> "done: <task_id> [<worker-or-round>] — result-<worker>-r<round>.md"`
+- Blocked: `hc send <parent-id> "blocked: <task_id> [<worker-or-round>] — result-<worker>-r<round>.md"`
 ```
 
-**Result file skeleton:**
+**Result skeleton:**
 
 ```markdown
 # Result: <task-id> (<worker>, r<round>)
-- task_id: <task-id>
-- attempt_id: <attempt-id>
-- role: <role>
-- target_rev: <ref-or-sha>
-
-## Verdict
-<done|blocked> — <one-sentence outcome>
-
-## Decision attribution
-- Owner approved: <decision, date, scope>
-- Tech Lead decided: <choices within scope>
-
-## Findings or changes
-<Summary of edits/commits or verified review findings>
-
-## Verification
-<Commands run, exact results, and `git status --porcelain` output>
-
-## Gaps
-<Unverified checks, target-only limits, or blockers; write "None" if none>
+- task_id: <id> | attempt_id: <id> | role: <role> | target_rev: <ref-or-sha>
+## Verdict: <done|blocked> — <outcome>
+## Decision attribution: Owner approved: <...>; Tech Lead decided: <...>
+## Findings or changes: <edits/commits or verified review findings>
+## Verification: <commands, results, `git status --porcelain`>
+## Gaps: <unverified checks or blockers; "None" if none>
 ```
 
-**Review finding format & severity labels** (rate by consequence):
-
-- `important`: a defect, regression, safety or permission risk, broken contract, or missing required check that affects correctness, acceptance, or operations.
-- `nit`: low-consequence clarity, naming, or consistency friction with no behavioral or safety defect.
-- `pre-existing`: a real defect already present outside the change's diff; report it separately without modifying unrelated code.
+**Review findings** (by consequence): `important` (defect, regression, safety/permission risk, broken contract, or missing check affecting correctness, acceptance, or operations), `nit` (low-consequence clarity/naming/consistency friction), `pre-existing` (real defect outside the diff; report separately without unrelated edits).
 
 ```markdown
-- [<important|nit|pre-existing>] `<file:line>` — Failure scenario: <what breaks and for whom>. Evidence: <primary source or command output>. Suggested fix: <smallest change>.
+- [<important|nit|pre-existing>] `<file:line>` — Failure scenario: <what breaks and for whom>. Evidence: <source or command>. Suggested fix: <smallest change>.
 ```
 
 ## Pre-submit & post-run check
 
-- Review the brief against this checklist and run `gongyu ledger assign` before launching the worker. Apply notes from `assign` or `open` and verify each check before `assess`.
-- After launching a long-running worker on a harness with a cancellable timer, you may optionally arm a 5–8 minute check-in watchdog so silent stalls or prompts are caught with `hc read` and surfaced to the human; keep coverage active across `progress:` heartbeats and unrelated worker messages (re-arming if needed), and cancel only when the matching attempt reports done or blocked.
-- On completion, calibrate finding severity by actual consequence before reporting. Read back the result file in full, run `git status --porcelain` in the worker's checkout to verify clean read-only state or exact writer scope compliance (`--scope-clean true|false`), confirm the displayed thinking effort matches the assigned effort for Kimi workers (Kimi effort records the expected config setting and does not change argv), record the outcome with `gongyu ledger assess`, and post a brief stage update to the human before starting the next wave.
+- Review the brief against this checklist and run `gongyu ledger assign` before launch. Apply notes from `assign` or `open` and verify each check before `assess`.
+- On long-running workers (harnesses with a cancellable timer), optionally arm a 5–8 minute check-in watchdog to catch stalls with `hc read`; keep it active across `progress:` heartbeats and unrelated messages, cancelling only on matching `done` or `blocked`.
+- On completion, read back the result file in full, calibrate finding severity by consequence, run `git status --porcelain` in the worker checkout (`--scope-clean true|false`), and for Kimi workers confirm the displayed thinking effort matches the assigned effort (Kimi effort records the expected config setting and does not change argv).
+- Record the outcome with `gongyu ledger assess` and post a brief stage update to the human before starting the next wave.

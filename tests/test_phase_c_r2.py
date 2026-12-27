@@ -202,10 +202,12 @@ class PhaseCContinuationTests(HostCase):
 class PhaseCViewModesTests(HostCase):
     permission_harnesses = ("codex",)
     def setUp(self):
+        import sys
         import tempfile
-        old = tempfile.tempdir
-        tempfile.tempdir = '/private/tmp'
-        self.addCleanup(setattr, tempfile, 'tempdir', old)
+        if sys.platform == 'darwin':
+            old = tempfile.tempdir
+            tempfile.tempdir = '/private/tmp'
+            self.addCleanup(setattr, tempfile, 'tempdir', old)
         super().setUp()
 
     def test_changed_views_at_80_columns(self):

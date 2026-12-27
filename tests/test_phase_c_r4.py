@@ -61,7 +61,8 @@ class PhaseCFixTests(HostCase):
                         self.assertIn('Suggested command: ' + suggestion, output.splitlines())
                     self.assertTrue(all(len(line) <= 80 for line in output.splitlines()
                                         if command not in line and not any(s in line for s in suggestions)
-                                        and str(self.home) not in line and not line.startswith('Next: ')), output)
+                                        and str(self.home) not in line and self.home.as_posix() not in line
+                                        and not line.startswith('Next: ')), output)
                     if flags:
                         for action in doctor['actions']:
                             self.assertIn(action['path'], output.splitlines())
@@ -105,7 +106,8 @@ class PhaseCFixTests(HostCase):
                             self.assertIn(path, output.splitlines())
                     self.assertTrue(all(len(line) <= 80 for line in output.splitlines()
                                         if not any(path in line for path in paths)
-                                        and str(self.home) not in line and not line.startswith('Next: ')), output)
+                                        and str(self.home) not in line and self.home.as_posix() not in line
+                                        and not line.startswith('Next: ')), output)
         for mode in ('plain', 'color', 'no-rich'):
             output = self.tty(['show'], mode)
             self.assertNotRegex(output, r'(?m)^\s*Category:\s*$')

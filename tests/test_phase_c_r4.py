@@ -68,6 +68,25 @@ class PhaseCFixTests(HostCase):
                     opened = self.tty(['ledger', 'open', '-v'], mode)
                     self.assertIn(worktree, opened.splitlines())
 
+    def test_doctor_verbose_preserves_derived_ledger_path(self):
+        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+                  '--task-id', 'task', '--attempt-id', 'attempt', '--effort', 'default', '--trust-level', 'trusted')
+        ledger_path = str(self.home / '.agents/local/ledger.db')
+        self.assertTrue((self.home / '.agents/local/ledger.db').is_file())
+        report = self.call('doctor', '--harnesses', 'codex', '--runtime', 'none', '-v')
+        paths = [str(self.home), ledger_path, report['overlay']['path']]
+        paths.extend(action['path'] for action in report['actions'])
+        paths.extend(info['path'] for info in report['clis'].values() if info['path'])
+        for mode in ('plain', 'color', 'no-rich'):
+            with self.subTest(mode=mode):
+                output = self.tty(['doctor', '--harnesses', 'codex', '--runtime', 'none', '-v'], mode)
+                lines = output.splitlines()
+                self.assertEqual(sum(ledger_path in line for line in lines), 1, output)
+                for line in lines:
+                    if line.startswith(('Next: ', 'Launch: ', 'Suggested command: ')) or any(path in line for path in paths):
+                        continue
+                    self.assertLessEqual(len(line), 80, line)
+
     def test_action_paths_and_catalog_categories(self):
         self.put('.agents/local/tech-lead.md', OVERLAY)
         installed = self.call('apply', '--harnesses', 'codex', '--runtime', 'none')

@@ -379,6 +379,8 @@ def doctor(view, args, report):
     ready = sum(report["clis"][name]["installed"] for name in selected)
     counts = Counter(a["status"] for a in report["actions"])
     database = display_path(Path(overlay["path"]).with_name("ledger.db"), args)
+    if view.stream.isatty():
+        view.paths.add(printable(database))
     history = f"{health}  {database}"
     if invalid_ledger:
         history += " | " + ledger_error

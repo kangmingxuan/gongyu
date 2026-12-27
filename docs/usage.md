@@ -96,7 +96,7 @@ For Herdr GUI worker templates, `programs.json`, optional shell shortcuts (`cltl
 
 ### Human output conventions
 
-Interactive catalog and matrix tables use labeled records when they do not fit. Color adds emphasis but does not change the meaning. Acceptance records show the evidence reference, actor, and time. Use `ledger open -v` for full attempt IDs and `config show -v` for launch guards and other harness details. Redirected output and `--raw` retain their existing formats. JSON reports include the complete structured data.
+Interactive catalog and matrix tables use labeled records when they do not fit. Color adds emphasis but does not change the meaning. Commands remain on one line so you can copy them. Follow-up commands preserve the home options available to the current command. Acceptance records show the evidence reference, actor, and time. Use `ledger open -v` for full attempt IDs and `config show -v` for launch guards and other harness details. Redirected output and `--raw` retain their existing formats. JSON reports include the complete structured data.
 
 ### Recover a damaged ledger
 
@@ -287,7 +287,7 @@ gongyu ledger matrix --capability browser --capability image-input
 
 ### Remove an Agent
 
-Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for unassessed attempts. Add `--dry-run` to preview the selected records and blockers without writing. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has unassessed attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Removing the last agent for a harness and model also deletes that model's note. Keep the archive path from the receipt.
+Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for unassessed attempts. Add `--dry-run` to preview the selected records and blockers without writing. The preview is a point-in-time read. Other writers can change the ledger before removal. Repeat the preview if the ledger changes. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has unassessed attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Removing the last agent for a harness and model also deletes that model's note. Keep the archive path from the receipt.
 
 ```sh
 gongyu ledger remove-agent --harness codex --route default --model "<model>" --effort default \

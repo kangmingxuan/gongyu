@@ -708,7 +708,7 @@ assert 'rich' not in sys.modules
                     if flags:
                         self.assertIn("end", text)
                     for line in text.splitlines():
-                        if line != attempt:
+                        if line != attempt and not line.startswith("Next: "):
                             self.assertLessEqual(len(line) + line.count("\u4e2d"), 80, line)
 
     def test_log_preserves_long_target_tokens(self):

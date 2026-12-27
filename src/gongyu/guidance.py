@@ -120,7 +120,9 @@ def ledger_next(args, report):
     if command == "acceptance_record":
         return follow(args, "ledger acceptance list --harness " + args.harness)
     if command == "acceptance_list":
-        return follow(args, "doctor --probe-versions")
+        # Ledger commands do not know any custom harness homes. Keep the next
+        # step within the home that was explicitly selected for this view.
+        return follow(args, "ledger open")
     if command == "role":
         return follow(args, "ledger role list" if args.catalog_command == "role_add" else "ledger matrix")
     if command == "note":

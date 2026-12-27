@@ -90,6 +90,8 @@ class Display:
         value = printable(value)
         if self.stream.isatty() and not value.startswith("Next: "):
             width = shutil.get_terminal_size((80, 24)).columns
+            if any(east_asian_width(c) in ("F", "W") for c in value):
+                width = max(1, width // 2)
             indent = value[:len(value) - len(value.lstrip())]
             for line in wrap(value, width=width, break_long_words=False, break_on_hyphens=False,
                              subsequent_indent=indent, replace_whitespace=False, drop_whitespace=True) or [""]:
@@ -99,6 +101,18 @@ class Display:
 
     def next(self, value):
         self.line("Next: " + value, "bold cyan")
+
+    def field(self, label, value):
+        """Keep an identifier or path intact, including any embedded spaces."""
+        value = printable(value)
+        width = shutil.get_terminal_size((80, 24)).columns
+        combined = label + value
+        cells = len(combined) + sum(east_asian_width(c) in ("F", "W") for c in combined)
+        if self.stream.isatty() and cells > width:
+            self.line(label.rstrip())
+            self.show(self.text(value), line=True)
+        else:
+            self.show(self.text(combined), line=True)
 
     def table(self, headers, rows, *, rounded=False, fixed=None, padding=1):
         if self.console:
@@ -118,17 +132,36 @@ class Display:
 
         lines = [[printable(v) for v in row] for row in ([headers] if headers else []) + rows]
         widths = [max(len(v) for v in column) for column in zip(*lines)]
+        wide = [max(sum(east_asian_width(c) in ("F", "W") for c in value) for value in column)
+                for column in zip(*lines)]
+        if self.stream.isatty() and sum(widths) + sum(wide) + 2 * (len(widths) - 1) > shutil.get_terminal_size((80, 24)).columns:
+            width = shutil.get_terminal_size((80, 24)).columns
+            stacked = []
+            for row in rows:
+                for index, value in enumerate(row):
+                    label = (headers[index] + ": ") if headers else ("  " if index else "")
+                    value = label + printable(value)
+                    target = max(1, width // 2) if any(east_asian_width(c) in ("F", "W") for c in value) else width
+                    stacked.extend(wrap(value, width=target, break_long_words=False,
+                                        break_on_hyphens=False) or [label.rstrip()])
+            return "\n".join(stacked)
         return "\n".join("  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in lines)
 
     def records(self, headers, rows, *, wrap_column):
         if self.stream.isatty():
             width = shutil.get_terminal_size((80, 24)).columns
-            widths = [max(len(printable(name)), *(len(printable(row[i])) for row in rows))
-                      for i, name in enumerate(headers)]
+            def cells(value):
+                value = printable(value)
+                return len(value) + sum(east_asian_width(c) in ("F", "W") for c in value)
+            widths = [max(cells(name), *(cells(row[i]) for row in rows)) for i, name in enumerate(headers)]
             if sum(widths) + 3 * len(headers) + 1 > width:
                 for row in rows:
                     for name, value in zip(headers, row):
-                        self.line(f"  {name}: {value}")
+                        if name in ("ID", "Harness", "Route", "Model", "Effort", "Mode", "Permission mode",
+                                    "Asset", "Evidence", "Actor", "Time"):
+                            self.field(f"  {name}: ", value)
+                        else:
+                            self.line(f"  {name}: {value}")
                     self.line("")
                 return
         if not self.console:
@@ -584,11 +617,14 @@ def history(view, args, report):
             view.line(text)
         else:
             view.line(f"  {label}:")
-            view.line(value)
+            view.show(view.text(value), line=True)
 
     home = custom_home(args)
     if home is not None:
-        prose(f"Home  {home}")
+        if view.stream.isatty():
+            view.field("Home  ", home)
+        else:
+            prose(f"Home  {home}")
     events = report["assignments"] + report["assessments"] + report["decisions"] + report["transitions"]
     if not events:
         view.line("No matching events.")
@@ -648,26 +684,32 @@ def history(view, args, report):
             prose("  Reason: " + reason)
         if row.get("lesson"):
             prose("  Lesson: " + row["lesson"])
-    prose("Next: " + report["next"], "bold cyan")
+    view.next(report["next"])
 
 
 def receipt(view, args, report):
     if args.ledger_command == "assign":
         row = report["assignment"]
-        view.line(f"Assignment {row['attempt_id']} | task {row['task_id']}", "bold green")
+        heading = f"Assignment {row['attempt_id']} | task {row['task_id']}"
+        if view.stream.isatty() and len(heading) > shutil.get_terminal_size((80, 24)).columns:
+            view.line("Assignment", "bold green")
+            view.field("  Attempt: ", row["attempt_id"])
+            view.field("  Task: ", row["task_id"])
+        else:
+            view.line(heading, "bold green")
         view.line(f"  {row['role']} | {binding(row)} | {row['mode']} | {row['trust_level']}")
         note_lines(view, report["notes"], indent="  ")
     elif args.ledger_command == "assess":
         view.line(f"Assessment {report['assessment_id']} | state: {report['state']} (matrix.md updated)", "bold green")
         if view.stream.isatty():
-            view.line(f"  Attempt: {report['attempt_id']}")
+            view.field("  Attempt: ", report["attempt_id"])
     else:
         action = report["action"]
         view.line(f"Decision {report['decision_id']} | action: {action} (matrix.md updated)", "bold green")
         if view.stream.isatty():
             view.line(f"  Actor: {report['actor']}")
             if report['target'] is not None:
-                view.line(f"  Target: {report['target']}")
+                view.field("  Target: ", report['target'])
             if report['expires_at'] is not None:
                 view.line(f"  Expires: {report['expires_at']}")
         if action == "revoke":
@@ -817,7 +859,7 @@ def render(args, report, stream):
         return
     home = custom_home(args)
     if home is not None:
-        view.line(f"Home  {home}")
+        view.field("Home  ", home)
     if args.command == "doctor":
         doctor(view, args, report)
     elif args.command in ("apply", "uninstall"):
@@ -861,11 +903,39 @@ def render(args, report, stream):
             view.line("No acceptance records.")
     elif args.ledger_command == "remove-agent":
         if report.get("dry_run"):
-            view.line("Removal preview: " + binding(report["agent"]))
-            view.line("Archive directory: " + report["archive_directory"])
-            view.line("Matrix to rebuild: " + report["matrix"])
-            for name in ("bindings", "events", "details", "worker_notes"):
-                view.line(name + ": " + repr(report[name]))
+            view.line("Removal preview")
+            for key in ("harness", "route", "model", "effort"):
+                view.field(f"  {key.capitalize()}: ", report["agent"][key])
+            view.field("Archive directory: ", report["archive_directory"])
+            view.field("Matrix to rebuild: ", report["matrix"])
+            view.line(f"Bindings: {len(report['bindings'])}")
+            for row in report["bindings"]:
+                view.line(f"  Binding #{row['id']} | role: {row['role']} | state: {row['state']}")
+            labels = {"assignments": "Assignments", "assessments": "Assessments",
+                      "transitions": "Transitions", "decisions": "Decisions",
+                      "decision_evidence": "Decision evidence"}
+            for name, label in labels.items():
+                rows = report["details"][name]
+                view.line(f"{label}: {len(rows)}")
+                for row in rows:
+                    if name == "decision_evidence":
+                        view.line(f"  Decision #{row['decision_id']} | assessment #{row['assessment_id']} | order {row['ord']}")
+                    else:
+                        view.line(f"  Event #{row['event_id']}")
+                        if "attempt_id" in row and row["attempt_id"]:
+                            view.field("    Attempt: ", row["attempt_id"])
+                        if name == "assignments":
+                            view.field("    Task: ", row["task_id"])
+                        elif name == "assessments":
+                            view.line(f"    Outcome: {row['outcome']}")
+                        elif name == "decisions":
+                            view.line(f"    Action: {row['action']}")
+                        elif name == "transitions":
+                            view.line(f"    State: {row['from_state']} -> {row['to_state']} | cause #{row['cause']}")
+            view.line(f"Worker notes: {len(report['worker_notes'])}")
+            for row in report["worker_notes"]:
+                view.field("  Harness: ", row["harness"])
+                view.field("  Model: ", row["model"])
         else:
             view.line("Removed agent: " + binding(report["agent"]), "bold green")
             view.line("Verified archive: " + report["archive"])
@@ -880,8 +950,6 @@ def render(args, report, stream):
             view.line("Warning: " + warning, "bold yellow")
     step = report["next"]
     if stream.isatty() and args.command == "config" and args.config_command == "show":
-        step = ""
-    if stream.isatty() and args.command == "ledger" and args.ledger_command == "acceptance_list":
         step = ""
     if stream.isatty() and args.command == "ledger":
         from .guidance import follow

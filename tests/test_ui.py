@@ -574,7 +574,7 @@ assert 'rich' not in sys.modules
     def test_selected_probe_results_and_ledger_health(self):
         self.which.side_effect = lambda name: name if name in ("codex", "claude") else None
 
-        def timeout(name):
+        def timeout(name, **kwargs):
             raise harnesses.VersionProbeError("probe timeout on " + name)
 
         with patch.object(harnesses, "probe_version", side_effect=timeout):

@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import sqlite3
+import tempfile
 import unittest
 from contextlib import closing, contextmanager, redirect_stdout
 from datetime import datetime, timedelta, timezone
@@ -11,13 +12,16 @@ from subprocess import DEVNULL, CompletedProcess, TimeoutExpired
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tests import HostCase, OVERLAY, seed_permissions
-from gongyu import ledger, permissions, ui
+from tests import FORBIDDEN_POLICY, HostCase, OVERLAY, seed_permissions
+from gongyu import harnesses, ledger, paths, permissions, ui
 from gongyu.cli import main
 from gongyu.guidance import quote
 
 
-REAL_CODEX = shutil.which("codex")
+REAL_CODEX = harnesses.resolve_executable("codex")
+REAL_WHICH = shutil.which
+REAL_EXECUTABLE = harnesses.resolve_executable
+REAL_VERSION_PROBE = harnesses.probe_version
 REAL_POLICY_CHECK = permissions.run_policy_check
 
 
@@ -104,16 +108,22 @@ class PermissionDoctorTests(HostCase):
     def test_codex_checks_both_command_vectors_with_resolved_executable(self):
         self.install_codex()
         resolved = str(self.root / "tools with spaces/codex.exe")
-        self.which.side_effect = lambda name: resolved if name == "codex" else None
+        self.executable.side_effect = None
+        self.executable.return_value = resolved
         configured = self.root / "owner Codex config"
         seed_permissions(configured, "codex")
+        directory = configured / "rules"
+        for name in ("00-first.rules", "z-last.rules", "ignored.RULES"):
+            (directory / name).write_text("# fixture\n", encoding="utf-8")
+        (directory / "ignored-directory.rules").mkdir()
         flags = ("--codex-home", configured)
         self.call("apply", *flags)
         self.policy_check.assert_not_called()
         ready = self.call("doctor", "--strict", *flags)
         self.assertTrue(ready["summary"]["converged"])
         self.assertEqual(ready["permissions"]["issues"], [])
-        prefix = [resolved, "execpolicy", "check", "--rules", str(configured / "rules/default.rules")]
+        files = [str(directory / name) for name in ("00-first.rules", "default.rules", "z-last.rules")]
+        prefix = [resolved, "execpolicy", "check", *(arg for file in files for arg in ("--rules", file)), "--"]
         self.assertEqual([entry.args[0] for entry in self.policy_check.call_args_list],
                          [prefix + ["hc", "exec", "x"], prefix + ["hc", "send", "--force", "x", "y"]])
         for entry in self.policy_check.call_args_list:
@@ -121,18 +131,17 @@ class PermissionDoctorTests(HostCase):
             self.assertEqual(options["stdin"], DEVNULL)
             self.assertTrue(options["capture_output"])
             self.assertFalse(options["shell"])
-            self.assertGreater(options["timeout"], 0)
-            self.assertLessEqual(options["timeout"], 5)
+            self.assertEqual(options["timeout"], harnesses.VERSION_TIMEOUT)
         scratch = Path(self.policy_check.call_args.kwargs["env"]["CODEX_HOME"])
         self.assertNotEqual(scratch, configured)
         self.assertFalse(scratch.exists())
 
     def test_codex_allow_or_no_match_prints_only_the_missing_deny(self):
         self.install_codex()
-        for output in (b'{"decision":"allow"}', b'{"matchedRules":[]}'):
+        for output in (FORBIDDEN_POLICY.replace(b'"forbidden"', b'"allow"'), b'{"matchedRules":[]}'):
             with self.subTest(output=output):
                 self.policy_check.side_effect = [
-                    CompletedProcess([], 0, b'{"decision":"forbidden"}', b""),
+                    CompletedProcess([], 0, FORBIDDEN_POLICY, b""),
                     CompletedProcess([], 0, output, b""),
                 ]
                 blocked = self.call("doctor", "--strict", code=1)
@@ -140,6 +149,25 @@ class PermissionDoctorTests(HostCase):
                 issue, = blocked["permissions"]["issues"]
                 self.assertEqual(issue["code"], "missing_deny")
                 self.assertEqual(issue["snippet"], permissions.deny_snippet("codex", ("hc send --force",)))
+
+    def test_codex_forbidden_sample_without_sufficient_prefix_stops_first_probe(self):
+        self.install_codex()
+        for matches in (
+            [],
+            [{"prefixRuleMatch": {"matchedPrefix": ["hc", "exec", "x"], "decision": "forbidden"}}],
+            [{"prefixRuleMatch": {"matchedPrefix": ["hc", "exec"], "decision": "allow"}}],
+            [{"prefixRuleMatch": {"matchedPrefix": [], "decision": "forbidden"}}],
+        ):
+            with self.subTest(matches=matches):
+                self.policy_check.reset_mock()
+                output = json.dumps({"decision": "forbidden", "matchedRules": matches}).encode()
+                self.policy_check.return_value = CompletedProcess([], 0, output, b"")
+                report = self.call("doctor", "--strict", code=1)
+                issue, = report["permissions"]["issues"]
+                self.assertEqual(issue["code"], "missing_deny")
+                self.assertEqual(issue["snippet"], permissions.deny_snippet("codex", ("hc exec",)))
+                self.assertNotIn("primary_launch_command", report)
+                self.policy_check.assert_called_once()
 
     def test_codex_parse_error_reports_diagnostic_and_location_without_excerpt(self):
         self.install_codex()
@@ -161,6 +189,24 @@ class PermissionDoctorTests(HostCase):
         self.assertIn("line 3, column 21", stream.getvalue())
         self.assertIn("Reference form for ", stream.getvalue())
 
+    def test_codex_diagnostic_omits_token_rule_values_and_traceback(self):
+        self.install_codex()
+        file = self.put(".codex/rules/sibling.rules", "# fixture")
+        token = "token=fixture-private-value"
+        stderr = (f"Error: failed to parse policy at {file}\n\nCaused by:\n"
+                  f"    starlark error: Traceback (most recent call last):\n"
+                  f"      * {file}:4, in <module>\n"
+                  f"    error: invalid decision: {token} fixture-private-arg\n"
+                  f"     --> {file}:4:5\n").encode()
+        self.policy_check.return_value = CompletedProcess([], 1, b"", stderr)
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.policy_check.assert_called_once()
+        self.assertEqual(issue["code"], "unsupported")
+        self.assertEqual(issue["path"], str(file))
+        self.assertIn("line 4, column 5: invalid rule decision", issue["message"])
+        for value in ("fixture-private-value", "fixture-private-arg", "Traceback"):
+            self.assertNotIn(value, issue["message"])
+
     def test_codex_missing_executable_is_unverifiable(self):
         self.install_codex()
         self.which.side_effect = lambda name: None
@@ -169,9 +215,43 @@ class PermissionDoctorTests(HostCase):
         self.assertIn("PATH", issue["message"])
         self.policy_check.assert_not_called()
 
+    def test_doctor_does_not_execute_cwd_or_relative_path_codex(self):
+        self.install_codex()
+        checkout = self.root / "checkout"
+        trusted = self.root / "absolute-bin"
+        name = "codex.exe" if os.name == "nt" else "codex"
+        for directory in (checkout, checkout / "bin", trusted):
+            directory.mkdir()
+            (directory / name).touch()
+            (directory / name).chmod(0o755)
+        previous = os.getcwd()
+        try:
+            os.chdir(checkout)
+            with (patch("shutil.which", REAL_WHICH),
+                  patch.object(harnesses, "resolve_executable", REAL_EXECUTABLE),
+                  patch.dict(os.environ, PATH=os.pathsep.join(("", ".", "bin")), PATHEXT=".EXE;.CMD")):
+                issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+                self.assertEqual(issue["code"], "unverifiable")
+                self.policy_check.assert_not_called()
+                os.environ["PATH"] += os.pathsep + str(trusted)
+                self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+            self.assertEqual([os.path.normcase(entry.args[0][0]) for entry in self.policy_check.call_args_list],
+                             [os.path.normcase(trusted / name)] * 2)
+        finally:
+            os.chdir(previous)
+
+    def test_codex_nonabsolute_resolver_result_is_unverifiable(self):
+        self.install_codex()
+        self.executable.side_effect = None
+        self.executable.return_value = "./codex"
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(issue["code"], "unverifiable")
+        self.policy_check.assert_not_called()
+
     def test_windows_codex_batch_file_cannot_run_the_shell_free_check(self):
         with (patch.object(permissions.os, "name", "nt"),
-              patch.object(permissions, "rule_signature"),
+              patch.object(permissions, "codex_rules_snapshot"),
+              patch.object(permissions.os.path, "isabs", return_value=True),
               self.assertRaisesRegex(permissions.RuleCheckError, "native Codex executable") as failure):
             permissions.codex_rules("fixture.rules", "codex.cmd")
         self.assertEqual(failure.exception.code, "unverifiable")
@@ -180,7 +260,7 @@ class PermissionDoctorTests(HostCase):
     def test_codex_checker_failures_are_unverifiable_with_recovery_guidance(self):
         self.install_codex()
         for outcome, detail in (
-            (TimeoutExpired("codex", 3), "timed out"),
+            (TimeoutExpired("codex", 5), "timed out after 5 seconds"),
             (OSError("executable missing"), "Could not start"),
             (CompletedProcess([], 0, b"not JSON", b""), "invalid JSON"),
             (CompletedProcess([], 0, b"[]", b""), "invalid JSON"),
@@ -189,25 +269,70 @@ class PermissionDoctorTests(HostCase):
             (CompletedProcess([], 2, b"", b"error: unexpected argument '--rules' found"), "Update Codex"),
         ):
             with self.subTest(detail=detail):
-                self.policy_check.side_effect = [outcome, outcome]
+                self.policy_check.reset_mock()
+                self.policy_check.side_effect = [outcome]
                 report = self.call("doctor", "--strict", code=1)
                 issue, = report["permissions"]["issues"]
                 self.assertEqual(issue["code"], "unverifiable")
                 self.assertIn(detail, issue["message"])
                 self.assertNotIn("primary_launch_command", report)
+                self.policy_check.assert_called_once()
 
-    def test_changing_codex_rules_are_unverifiable(self):
+    def test_changing_codex_rules_or_directory_membership_are_unverifiable(self):
         self.install_codex()
-        rules = self.home / ".codex/rules/default.rules"
+        sibling = self.put(".codex/rules/sibling.rules", "# fixture")
+        for file in (sibling, sibling.with_name("new.rules")):
+            with self.subTest(file=file.name):
+                def probe(*args, **options):
+                    with file.open("ab") as stream:
+                        stream.write(b"# edited during check\n")
+                    return self.policy_check.return_value
 
-        def probe(*args, **options):
-            rules.write_bytes(rules.read_bytes() + b"# edited during check\n")
-            return self.policy_check.return_value
+                self.policy_check.side_effect = probe
+                issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+                self.assertEqual(issue["code"], "unverifiable")
+                self.assertIn("changed during", issue["message"])
 
-        self.policy_check.side_effect = probe
+    def test_symlinked_codex_default_file_is_ineligible(self):
+        if not paths.can_create_symlinks():
+            self.skipTest("requires file symlink support")
+        self.install_codex()
+        default = self.home / ".codex/rules/default.rules"
+        target = self.put(".codex/outside.rules", default.read_bytes())
+        default.unlink()
+        default.symlink_to(target)
         issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
-        self.assertEqual(issue["code"], "unverifiable")
-        self.assertIn("changed during", issue["message"])
+        self.assertEqual(issue["code"], "missing_file")
+        self.assertIn("non-symlink", issue["message"])
+        self.policy_check.assert_not_called()
+
+    def test_wrong_case_codex_default_file_is_ineligible(self):
+        self.install_codex()
+        default = self.home / ".codex/rules/default.rules"
+        data = default.read_bytes()
+        default.unlink()
+        default.with_suffix(".RULES").write_bytes(data)
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(issue["code"], "missing_file")
+        self.assertIn("exact lowercase name", issue["message"])
+        self.policy_check.assert_not_called()
+
+    def test_codex_probe_temp_root_cannot_land_inside_effective_home(self):
+        self.install_codex()
+        scratch = self.home / ".codex/tmp"
+        scratch.mkdir()
+        before = scratch.stat().st_mtime_ns
+        for cached in (str(scratch), None):
+            with (self.subTest(cached=cached), patch.object(tempfile, "tempdir", cached),
+                  patch.dict(os.environ, TMPDIR=str(scratch))):
+                report = self.call("doctor", "--strict", "--probe-versions", code=1)
+                issue, = report["permissions"]["issues"]
+                self.assertEqual(issue["code"], "unverifiable")
+                self.assertIn("outside", issue["message"])
+                self.assertIn("outside", report["clis"]["codex"]["version_error"])
+                self.assertEqual(scratch.stat().st_mtime_ns, before)
+        self.policy_check.assert_not_called()
+        self.version_probe.assert_not_called()
 
     @unittest.skipUnless(REAL_CODEX, "requires Codex CLI on PATH")
     def test_real_codex_policy_checker_is_read_only_and_blocks_regressions(self):
@@ -228,7 +353,8 @@ class PermissionDoctorTests(HostCase):
         home = str(self.home)
         env = dict(HOME=home, USERPROFILE=home, CODEX_HOME=str(codex_home),
                    XDG_CONFIG_HOME=home, XDG_CACHE_HOME=home, XDG_DATA_HOME=home, XDG_STATE_HOME=home)
-        with patch.object(permissions, "run_policy_check", REAL_POLICY_CHECK), patch.dict(os.environ, env):
+        with (patch.object(permissions, "run_policy_check", REAL_POLICY_CHECK),
+              patch.object(harnesses, "probe_version", REAL_VERSION_PROBE), patch.dict(os.environ, env)):
             for label, content, expected in (
                 ("reference baseline", baseline, ()),
                 ("tab between tokens", baseline + b'prefix_rule(["git"],\tdecision="allow")\n', ("unsupported",)),
@@ -259,6 +385,23 @@ class PermissionDoctorTests(HostCase):
                         self.assertEqual(issues, [])
                     self.assertEqual(rules.read_bytes(), content)
                     self.assertEqual(sorted(p.relative_to(codex_home) for p in codex_home.rglob("*")), before)
+            sibling = rules.with_name("sibling.rules")
+            rules.write_bytes(baseline)
+            sibling.write_text("prefix_rule(", encoding="utf-8")
+            issue, = self.call("doctor", "--strict", *flags, code=1)["permissions"]["issues"]
+            self.assertEqual(issue["code"], "unsupported")
+            self.assertEqual(issue["path"], str(sibling))
+            sibling.write_text('prefix_rule(["hc"], "allow")\n', encoding="utf-8")
+
+            def snapshot():
+                return {path: (path.stat().st_mtime_ns, path.read_bytes() if path.is_file() else None)
+                        for path in (codex_home, *codex_home.rglob("*"))}
+
+            before = snapshot()
+            ready = self.call("doctor", "--strict", "--probe-versions", *flags)
+            self.assertTrue(ready["summary"]["converged"])
+            self.assertIsNotNone(ready["clis"]["codex"]["version"])
+            self.assertEqual(snapshot(), before)
 
     def test_claude_bare_rules_individually_block_until_repaired(self):
         self.which.side_effect = lambda name: name if name == "claude" else None

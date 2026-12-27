@@ -360,7 +360,7 @@ class DoctorTests(HostCase):
         self.which.side_effect = lambda name: name if name in ("codex", "kimi", *herdr.TOOLS) else None
         versions = {"codex": "0.177.4", "kimi": harnesses.VersionProbeError("unrecognized version output")}
 
-        def probe_version(name):
+        def probe_version(name, **kwargs):
             version = versions[name]
             if isinstance(version, Exception):
                 raise version

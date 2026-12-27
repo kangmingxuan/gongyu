@@ -15,7 +15,7 @@ import venv
 import zipfile
 from pathlib import Path
 
-from tests import OVERLAY, ROOT, seed_permissions
+from tests import FORBIDDEN_POLICY, OVERLAY, ROOT, seed_permissions
 from gongyu import __version__
 from gongyu.assets import CATALOG
 
@@ -86,11 +86,11 @@ class WheelTests(unittest.TestCase):
                 # A native fixture launcher avoids cmd.exe. Python runs the execpolicy
                 # fixture in the subprocess working directory.
                 shutil.copyfile(python, bindir / "codex.exe")
-                (work / "execpolicy").write_text('print(\'{"decision":"forbidden"}\')\n', encoding="utf-8")
+                (work / "execpolicy").write_text(f"print({FORBIDDEN_POLICY.decode('ascii')!r})\n", encoding="utf-8")
             else:
                 stub = tools / "codex"
                 stub.write_bytes(b"#!/bin/sh\n"
-                                 b'if [ "$1" = execpolicy ]; then echo \'{"decision":"forbidden"}\';\n'
+                                 b'if [ "$1" = execpolicy ]; then echo \'' + FORBIDDEN_POLICY + b"';\n"
                                  b"else echo codex-cli 0.177.4; fi\n")
                 stub.chmod(0o755)
             home = work / "owner"

@@ -3,31 +3,33 @@
 import json
 import os
 import re
+import stat
+import tempfile
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from subprocess import DEVNULL, TimeoutExpired, run as run_policy_check
-from tempfile import TemporaryDirectory
 
-from . import paths
+from . import harnesses, paths
 from .guidance import quote
-from .ledger import redact
 
 
 DENIES = ("hc exec", "hc send --force")
 REVIEWER_BASELINE = 'approvals_reviewer = "user"'
 CODEX_PROBES = (("hc", "exec", "x"), ("hc", "send", "--force", "x", "y"))
-CODEX_TIMEOUT = 3
 USAGE_ERROR = re.compile(
     r"""^error: (?:unrecognized subcommand ['"](?:execpolicy|check)['"]|unexpected argument ['"]--rules['"])""",
     re.IGNORECASE,
 )
-ERROR_LOCATION = re.compile(r"^--> .+:(\d+):(\d+)$")
+ERROR_LOCATION = re.compile(r"^--> (.+):([0-9]{1,9}):([0-9]{1,9})$")
 
 
 class RuleCheckError(ValueError):
-    def __init__(self, code, message, *, line=None):
+    def __init__(self, code, message, *, path=None, line=None):
         super().__init__(message)
         self.code = code
+        self.path = path
         self.line = line
 
 
@@ -116,22 +118,36 @@ def codex_config(text):
     return Check(automated=automated)
 
 
-def codex_failure(stderr, status):
+def codex_failure(stderr, status, files):
     lines = [line.strip() for line in stderr.decode("utf-8", errors="replace").splitlines()]
     if any(USAGE_ERROR.match(line) for line in lines):
         return RuleCheckError("unverifiable", "Update Codex on PATH to a version that supports execpolicy check --rules.")
-    headline = next((line for line in lines if line.lower().startswith("error:")), "")
-    # Rust CLI errors put the native diagnostic after the file-loading summary.
-    if headline.lower().startswith("error: failed to parse policy") and "Caused by:" in lines:
-        causes = lines[lines.index("Caused by:") + 1:]
-        headline = next((line for line in causes if line and not line.startswith(("-->", "|"))), headline)
-    detail = redact(headline)[:256] if headline else f"exit status {status}"
-    location = next((match for line in lines if (match := ERROR_LOCATION.fullmatch(line))), None)
-    line_number = int(location[1]) if location else None
+    files_by_name = {str(path): path for path in files}
+    location = next((match for line in lines if (match := ERROR_LOCATION.fullmatch(line))
+                     and match[1] in files_by_name), None)
+    file = files_by_name.get(location[1]) if location else None
+    line_number = int(location[2]) if location else None
+    detail = f"checker exit status {status}"
+    # Report only known categories. Codex diagnostics can contain rule values
+    # and command examples, both on source excerpt lines and in the error text.
+    for line in lines:
+        text = line.lower()
+        if text.startswith(("error: failed to parse policy at ", "error: failed to read policy at ")):
+            file = file or files_by_name.get(line.partition(" at ")[2])
+            detail = "policy parse error" if "failed to parse" in text else "could not read a policy file"
+        elif text.startswith(("starlark error: error: parse error: tabs are not allowed",
+                              "error: parse error: tabs are not allowed")):
+            detail = "tabs are not allowed"
+        elif text.startswith("error: invalid decision:"):
+            detail = "invalid rule decision"
+        elif text.startswith("expected example to not match rule"):
+            detail = "negative rule example matched"
+        elif text.startswith("expected example to match rule"):
+            detail = "positive rule example did not match"
     if location:
-        detail = f"line {line_number}, column {location[2]}: {detail}"
+        detail = f"line {line_number}, column {location[3]}: {detail}"
     return RuleCheckError("unsupported", f"Codex rejected the rules file ({detail}). "
-                          "Review the error and correct the rules after owner approval.", line=line_number)
+                          "Review the error and correct the rules after owner approval.", path=file, line=line_number)
 
 
 def permission_file(path):
@@ -142,57 +158,117 @@ def permission_file(path):
     return target, stat
 
 
-def rule_signature(path):
-    target, stat = permission_file(path)
-    return target, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+def stat_signature(info):
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def codex_decision(executable, path, argv, env):
+def codex_rules_snapshot(default):
+    directory = default.parent
+    entries = []
     try:
-        result = run_policy_check([executable, "execpolicy", "check", "--rules", str(path), *argv],
+        identity = directory.resolve(strict=True), stat_signature(directory.stat())
+        with os.scandir(directory) as members:
+            for member in members:
+                path = directory / member.name
+                if path.suffix != ".rules":
+                    continue
+                info = member.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    entries.append((path, stat_signature(info)))
+    except FileNotFoundError:
+        if directory.is_dir():
+            raise RuleCheckError("unverifiable", "The rules directory changed during inspection. Retry doctor.") from None
+        raise RuleCheckError("missing_file", "Required rules/default.rules is missing.") from None
+    # Rust sorts the collected paths lexically and does not follow file symlinks.
+    entries.sort(key=lambda item: os.fsencode(item[0].name))
+    if not any(path.name == default.name for path, _ in entries):
+        raise RuleCheckError("missing_file", "Required default.rules must be a regular, non-symlink file "
+                             "with that exact lowercase name.")
+    return identity, entries
+
+
+@contextmanager
+def codex_probe_environment(home):
+    effective = home.resolve()
+    if tempfile.tempdir is not None:
+        candidates = [os.fsdecode(tempfile.tempdir)]
+    else:
+        # gettempdir() tests candidates by creating a file. Select an explicit
+        # directory so Codex home overlap is checked before any such write.
+        candidates = [os.environ.get(name) for name in ("TMPDIR", "TEMP", "TMP")]
+        if os.name == "nt":
+            candidates.extend((os.path.expanduser("~/AppData/Local/Temp"),
+                               os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Temp")))
+        else:
+            candidates.extend(("/tmp", "/var/tmp", "/usr/tmp"))
+    root = next((path for candidate in candidates if candidate and (path := Path(candidate).resolve()).is_dir()
+                 and os.access(path, os.W_OK | os.X_OK)), None)
+    if root is None or root.is_relative_to(effective):
+        raise RuleCheckError("unverifiable", "Select a writable temporary directory outside the effective Codex home "
+                             "and retry doctor.")
+    # Codex can create startup helper aliases even for read-only subcommands.
+    try:
+        directory = tempfile.TemporaryDirectory(prefix="gongyu-codex-", dir=root)
+    except OSError:
+        raise RuleCheckError("unverifiable", "Could not create the temporary Codex home. "
+                             "Select a writable temporary directory outside the effective Codex home and retry doctor.") from None
+    with directory as scratch:
+        yield dict(os.environ, CODEX_HOME=scratch)
+
+
+def codex_has_deny(executable, files, required, argv, env):
+    flags = [arg for path in files for arg in ("--rules", str(path))]
+    try:
+        result = run_policy_check([executable, "execpolicy", "check", *flags, "--", *argv],
                                   env=env, stdin=DEVNULL, capture_output=True, shell=False,
-                                  timeout=CODEX_TIMEOUT)
+                                  timeout=harnesses.VERSION_TIMEOUT)
     except TimeoutExpired:
-        raise RuleCheckError("unverifiable", "Codex execpolicy check timed out. "
+        raise RuleCheckError("unverifiable", f"Codex execpolicy check timed out after {harnesses.VERSION_TIMEOUT} seconds. "
                              "Verify that the installed Codex can check the rules file, then retry doctor.") from None
     except OSError:
         raise RuleCheckError("unverifiable", "Could not start Codex execpolicy check. "
                              "Verify that the Codex executable on PATH can run, then retry doctor.") from None
     if result.returncode:
-        raise codex_failure(result.stderr, result.returncode)
+        raise codex_failure(result.stderr, result.returncode, files)
     try:
-        return parse_settings(result.stdout).get("decision")
+        report = parse_settings(result.stdout)
     except (ValueError, RecursionError):
         raise RuleCheckError("unverifiable", "Codex execpolicy check returned invalid JSON. "
                              "Verify the installed Codex CLI and retry doctor.") from None
+    matches = report.get("matchedRules")
+    if report.get("decision") != "forbidden" or not isinstance(matches, list):
+        return False
+    for match in matches:
+        rule = match.get("prefixRuleMatch") if isinstance(match, dict) else None
+        if isinstance(rule, dict) and rule.get("decision") == "forbidden":
+            prefix = rule.get("matchedPrefix")
+            if isinstance(prefix, list) and prefix and prefix == required[:len(prefix)]:
+                return True
+    return False
 
 
 def codex_rules(path, executable):
-    before = rule_signature(path)
-    if executable is None:
-        raise RuleCheckError("unverifiable", "Install Codex with execpolicy check support and make it available on PATH.")
+    before = codex_rules_snapshot(path)
+    if executable is None or not os.path.isabs(executable):
+        raise RuleCheckError("unverifiable", "Put a Codex executable with execpolicy check support "
+                             "in an absolute directory on PATH.")
     # Windows can route batch files through cmd.exe even when shell=False.
     if os.name == "nt" and executable.lower().endswith((".bat", ".cmd")):
         raise RuleCheckError("unverifiable", "Put the native Codex executable on PATH for a shell-free policy check.")
-    missing = []
-    failures = []
-    # Codex CLI startup writes helper aliases under CODEX_HOME even for execpolicy check.
-    # Use its explicit rules-file argument to inspect the effective file without writing to the owner home.
-    with TemporaryDirectory(prefix="gongyu-policy-") as scratch:
-        env = dict(os.environ, CODEX_HOME=scratch)
-        for command, argv in zip(DENIES, CODEX_PROBES):
-            try:
-                decision = codex_decision(executable, path, argv, env)
-            except RuleCheckError as exc:
-                failures.append(exc)
-                continue
-            if decision != "forbidden":
-                missing.append(command)
-    if rule_signature(path) != before:
-        raise RuleCheckError("unverifiable", "The rules file changed during the Codex checks. Retry doctor.")
-    if failures:
-        raise failures[0]
-    return Check(missing=tuple(missing))
+    files = [file for file, _ in before[1]]
+    try:
+        with codex_probe_environment(path.parent.parent) as env:
+            for command, argv in zip(DENIES, CODEX_PROBES):
+                if not codex_has_deny(executable, files, command.split(), argv, env):
+                    return Check(missing=(command,))
+    finally:
+        try:
+            unchanged = codex_rules_snapshot(path) == before
+        except (OSError, RuleCheckError):
+            unchanged = False
+        if not unchanged:
+            raise RuleCheckError("unverifiable", "The rules files or directory changed during the Codex checks. Retry doctor.")
+    return Check()
 
 
 def deny_snippet(harness, commands):
@@ -207,8 +283,8 @@ def inspect(homes, scope, grants):
     issues, warnings, not_inspected = [], [], {}
 
     def check_file(harness, path, inspect_file, snippet):
-        def issue(code, message, **extra):
-            issues.append(dict(harness=harness, path=str(path), code=code, message=f"{harness} permissions at {path}: "
+        def issue(code, message, *, issue_path=path, **extra):
+            issues.append(dict(harness=harness, path=str(issue_path), code=code, message=f"{harness} permissions at {issue_path}: "
                                + message, **extra))
 
         try:
@@ -218,11 +294,11 @@ def inspect(homes, scope, grants):
             return
         except RuleCheckError as exc:
             details = {}
-            if exc.code == "unsupported":
+            if exc.code in ("unsupported", "missing_file"):
                 details["snippet"] = snippet
                 if exc.line is not None:
                     details["line"] = exc.line
-            issue(exc.code, str(exc), **details)
+            issue(exc.code, str(exc), issue_path=exc.path or path, **details)
             return
         except (OSError, ValueError, RuntimeError):
             # Some parser exceptions include source text. Keep user configuration out of the report.
@@ -230,6 +306,8 @@ def inspect(homes, scope, grants):
             return
         if check.missing:
             message = "Missing universal denies for " + " and ".join(check.missing) + "."
+            if harness == "codex":
+                message += " The checker needs a forbidden prefix that covers the command without the sample arguments."
             if harness == "claude":
                 message += (" Doctor recognizes only the reference spellings with a trailing space-star or :*. "
                             "A broad hc send deny also blocks worker callbacks.")
@@ -255,7 +333,8 @@ def inspect(homes, scope, grants):
             check_settings(harness, homes.home / ".claude/settings.json", claude, deny_snippet(harness, DENIES))
         elif harness == "codex":
             rules = homes.codex / "rules/default.rules"
-            check_file(harness, rules, lambda path: codex_rules(path, scope.clis["codex"]), deny_snippet(harness, DENIES))
+            check_file(harness, rules, lambda path: codex_rules(path, harnesses.resolve_executable("codex")),
+                       deny_snippet(harness, DENIES))
             check_settings(harness, homes.codex / "config.toml", codex_config, REVIEWER_BASELINE + "\n")
         elif harness == "agy":
             check_settings(harness, homes.home / ".gemini/antigravity-cli/settings.json",

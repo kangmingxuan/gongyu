@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from gongyu.cli import main
 
 OVERLAY = "## Harness Notes\n\nCheck local CLI permissions.\n"
+FORBIDDEN_POLICY = (b'{"decision":"forbidden","matchedRules":['
+                    b'{"prefixRuleMatch":{"decision":"forbidden","matchedPrefix":["hc"]}}]}')
 PERMISSION_FILES = {
     "claude": {"settings.json": '{"permissions":{"deny":["Bash(hc exec *)","Bash(hc send --force *)"]}}'},
     "agy": {"settings.json": '{"permissions":{"deny":["command(hc exec)","command(hc send --force)"]}}'},
@@ -48,10 +50,15 @@ class HostCase(unittest.TestCase):
         for harness in self.permission_harnesses:
             self.seed_permission_baseline(harness)
         self.which = self.enterContext(patch("shutil.which", side_effect=lambda n: n if n == "codex" else None))
-        self.enterContext(patch("gongyu.harnesses.probe_version", return_value="0.177.4"))
+        def resolve_fixture(name):
+            selected = self.which(name)
+            return str(self.root / "bin" / selected) if selected else None
+
+        self.executable = self.enterContext(patch("gongyu.harnesses.resolve_executable", side_effect=resolve_fixture))
+        self.version_probe = self.enterContext(patch("gongyu.harnesses.probe_version", return_value="0.177.4"))
         self.policy_check = self.enterContext(patch(
             "gongyu.permissions.run_policy_check",
-            return_value=CompletedProcess([], 0, stdout=b'{"decision":"forbidden"}', stderr=b""),
+            return_value=CompletedProcess([], 0, stdout=FORBIDDEN_POLICY, stderr=b""),
         ))
 
     def seed_permission_baseline(self, harness):

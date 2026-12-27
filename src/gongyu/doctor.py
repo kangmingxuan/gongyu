@@ -146,15 +146,23 @@ def launch_command(binding, homes):
     return prefix + " ".join(argv)
 
 
-def cli_details(name, executable, probe):
+def cli_details(name, executable, probe, homes):
     result = {"installed": executable is not None, "path": executable, "version": None}
     if not probe or not executable:
         return result
     if name in harnesses.REGISTRY:
         try:
-            result["version"] = harnesses.probe_version(name)
-        except harnesses.VersionProbeError as exc:
+            if name == "codex":
+                with permissions.codex_probe_environment(homes.codex) as env:
+                    result["version"] = harnesses.probe_version(name, env=env)
+            else:
+                result["version"] = harnesses.probe_version(name)
+        except (harnesses.VersionProbeError, permissions.RuleCheckError) as exc:
             result["version_error"] = str(exc)
+        except (OSError, RuntimeError):
+            if name != "codex":
+                raise
+            result["version_error"] = "Could not prepare the temporary Codex home for the version probe."
         return result
     try:
         proc = subprocess.run([executable, "--version"], capture_output=True, stdin=subprocess.DEVNULL, timeout=5)
@@ -394,7 +402,7 @@ def diagnose(homes, scope, probe=False):
             plan.issues.append(f"Selected harness is missing from PATH: {key}")
     local = check_overlay(plan.overlay, checked=plan.overlay_checked)
     local["path"] = str(homes.overlay)
-    clis = {name: cli_details(name, path, probe) for name, path in scope.clis.items()}
+    clis = {name: cli_details(name, path, probe, homes) for name, path in scope.clis.items()}
     if probe:
         for name in harnesses.REGISTRY:
             clis[name]["acceptances"] = []

@@ -101,14 +101,14 @@ Doctor reads the files below for each selected harness, including worker-only ha
 | Harness | User-level files | Checks |
 | --- | --- | --- |
 | Claude | `.claude/settings.json` | Checks the two shared Bash denies and flags `permissions.defaultMode` of `auto` or `bypassPermissions`. |
-| Codex | `<effective Codex home>/rules/default.rules` and `<effective Codex home>/config.toml` | Uses Codex to check both shared denies and flags `approval_policy = "never"`, `sandbox_mode = "danger-full-access"`, or `approvals_reviewer = "auto_review"` (also recognized as `guardian_subagent`). |
+| Codex | `<effective Codex home>/rules/*.rules` and `<effective Codex home>/config.toml` | Uses Codex to check both shared denies and flags `approval_policy = "never"`, `sandbox_mode = "danger-full-access"`, or `approvals_reviewer = "auto_review"` (also recognized as `guardian_subagent`). |
 | Antigravity | `.gemini/antigravity-cli/settings.json` | Checks the two shared `command(...)` denies. Verify automated approval settings at launch. |
 | Copilot | `<effective Copilot home>/settings.json` | Flags `defaultPermissionMode` of `allow-all`, `autopilot`, or `assisted`. Under Herdr, the worker template check covers launch guards. |
 | Kimi | None | Doctor reports the permission check as uninspected in verbose and JSON output. |
 
 Use the two reference denies for `hc exec` and `hc send --force`. Doctor requires Claude's reference command spellings with a trailing ` *` or `:*`. A bare rule matches only the command without arguments. A broad `hc send` deny also blocks worker callbacks.
 
-For Codex, doctor needs the native Codex CLI on `PATH` with `execpolicy check` support. It passes `default.rules` to the checker and requires a `forbidden` decision for both probe commands. The checker uses a temporary `CODEX_HOME` for startup files. It reads the effective rules file and starts no agent session. If the checker rejects the file, review the reported error with the owner. If the checker is unavailable, install or update the CLI and rerun doctor.
+For Codex, put a native CLI with `execpolicy check` support in an absolute directory on `PATH`. Keep a regular file named exactly `default.rules` in the effective rules directory. Doctor passes all regular files with the lowercase `.rules` extension to the checker and skips file symlinks. Both probes must match a forbidden prefix that covers the required command without depending on the sample arguments. The policy and optional Codex version probes use a temporary `CODEX_HOME` outside the effective home. The checks start no agent session. If the checker rejects a file, review the reported category and location with the owner.
 
 Doctor checks the listed files only. Verify the remaining Tier-1 denies, other settings layers, and shell wrapper behavior in the effective launch.
 

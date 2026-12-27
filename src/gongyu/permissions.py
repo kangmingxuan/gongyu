@@ -1,4 +1,4 @@
-"""Read user-level permission baselines without loading or executing harness code."""
+"""Inspect user-level permission baselines and run Codex's isolated policy checker."""
 
 import json
 import os
@@ -170,7 +170,8 @@ def codex_rules_snapshot(default):
         with os.scandir(directory) as members:
             for member in members:
                 path = directory / member.name
-                if path.suffix != ".rules":
+                # Rust splits on the final dot unless it is the first character.
+                if member.name == ".rules" or not member.name.endswith(".rules"):
                     continue
                 info = member.stat(follow_symlinks=False)
                 if stat.S_ISREG(info.st_mode):
@@ -189,7 +190,7 @@ def codex_rules_snapshot(default):
 
 @contextmanager
 def codex_probe_environment(home):
-    effective = home.resolve()
+    effective = paths.identity(home)
     if tempfile.tempdir is not None:
         candidates = [os.fsdecode(tempfile.tempdir)]
     else:
@@ -203,7 +204,7 @@ def codex_probe_environment(home):
             candidates.extend(("/tmp", "/var/tmp", "/usr/tmp"))
     root = next((path for candidate in candidates if candidate and (path := Path(candidate).resolve()).is_dir()
                  and os.access(path, os.W_OK | os.X_OK)), None)
-    if root is None or root.is_relative_to(effective):
+    if root is None or paths.identity(root).is_relative_to(effective):
         raise RuleCheckError("unverifiable", "Select a writable temporary directory outside the effective Codex home "
                              "and retry doctor.")
     # Codex can create startup helper aliases even for read-only subcommands.
@@ -247,20 +248,31 @@ def codex_has_deny(executable, files, required, argv, env):
     return False
 
 
-def codex_rules(path, executable):
+def codex_rules(path, executable, discovered):
     before = codex_rules_snapshot(path)
     if executable is None or not os.path.isabs(executable):
         raise RuleCheckError("unverifiable", "Put a Codex executable with execpolicy check support "
                              "in an absolute directory on PATH.")
+    try:
+        same_executable = discovered and os.path.isabs(discovered) and (
+            discovered == executable or os.path.samefile(discovered, executable)
+        )
+    except OSError:
+        same_executable = False
+    if not same_executable:
+        raise RuleCheckError("unverifiable", "Bare Codex discovery and the checker do not select the same absolute file. "
+                             "Remove '.', empty, and relative entries from PATH, or remove the checkout candidate. "
+                             "Then rerun doctor.")
     # Windows can route batch files through cmd.exe even when shell=False.
     if os.name == "nt" and executable.lower().endswith((".bat", ".cmd")):
         raise RuleCheckError("unverifiable", "Put the native Codex executable on PATH for a shell-free policy check.")
     files = [file for file, _ in before[1]]
+    missing = []
     try:
         with codex_probe_environment(path.parent.parent) as env:
             for command, argv in zip(DENIES, CODEX_PROBES):
                 if not codex_has_deny(executable, files, command.split(), argv, env):
-                    return Check(missing=(command,))
+                    missing.append(command)
     finally:
         try:
             unchanged = codex_rules_snapshot(path) == before
@@ -268,7 +280,7 @@ def codex_rules(path, executable):
             unchanged = False
         if not unchanged:
             raise RuleCheckError("unverifiable", "The rules files or directory changed during the Codex checks. Retry doctor.")
-    return Check()
+    return Check(missing=tuple(missing))
 
 
 def deny_snippet(harness, commands):
@@ -333,7 +345,8 @@ def inspect(homes, scope, grants):
             check_settings(harness, homes.home / ".claude/settings.json", claude, deny_snippet(harness, DENIES))
         elif harness == "codex":
             rules = homes.codex / "rules/default.rules"
-            check_file(harness, rules, lambda path: codex_rules(path, harnesses.resolve_executable("codex")),
+            check_file(harness, rules,
+                       lambda path: codex_rules(path, harnesses.resolve_executable("codex"), scope.clis["codex"]),
                        deny_snippet(harness, DENIES))
             check_settings(harness, homes.codex / "config.toml", codex_config, REVIEWER_BASELINE + "\n")
         elif harness == "agy":

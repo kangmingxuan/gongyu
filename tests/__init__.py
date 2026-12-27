@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -49,12 +49,16 @@ class HostCase(unittest.TestCase):
         self.home.mkdir()
         for harness in self.permission_harnesses:
             self.seed_permission_baseline(harness)
-        self.which = self.enterContext(patch("shutil.which", side_effect=lambda n: n if n == "codex" else None))
-        def resolve_fixture(name):
-            selected = self.which(name)
-            return str(self.root / "bin" / selected) if selected else None
+        self.which = Mock(side_effect=lambda n: n if n == "codex" else None)
 
-        self.executable = self.enterContext(patch("gongyu.harnesses.resolve_executable", side_effect=resolve_fixture))
+        def which_fixture(name):
+            selected = self.which(name)
+            if name == "codex" and selected == name:
+                return str(self.root / "bin" / name)
+            return selected
+
+        self.enterContext(patch("shutil.which", side_effect=which_fixture))
+        self.executable = self.enterContext(patch("gongyu.harnesses.resolve_executable", side_effect=which_fixture))
         self.version_probe = self.enterContext(patch("gongyu.harnesses.probe_version", return_value="0.177.4"))
         self.policy_check = self.enterContext(patch(
             "gongyu.permissions.run_policy_check",

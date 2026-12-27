@@ -108,12 +108,13 @@ class PermissionDoctorTests(HostCase):
     def test_codex_checks_both_command_vectors_with_resolved_executable(self):
         self.install_codex()
         resolved = str(self.root / "tools with spaces/codex.exe")
+        self.which.side_effect = lambda name: resolved if name == "codex" else None
         self.executable.side_effect = None
         self.executable.return_value = resolved
         configured = self.root / "owner Codex config"
         seed_permissions(configured, "codex")
         directory = configured / "rules"
-        for name in ("00-first.rules", "z-last.rules", "ignored.RULES"):
+        for name in ("00-first.rules", "z-last.rules", "ignored.RULES", "..rules", ".rules"):
             (directory / name).write_text("# fixture\n", encoding="utf-8")
         (directory / "ignored-directory.rules").mkdir()
         flags = ("--codex-home", configured)
@@ -122,7 +123,7 @@ class PermissionDoctorTests(HostCase):
         ready = self.call("doctor", "--strict", *flags)
         self.assertTrue(ready["summary"]["converged"])
         self.assertEqual(ready["permissions"]["issues"], [])
-        files = [str(directory / name) for name in ("00-first.rules", "default.rules", "z-last.rules")]
+        files = [str(directory / name) for name in ("..rules", "00-first.rules", "default.rules", "z-last.rules")]
         prefix = [resolved, "execpolicy", "check", *(arg for file in files for arg in ("--rules", file)), "--"]
         self.assertEqual([entry.args[0] for entry in self.policy_check.call_args_list],
                          [prefix + ["hc", "exec", "x"], prefix + ["hc", "send", "--force", "x", "y"]])
@@ -150,7 +151,7 @@ class PermissionDoctorTests(HostCase):
                 self.assertEqual(issue["code"], "missing_deny")
                 self.assertEqual(issue["snippet"], permissions.deny_snippet("codex", ("hc send --force",)))
 
-    def test_codex_forbidden_sample_without_sufficient_prefix_stops_first_probe(self):
+    def test_codex_forbidden_samples_without_sufficient_prefix_report_both_denies(self):
         self.install_codex()
         for matches in (
             [],
@@ -165,9 +166,9 @@ class PermissionDoctorTests(HostCase):
                 report = self.call("doctor", "--strict", code=1)
                 issue, = report["permissions"]["issues"]
                 self.assertEqual(issue["code"], "missing_deny")
-                self.assertEqual(issue["snippet"], permissions.deny_snippet("codex", ("hc exec",)))
+                self.assertEqual(issue["snippet"], permissions.deny_snippet("codex", permissions.DENIES))
                 self.assertNotIn("primary_launch_command", report)
-                self.policy_check.assert_called_once()
+                self.assertEqual(self.policy_check.call_count, 2)
 
     def test_codex_parse_error_reports_diagnostic_and_location_without_excerpt(self):
         self.install_codex()
@@ -234,6 +235,19 @@ class PermissionDoctorTests(HostCase):
                 self.assertEqual(issue["code"], "unverifiable")
                 self.policy_check.assert_not_called()
                 os.environ["PATH"] += os.pathsep + str(trusted)
+                report = self.call("doctor", "--strict", code=1)
+                issue, = report["permissions"]["issues"]
+                self.assertEqual(issue["code"], "unverifiable")
+                self.assertIn("relative entries from PATH", issue["message"])
+                self.assertNotIn("primary_launch_command", report)
+                stream = io.StringIO()
+                with redirect_stdout(stream):
+                    self.assertEqual(main(["doctor", "--strict", "--color=never", "--home", str(self.home)]), 1)
+                self.assertIn("or remove the checkout candidate", stream.getvalue())
+                self.assertNotIn("Launch:", stream.getvalue())
+                self.policy_check.assert_not_called()
+                (checkout / name).unlink()
+                os.environ["PATH"] = str(trusted)
                 self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
             self.assertEqual([os.path.normcase(entry.args[0][0]) for entry in self.policy_check.call_args_list],
                              [os.path.normcase(trusted / name)] * 2)
@@ -253,7 +267,7 @@ class PermissionDoctorTests(HostCase):
               patch.object(permissions, "codex_rules_snapshot"),
               patch.object(permissions.os.path, "isabs", return_value=True),
               self.assertRaisesRegex(permissions.RuleCheckError, "native Codex executable") as failure):
-            permissions.codex_rules("fixture.rules", "codex.cmd")
+            permissions.codex_rules("fixture.rules", "codex.cmd", "codex.cmd")
         self.assertEqual(failure.exception.code, "unverifiable")
         self.policy_check.assert_not_called()
 
@@ -312,6 +326,7 @@ class PermissionDoctorTests(HostCase):
         data = default.read_bytes()
         default.unlink()
         default.with_suffix(".RULES").write_bytes(data)
+        self.put(".codex/rules/sibling.rules", data)
         issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
         self.assertEqual(issue["code"], "missing_file")
         self.assertIn("exact lowercase name", issue["message"])
@@ -331,6 +346,24 @@ class PermissionDoctorTests(HostCase):
                 self.assertIn("outside", issue["message"])
                 self.assertIn("outside", report["clis"]["codex"]["version_error"])
                 self.assertEqual(scratch.stat().st_mtime_ns, before)
+        self.policy_check.assert_not_called()
+        self.version_probe.assert_not_called()
+
+    def test_codex_probe_rejects_case_alias_of_temp_root_inside_home(self):
+        self.install_codex()
+        scratch = self.home / ".codex/tmp"
+        scratch.mkdir()
+        alias = self.home / ".CoDeX/tmp"
+        if not alias.exists() or not alias.samefile(scratch):
+            self.skipTest("requires a case-insensitive temporary filesystem")
+        before = scratch.stat().st_mtime_ns
+        with patch.object(tempfile, "tempdir", str(alias)):
+            report = self.call("doctor", "--strict", "--probe-versions", code=1)
+        issue, = report["permissions"]["issues"]
+        self.assertEqual(issue["code"], "unverifiable")
+        self.assertIn("outside", issue["message"])
+        self.assertIn("outside", report["clis"]["codex"]["version_error"])
+        self.assertEqual(scratch.stat().st_mtime_ns, before)
         self.policy_check.assert_not_called()
         self.version_probe.assert_not_called()
 

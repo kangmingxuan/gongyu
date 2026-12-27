@@ -13,7 +13,6 @@ from unicodedata import east_asian_width
 
 from . import __version__
 from .doctor import STARTER_PLACEHOLDER_REASON
-from .guidance import follow
 from .herdr import TOOLS
 from .ledger import FLAGS
 from .text import printable
@@ -515,14 +514,7 @@ def open_work(view, args, report):
         for row in visible:
             show_decision(row)
         if folded:
-            command = follow(args, "ledger open -v")
-            encoded = printable(command)
-            try:
-                encoded.encode(getattr(view.stream, "encoding", None) or "utf-8")
-            except UnicodeEncodeError:
-                encoded = ""
-            detail = f"show all: {command}" if encoded == command else "rerun with -v and the same --home"
-            view.line(f"  Standing (>7d, {len(folded)} folded; {detail}):", "dim")
+            view.line(f"  Standing (>7d, {len(folded)} folded; rerun with -v to list):", "dim")
             buckets = {}
             for row, expiry in folded:
                 head, separator, _ = printable(row["target"]).partition(": ")

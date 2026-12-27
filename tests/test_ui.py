@@ -867,7 +867,7 @@ assert 'rich' not in sys.modules
             folded = [name for name in ids if name not in ("below", "exact")]
             for name in folded:
                 self.assertNotIn(f"  #{ids[name]} ", text)
-            self.assertIn("  Standing (>7d, 6 folded; show all: gongyu ledger open -v --home ", text)
+            self.assertIn("  Standing (>7d, 6 folded; rerun with -v to list):", text)
             bucket_lines = (
                 "    example category (1) | expires in 7d",
                 "    unprefixed (2) | expires in 8d..9d",
@@ -904,7 +904,7 @@ assert 'rich' not in sys.modules
             self.assertIn("Standing (>7d, 6 folded", plain)
             self.assertIn("unprefixed (2) | expires in 8d..9d", plain)
 
-    def test_open_only_folded_preserves_home_and_next(self):
+    def test_open_only_folded_uses_fixed_header_and_preserves_next(self):
         home = self.root / "home with space"
         home.mkdir()
         now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
@@ -914,48 +914,18 @@ assert 'rich' not in sys.modules
                                              "--actor", "owner", "--reason", "fixture", "--target",
                                              "example category: /work/repo", "--expires-at",
                                              (now + timedelta(days=8)).isoformat(), "--json"))
-            text = self.output("ledger", "open", "--home", home, "--color=never")
+            text = self.output("ledger", "open", "--home", home, "--color=never", stream=io.StringIO())
             quoted = guidance.quote(str(home))
+            header = next(line for line in text.splitlines() if "Standing" in line)
             self.assertIn("Active Grants (1)", text)
-            self.assertIn(f"  Standing (>7d, 1 folded; show all: gongyu ledger open -v --home {quoted}):", text)
+            self.assertEqual(header, "  Standing (>7d, 1 folded; rerun with -v to list):")
+            self.assertNotIn("--home", header)
+            self.assertNotIn(str(home), header)
             self.assertIn("    example category (1) | expires in 8d", text)
             self.assertNotIn(f"  #{receipt['decision_id']} ", text)
             self.assertNotIn("Target:", text)
             self.assertEqual(text.count("Next:"), 1)
             self.assertIn(f"Next: gongyu ledger matrix --home {quoted}\n", text)
-
-    def test_open_fold_hint_survives_legacy_stream_encoding(self):
-        home = self.root / "home \u6d4b\u8bd5"
-        home.mkdir()
-        now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
-        with patch("gongyu.ledger.now", return_value=now), patch("gongyu.ui.datetime", wraps=datetime) as clock:
-            clock.now.return_value = now
-            self.output("ledger", "decide", "--home", home, "--action", "approve-grant", "--actor", "owner",
-                        "--reason", "fixture", "--target", "example category: /work/repo", "--expires-at",
-                        (now + timedelta(days=8)).isoformat(), "--json")
-
-            def render(encoding):
-                buffer = io.BytesIO()
-                with io.TextIOWrapper(buffer, encoding=encoding, errors="strict", newline="\r\n") as stream:
-                    stream.isatty = lambda: True
-                    with redirect_stdout(stream), redirect_stderr(io.StringIO()):
-                        self.assertEqual(main(["ledger", "open", "--home", str(home), "--color=never"]), 0)
-                    stream.flush()
-                    return buffer.getvalue().decode(encoding)
-
-            fallback = render("cp1252")
-            header = next(line for line in fallback.splitlines() if "Standing" in line)
-            self.assertIn("Standing (>7d, 1 folded; rerun with -v and the same --home):", header)
-            self.assertNotIn("show all:", header)
-            self.assertNotIn(r"\u6d4b\u8bd5", header)
-            self.assertEqual(fallback.count("Next:"), 1)
-
-            preserved = render("cp936")
-            expected = guidance.follow(SimpleNamespace(home=str(home)), "ledger open -v")
-            self.assertIn(f"show all: {expected}", preserved)
-            command = preserved.split("show all: ", 1)[1].split("):", 1)[0]
-            argv = shlex.split(command)
-            self.assertEqual(argv[argv.index("--home") + 1], str(home))
 
     def test_open_uses_one_clock_and_unfolds_at_seven_days(self):
         now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
@@ -1102,7 +1072,7 @@ assert 'rich' not in sys.modules
             verbose = self.output(*flags, "-v")
             self.assertNotIn(f"  #{ids[0]} ", verbose)
             self.assertEqual(verbose.count(f"  #{ids[1]} "), 1)
-            self.assertIn("Target: example category: /work/second", verbose)
+            self.assertIn("    Target: example category: /work/second", verbose.splitlines())
             self.assertNotIn("/work/first", verbose)
             report = self.call("ledger", "open")
             self.assertEqual([row["decision_id"] for row in report["decisions"]], [ids[1]])

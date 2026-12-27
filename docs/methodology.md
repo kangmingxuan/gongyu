@@ -39,7 +39,7 @@ Real-world reliability depends on the full execution tuple, not a model name alo
 - **`harness`**: CLI tool adapters, prompt framing, batch/browser tools, and permission mechanics (`claude`, `agy`, `codex`, `copilot`, and worker-only `kimi`; read current harness settings and lead eligibility with `gongyu config show`).
 - **`route`**: access path to the model. Read default routes with `gongyu config show` and recorded routes with `gongyu ledger matrix`.
 - **`model`**: exact pinned model identifier.
-- **`effort`**: reasoning effort. Use `default` for the harness default. Read recorded efforts with `gongyu ledger matrix`. For Kimi, the effort value records the expected `[thinking] effort` setting in Kimi's config and does not change launch argv; confirm the displayed effort before scoring.
+- **`effort`**: reasoning effort. Use `default` for the harness default. Read recorded efforts with `gongyu ledger matrix`. For Kimi, `--effort` records the expected `[thinking] effort` value for the Kimi config. Gongyu does not change the Kimi config. It does not change launch argv; confirm the displayed effort before scoring.
 - **`role`**: task class and verification method. Read the current catalog with `gongyu ledger role list`.
 
 Gongyu tracks qualification per `(harness, route, model, effort, role)` rather than assuming one model ranks best at every role or across endpoints.

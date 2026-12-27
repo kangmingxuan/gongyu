@@ -1,6 +1,6 @@
 # Advanced Setup (Herdr GUI Templates, Shortcuts, Custom Homes & Cleanup)
 
-Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with direct `hc run --bg` launches out of the box. Use this guide for optional Herdr GUI worker templates, `programs.json` launcher entries, shell shortcuts, custom harness homes, live troubleshooting drills, or removal.
+Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with direct `hc run --bg` launches out of the box. Use this guide for managed Herdr GUI launch assets, optional shell shortcuts, custom harness homes, live troubleshooting drills, or removal.
 
 ## CLI Output Modes and Redirection
 
@@ -24,13 +24,21 @@ Gongyu targets the **Herdr GUI** app (`herdr-app` together with its bundled `hc`
 
 1. Read `gongyu show herdr/config.toml`. Copy the setting (`restore_screen = true`) into `<herdr-core-dir>/config.toml` (only if not already present or after owner-approved merge).
 2. In `<herdr-app-dir>/settings.json`, leave `worktrees.directory` unset (defaults to `~/.herdr/worktrees`) or set a machine-appropriate absolute path.
-3. **Optional GUI launcher menu (`programs.json`):** read `gongyu show herdr/programs.json.template` and stage a local copy, adapt each `"run"` array to the owner-approved launch identity from `gongyu config show` (fill verified model IDs; include `"--effort", "<value>"` on Claude/`agy`, `"--reasoning-effort", "<value>"` on Copilot, or `"-c", "model_reasoning_effort=<value>"` on Codex when the configured effort differs from `default`, and remove the entire effort flag+value pair when the configured effort is `default`), verify every `"run"` array against [docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate) and the owner-approved identity, validate JSON syntax, and merge approved entries into `<herdr-app-dir>/programs.json`.
-4. **Optional reusable worker templates:** generate `<harness>-<model ID>-<effort>.md` files in `<herdr-core-dir>/templates/` from the corresponding asset listed by `gongyu show` (matching each file's `name:` frontmatter to its filename stem, replacing `/` and `:` in `<model ID>` with `-`, and filling verified model/effort values).
-   - After upgrading Gongyu, regenerate live worker templates from `gongyu show herdr/templates/<harness>.md.template`.
-   - Template command tokenization is unverified on Windows, so check the worker's argv after its first template launch.
-   - Never add `--allow-tool="shell(hc send:*)"` to a template. Copilot prompts once per callback send in manual permission mode.
-   - Kimi is worker-only. Use `gongyu show herdr/templates/kimi.md.template` for the starter. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). Read thinking effort from `[thinking] effort` in the Kimi config.
-   - Verify `herdr/templates/` and `programs.json` with `gongyu doctor --runtime herdr --strict`.
+3. Set the Primary Tech Lead with `gongyu config lead`. Read back the owner-approved launch identity with `gongyu config show`.
+4. Register the Herdr workers with `gongyu config worker add --harness <harness> --model "<model>" --effort <effort>`. To retire an entry, use `gongyu config worker remove` with the same harness, model, and effort. Read back the worker list with `gongyu config show`.
+5. Preview and run `gongyu apply --runtime herdr` with the approved home flags. Supply `--herdr-core-home` or `--herdr-app-home` on apply, doctor, and uninstall when overriding the directories above.
+6. Verify the launcher and worker templates with `gongyu doctor --runtime herdr --strict`. Check the launcher identity and [effective permissions](permissions-and-safety.md#pre-launch-effective-permission-gate) before use.
+
+Apply updates only the Primary Tech Lead's launcher key in `<herdr-app-dir>/programs.json`. Gongyu owns the selected `<harness>-tech-lead` key by name. Antigravity uses `antigravity-tech-lead`. Apply preserves the other keys and top-level fields. It builds the `run` array from the configured model and effort. It uses `--effort` for Claude and Antigravity, `--reasoning-effort` for Copilot, and `-c model_reasoning_effort=<value>` for Codex. It omits the effort flag and value for `default`. Read the launcher metadata with `gongyu show herdr/programs.json.template`.
+
+Apply writes `<harness>-<model>-<effort>.md` for each registered worker in `<herdr-core-dir>/templates/`. It replaces `/` and `:` in the model with `-` and uses the file stem as the template name. Apply refreshes the managed templates after an upgrade and deletes templates for removed workers. If a filename collides with an unowned template, move that file aside with the owner's approval or remove the colliding worker entry. The installation receipt records the generated files and launcher keys. The source templates are available through `gongyu show herdr/templates/<harness>.md.template`.
+
+- Use `--effort default` for the harness default. The worker command omits the effort flag in this case.
+- For Claude, `--permission-mode` accepts `manual`, `acceptEdits`, `auto`, or `dontAsk`. The generated command uses `manual` when you omit the option.
+- For Antigravity, `--permission-mode` accepts `accept-edits` or `auto`. When you omit the option, the generated command omits `--mode`.
+- Copilot templates use `--mode interactive`. Never add `--allow-tool="shell(hc send:*)"` to a template. Copilot prompts once per callback send in manual permission mode.
+- Kimi is worker-only. Use `gongyu show herdr/templates/kimi.md.template` to read the source. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). Read thinking effort from `[thinking] effort` in the Kimi config.
+- Template command tokenization is unverified on Windows. Check the worker's argv after its first template launch.
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
 
@@ -65,10 +73,10 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c mod
 ## 3. Custom `CODEX_HOME` and `COPILOT_HOME`
 
 - `CODEX_HOME` and `COPILOT_HOME` must be absolute paths outside `~/.agents/`. `COPILOT_HOME` must not contain a literal `~` (Copilot CLI does not expand `~`).
-- `--home` ignores ambient harness homes. Supply custom paths with `--codex-home` or `--copilot-home` on each `gongyu` invocation (`doctor`, `apply`, and `uninstall`), because `~/.agents/gongyu.json` records only the logical selection.
+- `--home` ignores ambient harness homes. Supply custom paths with `--codex-home` or `--copilot-home` on each `gongyu` invocation (`doctor`, `apply`, and `uninstall`), because `~/.agents/gongyu.json` does not save harness home overrides.
 - Before launch, verify that the launch terminal uses the intended harness home. Doctor adds the environment assignment, in POSIX shell or Windows PowerShell form, only when the selected home differs from the one that doctor's own environment resolves.
 - Run the command after the converged doctor's `Launch:` to start the primary Codex or Copilot harness. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
-- For a separate launcher, set the matching `CODEX_HOME` or `COPILOT_HOME` in its environment.
+- Set the matching `CODEX_HOME` or `COPILOT_HOME` in the Herdr app and Gongyu environments. If the resolved home differs, apply blocks the launcher update because the `run` array cannot set the variable.
 - Verify that the custom-home role loaded. [Role Load Check](usage.md#step-1-role-load-check)
 - Setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. To load both bundled skills, link or copy the `dispatch-brief` and `capability-probe` directories from `~/.agents/skills/` into `<COPILOT_HOME>/skills/`.
 
@@ -86,6 +94,6 @@ Run these live drills after `gongyu doctor --strict` passes when troubleshooting
 
 ## 5. Uninstall
 
-1. Run `gongyu uninstall --dry-run` with the same `--home`, `--codex-home`, and `--copilot-home` flags used for installation. Review the planned `remove` and `skip` actions and any ownership conflicts. Existing Herdr skills and links stay in place.
+1. Run `gongyu uninstall --dry-run` with the same home flags used for installation. Review the planned `remove` and `skip` actions and any ownership conflicts. Existing Herdr skills and links stay in place.
 2. Run `gongyu uninstall` with those options. A preflight conflict stops all removals. If an I/O error interrupts execution, correct the reported problem and rerun the command. The scope record is removed last.
-3. Optionally remove your Gongyu launcher entries, worker templates, and shell shortcuts. To remove the CLI itself, run `uv tool uninstall gongyu`.
+3. Confirm removal of the recorded launcher keys and worker templates. Uninstall preserves the other keys and the `programs.json` file. You can remove shell shortcuts separately. To remove the CLI itself, run `uv tool uninstall gongyu`.

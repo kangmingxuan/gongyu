@@ -234,6 +234,7 @@ class UITests(HostCase):
 
     def test_legacy_skills_are_informational_in_apply_and_doctor(self):
         self.which.side_effect = lambda name: name
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
         self.put(".agents/local/tech-lead.md", OVERLAY)
         path = self.put(".agents/skills/hc/SKILL.md", "# Owner notes\n")
         self.put(".agents/skills/herdr-app/SKILL.md", "")
@@ -241,6 +242,7 @@ class UITests(HostCase):
             with self.subTest(cmd=cmd, options=options):
                 if cmd == "doctor":
                     self.set_lead()
+                    self.call("apply")
                 args = (cmd, "--home", self.home, "--color=never", "--harnesses", "codex", *options)
                 result = self.output(*args)
                 self.assertIn("left untouched for owner review and optional cleanup", result)

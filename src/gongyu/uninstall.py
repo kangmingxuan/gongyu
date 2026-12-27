@@ -4,6 +4,7 @@ import os
 import stat
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import assets, herdr, paths, roles
 from .apply import SKILLS, Action
@@ -69,8 +70,8 @@ def inspect_link(action, target):
             action.status = "remove"
 
 
-def protected_paths(homes):
-    protected = [*homes.globals(), homes.agents / "local", homes.overlay, homes.herdr_core, homes.herdr_app]
+def protected_paths(homes, *, herdr_roots=()):
+    protected = [*homes.globals(), homes.agents / "local", homes.overlay, *herdr_roots]
     reserved = {paths.identity(p, follow=follow) for p in protected for follow in (False, True)}
     # A global file can reach a user file through a managed skill link. Protect
     # each link needed to read it, even when its final target is outside the plan.
@@ -96,6 +97,31 @@ def protected_paths(homes):
     return reserved
 
 
+def plan_herdr(plan, record):
+    ownership = herdr.ownership(record)
+    for directory, names in ownership["templates"].items():
+        for name in names:
+            with plan.checking("herdr-template", Path(directory) / name) as action:
+                if herdr.read_target(action.path) is not None:
+                    inspect_file(action)
+    for directory, keys in ownership["programs"].items():
+        with plan.checking("herdr-programs", Path(directory) / "programs.json") as action:
+            target = herdr.read_target(action.path)
+            if target is None:
+                continue
+            previous = target.read_bytes()
+            data = herdr.read_programs(previous.decode("utf-8"))
+            if set(keys).isdisjoint(data["programs"]):
+                action.status = "skip"
+                continue
+            action.info = paths.regular(action.path)
+            action.previous = previous
+            for key in keys:
+                data["programs"].pop(key, None)
+            action.data = herdr.program_bytes(data)
+            action.status = "remove"
+
+
 def build(homes):
     plan = Plan()
     try:
@@ -106,15 +132,16 @@ def build(homes):
         plan.issues.extend(message for owner, message in homes.errors if owner != "herdr")
         if plan.issues:
             return plan
-        reserved = protected_paths(homes)
+        reserved = protected_paths(homes, herdr_roots=(homes.herdr_core, homes.herdr_app))
     except (OSError, ValueError, RuntimeError) as exc:
         plan.issues.append(str(exc))
         return plan
 
+    saved = None
     with plan.checking("scope", homes.record) as record:
         inspect_file(record)
         if record.previous is not None:
-            parse_record(record.previous)
+            saved = parse_record(record.previous)
     for key, path in homes.roles().items():
         with plan.checking("role", path) as action:
             inspect_file(action, lambda data: roles.is_generated_file(key, data))
@@ -127,6 +154,8 @@ def build(homes):
     for rel, asset in assets.CORE.items():
         with plan.checking("core", homes.agents / rel) as action:
             inspect_file(action, lambda data: owns_core(asset, data))
+    ordinary_actions = list(plan.actions)
+    plan_herdr(plan, saved)
 
     removals = {a.path for a in plan.actions if a.status == "remove"}
     for directory in [*(skill_dir / skill for skill in SKILLS), skill_dir, homes.agents / "sources"]:
@@ -142,12 +171,24 @@ def build(homes):
     # Keep the ownership evidence until every dependent removal succeeds.
     plan.actions.remove(record)
     plan.actions.append(record)
+    herdr_actions = {"herdr-template", "herdr-programs"}
+    protected = None
     for action in plan.actions:
         if action.status == "conflict" or (action.group == "directory" and action.status != "remove"):
             continue
         try:
             key = paths.identity(action.path, follow=False)
-            if any(paths.overlap(key, other) for other in reserved):
+            if action.group in herdr_actions:
+                if action.status != "remove":
+                    continue
+                if protected is None:
+                    protected = protected_paths(homes)
+                    protected.update(paths.identity(a.path, follow=False) for a in ordinary_actions
+                                     if a.status != "conflict")
+                destinations = protected
+            else:
+                destinations = reserved
+            if any(paths.overlap(key, other) for other in destinations):
                 raise ValueError("Destination overlaps a protected path")
         except (OSError, ValueError, RuntimeError) as exc:
             action.status = "conflict"
@@ -180,7 +221,9 @@ def verify(action, *, mode=None):
 def remove(action):
     verify(action)
     path = action.path
-    if action.group == "directory":
+    if action.group == "herdr-programs":
+        paths.atomic_file(path, action.data, stat.S_IMODE(action.info.st_mode), action.info)
+    elif action.group == "directory":
         path.rmdir()
     elif action.group == "link":
         paths.remove_directory_link(path, action.target)

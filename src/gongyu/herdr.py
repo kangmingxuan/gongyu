@@ -1,14 +1,18 @@
-"""Inspect local Herdr launch configurations without starting a session."""
+"""Render and inspect Herdr launch configurations without starting a session."""
 
 import json
 import re
+import shlex
 import stat
 import tomllib
+from pathlib import Path
 
-from . import harnesses
-from .paths import entry
+from . import assets, harnesses
+from .paths import absolute, entry
+from .text import unique_keys
 
 TOOLS = ("hc", "herdr-app")
+PROGRAM_KEYS = {key: (key if key != "agy" else "antigravity") + "-tech-lead" for key in harnesses.LEAD_HARNESSES}
 PLACEHOLDER = re.compile(r"<(?!(?i:br\s*/?>|(?:https?|mailto):))[A-Za-z][A-Za-z0-9 _./:-]*>")
 WILDCARD = re.compile(r"shell\(\s*hc\s+send\s*:\s*\*\s*\)", re.I)
 BLOCK_COMMAND = re.compile(r"[|>](?:[+-]?[1-9]?|[1-9][+-])(?:[ \t]+#.*)?")
@@ -226,15 +230,76 @@ def check_template(text):
         return check_worker_guards(harness, args, fields["command"])
 
 
-def check_programs(text):
-    data = json.loads(text)
+def read_programs(text):
+    data = json.loads(text, object_pairs_hook=unique_keys)
     if not isinstance(data, dict) or not isinstance(data.get("programs"), dict):
         raise ValueError("expected a programs object")
+    return data
+
+
+def program_bytes(data):
+    return (json.dumps(data, indent=2) + "\n").encode("utf-8")
+
+
+def lead_program(harness, model, effort):
+    starter = read_programs(assets.read("herdr/programs.json.template").decode("utf-8"))
+    return {**starter["programs"][PROGRAM_KEYS[harness]], "run": harnesses.lead_argv(harness, model, effort)}
+
+
+def check_programs(text):
+    data = read_programs(text)
     for program in data["programs"].values():
         run = program.get("run") if isinstance(program, dict) else None
         if not isinstance(run, list) or not run or not all(isinstance(arg, str) for arg in run) or not run[0].strip():
             raise ValueError("expected a non-empty run array of strings")
         check_fields(run)
+
+
+def ownership(record):
+    saved = (record or {}).get("herdr_assets", {})
+    return {kind: dict(saved.get(kind, {})) for kind in ("templates", "programs")}
+
+
+def validate_ownership(saved):
+    if not isinstance(saved, dict) or set(saved) != {"templates", "programs"} or not any(saved.values()):
+        raise ValueError("invalid Herdr ownership record")
+    for kind, directories in saved.items():
+        if not isinstance(directories, dict):
+            raise ValueError("invalid Herdr ownership directories")
+        for directory, names in directories.items():
+            path = absolute(directory)
+            if kind == "templates" and path.name != "templates":
+                raise ValueError("invalid Herdr template directory")
+            if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+                raise ValueError("invalid Herdr ownership entries")
+            if len(set(names)) != len(names):
+                raise ValueError("duplicate Herdr ownership entries")
+            if kind == "programs":
+                if not all(n in PROGRAM_KEYS.values() for n in names):
+                    raise ValueError("invalid Herdr launcher key")
+            elif not all(Path(n).name == n and re.fullmatch(r"[\w.@+ -]+\.md", n)
+                         and n.partition("-")[0] in harnesses.REGISTRY for n in names):
+                raise ValueError("invalid Herdr template filename")
+
+
+def template_name(harness, model, effort):
+    return f"{harness}-{model.replace('/', '-').replace(':', '-')}-{effort}.md"
+
+
+def render_template(harness, model, effort, permission_mode=None):
+    source = assets.read(f"herdr/templates/{harness}.md.template").decode("utf-8")
+    header, body = source.removeprefix("---\n").split("\n---\n", 1)
+    fields = parse_herdr_template_frontmatter(source)
+    description = fields["description"]
+    for key, value in (("model", model), ("effort", effort), ("permission-mode", permission_mode or "manual"),
+                       ("mode-desc", f"{permission_mode} mode" if permission_mode else "default mode")):
+        description = description.replace(f"<{harness}-{key}>", value)
+    argv = harnesses.worker_argv(harness, model, effort, permission_mode)
+    values = {"name": Path(template_name(harness, model, effort)).stem, "description": description,
+              "command": shlex.join(argv)}
+    for field, value in values.items():
+        header = header.replace(f"{field}: {fields[field]}", f"{field}: {json.dumps(value, ensure_ascii=False)}", 1)
+    return f"---\n{header}\n---\n{body}"
 
 
 def check_settings(text):
@@ -270,15 +335,17 @@ def read_target(path, *, directory=False):
     return target
 
 
-def inspect(homes, *, warnings=None):
+def inspect(homes, *, warnings=None, managed_templates=(), managed_programs=False):
     issues = []
-    files = [(homes.herdr_core / "config.toml", tomllib.loads), (homes.herdr_app / "settings.json", check_settings),
-             (homes.herdr_app / "programs.json", check_programs)]
+    files = [(homes.herdr_core / "config.toml", tomllib.loads), (homes.herdr_app / "settings.json", check_settings)]
+    if not managed_programs:
+        files.append((homes.herdr_app / "programs.json", check_programs))
     templates = homes.herdr_core / "templates"
     try:
         target = read_target(templates, directory=True)
         if target is not None:
-            files.extend((p, check_template) for p in sorted(target.iterdir()) if p.suffix == ".md")
+            files.extend((p, check_template) for p in sorted(target.iterdir())
+                         if p.suffix == ".md" and p.name not in managed_templates)
     except (OSError, ValueError, RuntimeError) as exc:
         issues.append(f"{templates}: {exc}")
     for path, validate in files:

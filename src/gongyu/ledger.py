@@ -40,6 +40,13 @@ NOTES_DDL = f"""CREATE TABLE IF NOT EXISTS worker_notes (
     updated_at TEXT NOT NULL CHECK (updated_at <> ''),
     PRIMARY KEY (harness, model)
 )"""
+WORKERS_DDL = """CREATE TABLE IF NOT EXISTS workers (
+    harness TEXT NOT NULL,
+    model TEXT NOT NULL,
+    effort TEXT NOT NULL,
+    permission_mode TEXT,
+    PRIMARY KEY (harness, model, effort)
+)"""
 BUILTIN_ROLES = {
     "lead": ("Coordinate and accept delegated work.", "Check dispatch, approvals, and final verification."),
     "design-consultation": ("Evaluate design choices against requirements.", "Check the trade-offs against primary evidence."),
@@ -88,8 +95,9 @@ def catalog(db, table):
 
 
 def sync_catalogs(db):
-    # This optional v2 table must be created only in a writer transaction.
+    # Optional v2 tables are created only by writers.
     db.execute(NOTES_DDL)
+    db.execute(WORKERS_DDL)
     for table in ("roles", "capabilities"):
         rows = {row["name"]: row for row in catalog(db, table)}
         columns, packaged, references, foreign_key = catalog_spec(table)
@@ -241,6 +249,8 @@ def validate_database(db, path):
         db.execute(f"SELECT 1 FROM {table} LIMIT 0")
     if has_worker_notes(db):
         db.execute("SELECT harness, model, note, updated_at FROM worker_notes LIMIT 0")
+    if has_workers(db):
+        db.execute("SELECT harness, model, effort, permission_mode FROM workers LIMIT 0")
 
 
 @contextmanager
@@ -887,7 +897,7 @@ def validate_args(args, command):
                    "reason", "harness_version", "brief", "terminal_id", "worktree", "outcome", "assessor",
                    "evidence", "target_rev", "scope_clean", "lesson", "actor", "target", "expires_at",
                    "expires_in", "evidence_ids", "scope", "name", "definition", "verification", "description", "set",
-                   "report", "note"}
+                   "report", "note", "permission_mode"}
     required_text = {"task_id", "attempt_id", "model", "role", "route", "effort", "assessor", "harness_version",
                      "definition", "verification", "description", "report", "note"}
     for key, value in vars(args).items():
@@ -948,6 +958,10 @@ def validate_args(args, command):
             if not lead_identifier(args.route):
                 raise UsageError("--route must use the same identifier format as --model without shell metacharacters "
                                  "or a leading hyphen")
+    elif command in ("worker_add", "worker_remove"):
+        if not launchable_lead(args.model, args.effort):
+            raise UsageError("Use a launchable model and effort without shell metacharacters or a leading hyphen")
+        validate_worker_mode(args.harness, getattr(args, "permission_mode", None))
     elif command == "remove-agent":
         if args.actor != "owner":
             raise UsageError("remove-agent requires --actor owner")
@@ -988,13 +1002,45 @@ def write_lead(db, args, at):
     return {"primary_lead": primary_lead(db)}
 
 
+def has_workers(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workers'").fetchone() is not None
+
+
+def workers(db):
+    if db is None or not has_workers(db):
+        return []
+    return [dict(row) for row in db.execute("SELECT harness, model, effort, permission_mode FROM workers "
+                                           "ORDER BY harness, model, effort")]
+
+
+def validate_worker_mode(harness, mode):
+    if mode is not None:
+        choices = harnesses.WORKER_PERMISSION_MODES.get(harness)
+        if not choices:
+            raise UsageError(f"--permission-mode is unavailable for {harness}")
+        if mode not in choices:
+            raise UsageError(f"--permission-mode for {harness} requires one of: {', '.join(choices)}")
+
+
+def write_worker(db, args, command):
+    key = (args.harness, args.model, args.effort)
+    if command == "worker_add":
+        saved = db.execute("INSERT INTO workers VALUES (?, ?, ?, ?) ON CONFLICT (harness, model, effort) DO NOTHING",
+                           (*key, args.permission_mode))
+        if saved.rowcount == 0:
+            raise LedgerError("invalid_state", "Worker already exists. Remove the entry before replacing it.")
+    elif not db.execute("DELETE FROM workers WHERE harness=? AND model=? AND effort=?", key).rowcount:
+        raise LedgerError("invalid_state", "Worker not found. Run gongyu config show to see the current list.")
+    return {"workers": workers(db)}
+
+
 def config_show(db):
     routes, capabilities = {}, {}
     if db is not None:
         routes = {row["harness"]: row["default_route"] for row in db.execute("SELECT * FROM harness_settings")}
         for row in db.execute("SELECT * FROM harness_capabilities ORDER BY capability"):
             capabilities.setdefault(row["harness"], []).append(row["capability"])
-    return {"primary_lead": primary_lead(db),
+    return {"primary_lead": primary_lead(db), "workers": workers(db),
             "harnesses": [
                 {"harness": key, "default_route": routes.get(key, "default"),
                  "capabilities": capabilities.get(key, []), "can_lead": descriptor.lead is not None,
@@ -1195,6 +1241,8 @@ def write_report(db, args, command, at):
         return decide(db, args, at)
     if command == "lead":
         return write_lead(db, args, at)
+    if command in ("worker_add", "worker_remove"):
+        return write_worker(db, args, command)
     if command in ("route", "capabilities"):
         return config_write(db, args, command, at)
     if command in ("role_add", "capability_add"):
@@ -1207,6 +1255,8 @@ def write_report(db, args, command, at):
 def run(home, args):
     command = (getattr(args, "catalog_command", None) or getattr(args, "config_command", None)
                or getattr(args, "note_command", None) or args.ledger_command)
+    if command == "worker":
+        command = "worker_" + args.worker_command
     validate_args(args, command)
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"

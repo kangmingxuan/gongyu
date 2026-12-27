@@ -4,23 +4,23 @@
       "name": "Claude (Tech Lead)",
       "icon": "icons/claude.svg",
       "tint": false,
-      "run": ["claude", "--agent", "tech-lead", "--disallowedTools", "Agent", "--model", "<claude-lead-model>"]
+      "run": ["<lead-argv>"]
     },
     "antigravity-tech-lead": {
       "name": "Antigravity (Tech Lead)",
       "icon": "icons/antigravity.svg",
       "tint": false,
-      "run": ["agy", "--agent", "tech-lead", "--model", "<agy-lead-model>"]
+      "run": ["<lead-argv>"]
     },
     "copilot-tech-lead": {
       "name": "Copilot (Tech Lead)",
       "icon": "icons/copilot.svg",
-      "run": ["copilot", "--agent", "tech-lead", "--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage", "--model", "<copilot-lead-model>", "--reasoning-effort", "<effort>"]
+      "run": ["<lead-argv>"]
     },
     "codex-tech-lead": {
       "name": "Codex (Tech Lead)",
       "icon": "icons/codex.svg",
-      "run": ["codex", "--no-daemon", "-p", "tech-lead", "-m", "<codex-primary-model>", "-c", "model_reasoning_effort=<effort>"]
+      "run": ["<lead-argv>"]
     }
   }
 }

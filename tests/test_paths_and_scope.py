@@ -191,7 +191,7 @@ class ScopeTests(HostCase):
         for args in (("--harnesses", ""), ("--harnesses", "codex,"), ("--harnesses", "unknown"),
                      ("--harnesses", "codex,codex"), ("--manuals", "generate", "--runtime", "herdr"), ("--manuals", "existing"),
                      ("--copilot-home", "~/test"), ("--copilot-home", "relative"), ("--dry-run", "--check"),
-                     ("--herdr-app-home", self.home), ("--home", ""), ("--codex-home", "")):
+                     ("--herdr-app-home", "relative"), ("--home", ""), ("--codex-home", "")):
             self.call("apply", *args, code=2)
         self.call("doctor", "--manuals", "existing", code=2)
         self.assertEqual(list(self.home.iterdir()), [])

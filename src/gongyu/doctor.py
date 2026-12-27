@@ -123,11 +123,7 @@ def strip_markdown_comments_and_fences(text: str) -> str:
 
 def launch_command(binding, homes):
     harness, model, effort = binding["harness"], binding["model"], binding["effort"]
-    lead = harnesses.REGISTRY[harness].lead
-    if lead is None:
-        raise ValueError(f"{harness} is worker-only")
-    if effort == "default":
-        effort = None
+    argv = harnesses.lead_argv(harness, model, effort)
 
     def quote(value):
         if re.fullmatch(r"[\w./:@ +\-]+", value):
@@ -137,22 +133,17 @@ def launch_command(binding, homes):
         return shlex.quote(value)
 
     prefix = ""
-    if harness in ("codex", "copilot"):
-        harness_home = getattr(homes, harness)
+    if paths.launcher_home_differs(homes, harness, os.environ):
         variable = f"{harness.upper()}_HOME"
-        ambient = os.environ.get(variable)
-        try:
-            shell_home = Path(ambient) if ambient else Path.home() / f".{harness}"
-            if harness == "codex" and shell_home.parts[:1] == ("~",):
-                shell_home = paths.absolute(ambient, tilde=Path.home())
-        except (RuntimeError, ValueError):
-            shell_home = None
-        if harness_home != shell_home:
-            value = str(harness_home)
-            prefix = (f"$env:{variable}={powershell_literal(value)}; " if os.name == "nt"
-                      else f"{variable}={shlex.quote(value)} ")
-    command = f"{prefix}{harness} {' '.join(lead.argv)} {quote(model)}"
-    return command + (" " + lead.effort.format(quote(effort)) if effort else "")
+        value = str(getattr(homes, harness))
+        prefix = (f"$env:{variable}={powershell_literal(value)}; " if os.name == "nt"
+                  else f"{variable}={shlex.quote(value)} ")
+    model_index = len(harnesses.REGISTRY[harness].lead.argv) + 1
+    argv[model_index] = quote(model)
+    if effort != "default":
+        setting, equals, value = argv[-1].rpartition("=")
+        argv[-1] = setting + equals + quote(value)
+    return prefix + " ".join(argv)
 
 
 def cli_details(name, executable, probe):

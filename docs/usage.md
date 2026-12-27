@@ -18,7 +18,9 @@ For `gongyu config lead`, the route and model use the launch command's identifie
 - **Codex CLI:** `codex --no-daemon -p tech-lead -m "<codex-primary-model>" [-c model_reasoning_effort="<effort>"]`
 - **Copilot CLI:** `copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --model "<copilot-lead-model>" [--reasoning-effort "<effort>"]` *(always pass `--model`)*
 
-Kimi is worker-only. Read its starter with `gongyu show herdr/templates/kimi.md.template`.
+Kimi is worker-only. Read its template source with `gongyu show herdr/templates/kimi.md.template`.
+
+Under `--runtime herdr`, apply writes the Primary Tech Lead launcher and worker templates. Run `gongyu config worker add` or `gongyu config worker remove` with `--harness`, `--model`, and `--effort` to update the worker list. Read it back with `gongyu config show`. Run `gongyu apply` after changes to the lead or worker list, then verify with `gongyu doctor --strict`. [Herdr launch assets](advanced.md#1-herdr-gui-integration-herdr-app--hc)
 
 For terminal commands, waits, recovery, or window layout, the Tech Lead consults `hc --skill` or `herdr-app --skill` on demand. Gongyu's [safety rules](permissions-and-safety.md) and Tier-1 Hard Denies still apply. No global Herdr skill installation is required.
 
@@ -89,7 +91,7 @@ python -c "import hashlib, pathlib; print(hashlib.sha256((pathlib.Path.home() / 
     └── result-review-r1.md
 ```
 
-For optional Herdr GUI worker templates, `programs.json`, shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), custom homes, or removal, see **[docs/advanced.md](advanced.md)**.
+For Herdr GUI worker templates, `programs.json`, optional shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), custom homes, or removal, see **[docs/advanced.md](advanced.md)**.
 
 <a id="4-gongyu-ledger-daily-loop--command-reference"></a>
 

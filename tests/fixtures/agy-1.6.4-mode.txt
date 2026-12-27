@@ -1,0 +1,1 @@
+  --mode                          Set the agent execution mode for this session (accept-edits, auto, plan)

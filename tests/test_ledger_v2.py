@@ -537,7 +537,8 @@ class LedgerV2Tests(HostCase):
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertEqual(len(tables - {"sqlite_sequence"}), 15)
+            self.assertEqual(len(tables - {"sqlite_sequence"}), 16)
+            self.assertIn("workers", tables)
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("INSERT INTO bindings(agent_id,role) VALUES (1,'missing')")
             db.execute("INSERT INTO harness_settings(harness,updated_at) VALUES ('codex','now')")

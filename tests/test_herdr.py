@@ -6,12 +6,12 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
-from gongyu import assets, harnesses, herdr, paths
+from gongyu import harnesses, herdr, paths
 from gongyu.cli import main
 
 
 def starter(name):
-    return herdr.PLACEHOLDER.sub("example", assets.read(f"herdr/templates/{name}.md.template").decode())
+    return herdr.render_template(name, "example", "high")
 
 
 CLAUDE = harnesses.REGISTRY["claude"].worker_guard_argv
@@ -27,6 +27,7 @@ def template(command):
 class HerdrTests(HostCase):
     def setUp(self):
         super().setUp()
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
         self.core = self.home / ("AppData/Roaming/herdr-core" if os.name == "nt" else ".config/herdr-core")
         self.which.side_effect = lambda name: name if name in ("codex", *herdr.TOOLS) else None
 
@@ -73,6 +74,7 @@ class HerdrTests(HostCase):
             self.call("apply", "--check")
             self.call("apply", "--update-core")
             self.set_lead()
+            self.call("apply")
             self.call("doctor", "--strict")
             self.call("uninstall")
 
@@ -92,7 +94,8 @@ class HerdrTests(HostCase):
 
     def test_each_required_guard_is_checked(self):
         for name in ("claude", "copilot"):
-            argv = shlex.split(herdr.parse_herdr_template_frontmatter(starter(name))["command"])
+            raw = herdr.parse_herdr_template_frontmatter(starter(name))["command"]
+            argv = shlex.split(herdr.decode_herdr_scalar(raw))
             for guard in harnesses.REGISTRY[name].worker_guard_argv:
                 values = guard.split("=", 1)[1].split(",") if guard.startswith("--excluded-tools=") else [guard]
                 for value in values:
@@ -208,6 +211,7 @@ class HerdrTests(HostCase):
         with patch("subprocess.Popen", side_effect=AssertionError("unexpected subprocess")):
             self.call("apply")
             self.set_lead()
+            self.call("apply")
             report = self.call("doctor", "--strict")
             self.call("apply", "--check")
             self.assertEqual(report["summary"]["state"], "converged")
@@ -262,6 +266,7 @@ class HerdrTests(HostCase):
         with patch.object(paths, "entry", restricted):
             applied = self.call("apply")
             self.set_lead()
+            self.call("apply")
             for report in (applied, self.call("doctor", "--strict"), self.call("apply", "--check")):
                 self.assertEqual(report["legacy_manuals"], [str(visible)])
                 self.assertFalse(report["issues"])
@@ -283,6 +288,7 @@ class HerdrTests(HostCase):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply")
         self.set_lead()
+        self.call("apply")
         self.call("doctor", "--strict")
         template.write_text("---\nname: worker\ncommand: claude\n---\n", encoding="utf-8")
         self.assertIn("worker.md", str(self.call("doctor", "--strict", code=1)["herdr"]["issues"]))

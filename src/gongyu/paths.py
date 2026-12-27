@@ -295,6 +295,21 @@ class Homes:
         return paths
 
 
+def launcher_home_differs(homes, harness, environ=None):
+    if harness not in ("codex", "copilot"):
+        return False
+    if environ is None:
+        environ = os.environ
+    ambient = environ.get(f"{harness.upper()}_HOME")
+    try:
+        shell_home = Path(ambient) if ambient else Path.home() / f".{harness}"
+        if harness == "codex" and shell_home.parts[:1] == ("~",):
+            shell_home = absolute(ambient, tilde=Path.home())
+    except (RuntimeError, ValueError):
+        shell_home = None
+    return getattr(homes, harness) != shell_home
+
+
 def identity(path: Path, *, follow: bool = True) -> Path:
     # Resolve volume aliases and short Windows names. Keep the final skill link
     # distinct from the directory it intentionally references.

@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import assets, herdr, ledger, paths, roles
+from . import assets, harnesses, herdr, ledger, paths, roles
 from .harnesses import LEAD_HARNESSES
 from .scope import Scope
 
@@ -33,7 +33,7 @@ class Action:
 
     @property
     def pending(self):
-        return self.status in ("create", "update")
+        return self.status in ("create", "update", "remove")
 
 
 @dataclass
@@ -66,13 +66,15 @@ class Plan:
 
     def file(self, group, path, data, *, preserve=False, role=None, overwrite=True):
         info = paths.regular(path)
-        previous = None
+        if info is not None and preserve:
+            self.actions.append(Action(group, path, "ok"))
+            return
+        previous = path.read_bytes() if info is not None else None
+        self.file_snapshot(group, path, data, info, previous, role=role, overwrite=overwrite)
+
+    def file_snapshot(self, group, path, data, info, previous, *, role=None, overwrite=True):
         status = "create"
         if info is not None:
-            if preserve:
-                self.actions.append(Action(group, path, "ok"))
-                return
-            previous = path.read_bytes()
             if role and not roles.is_generated_file(role, previous):
                 raise ValueError(f"Independent role file at {path}")
             status = "ok" if previous == data else "update"
@@ -82,7 +84,8 @@ class Plan:
                 self.issues.append(f"{path} differs from the bundled asset. Review it and use --update-core.")
             if status == "update" and info.st_nlink > 1:
                 raise ValueError(f"Refusing to change a file with multiple hard links: {path}")
-            if status == "update" and not role and not info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH):
+            if (status == "update" and not role and group != "herdr-programs"
+                    and not info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)):
                 raise ValueError(f"Read-only destination: {path}")
         self.actions.append(Action(group, path, status, data=data, previous=previous, info=info))
 
@@ -100,6 +103,10 @@ class Plan:
         homes = self.homes
         protected = homes.globals() + homes.shadows(self.scope.harnesses)
         protected.append(homes.agents / "local/dispatch-log.md")
+        if self.scope.runtime == "herdr":
+            protected.extend((homes.herdr_core / "config.toml", homes.herdr_app / "settings.json"))
+            if not any(a.group == "ledger" for a in self.actions):
+                protected.extend((homes.overlay.with_name("ledger.db"), homes.overlay.with_name("matrix.md")))
         if not any(a.group == "overlay" and a.pending for a in self.actions):
             protected.append(homes.overlay)
         protected.extend(p for key, p in homes.roles().items() if key not in self.scope.harnesses)
@@ -174,6 +181,97 @@ def legacy_manual_paths(homes):
     return found
 
 
+def plan_herdr(plan, ownership, *, inspect):
+    homes, scope = plan.homes, plan.scope
+    issues_before = len(plan.issues)
+    for tool in herdr.TOOLS:
+        if not scope.clis[tool]:
+            plan.issues.append(f"Herdr dispatch requires {tool} on PATH")
+    database = homes.overlay.with_name("ledger.db")
+    lead, workers = None, []
+    with plan.checking("ledger", database):
+        if ledger.database_info(database) is not None:
+            with ledger.read_database(database) as db:
+                lead, workers = ledger.primary_lead(db), ledger.workers(db)
+
+    managed_program = (lead is not None and lead["harness"] in LEAD_HARNESSES and lead["harness"] in scope.harnesses
+                       and ledger.launchable_lead(lead["model"], lead["effort"]))
+    if managed_program:
+        plan_program(plan, lead, ownership["programs"])
+    managed_templates = plan_templates(plan, workers, ownership["templates"])
+    plan.herdr_issues = plan.issues[issues_before:] + herdr.inspect(
+        homes, warnings=plan.herdr_warnings if inspect else None, managed_templates=managed_templates,
+        managed_programs=managed_program)
+    plan.issues[issues_before:] = plan.herdr_issues
+
+
+def plan_program(plan, lead, ownership):
+    path = plan.homes.herdr_app / "programs.json"
+    harness = lead["harness"]
+    with plan.checking("herdr-programs", path):
+        target = herdr.read_target(path)
+        info = target.stat() if target else None
+        previous = target.read_bytes() if target else None
+        data = herdr.read_programs(previous.decode("utf-8")) if target else {"programs": {}}
+        if paths.launcher_home_differs(plan.homes, harness):
+            variable = f"{harness.upper()}_HOME"
+            raise ValueError(f"Herdr run cannot set {variable}. Set {variable} to {getattr(plan.homes, harness)} "
+                             "in both the Herdr app and Gongyu environments, or select the ambient harness home.")
+        key = herdr.PROGRAM_KEYS[harness]
+        desired = herdr.lead_program(harness, lead["model"], lead["effort"])
+        changed = data["programs"].get(key) != desired
+        data["programs"][key] = desired
+        output = herdr.program_bytes(data)
+        herdr.check_programs(output.decode("utf-8"))
+        paths.regular(path)  # Manage only ordinary paths even when inspection followed a link.
+        plan.file_snapshot("herdr-programs", path, output if changed else previous, info, previous)
+        directory = str(paths.identity(path.parent, follow=False))
+        ownership[directory] = sorted({*ownership.get(directory, ()), key})
+
+
+def plan_templates(plan, workers, ownership):
+    directory = plan.homes.herdr_core / "templates"
+    location = str(paths.identity(directory, follow=False))
+    owned = {paths.identity(directory / name, follow=False): name for name in ownership.get(location, ())}
+    wanted = {}
+    for worker in workers:
+        harness, model, effort = (worker[field] for field in ("harness", "model", "effort"))
+        if harness not in harnesses.REGISTRY or not ledger.launchable_lead(model, effort):
+            with plan.checking("herdr-template", directory):
+                raise ValueError("Invalid worker launch identity in ledger.db")
+            continue
+        path = directory / herdr.template_name(harness, model, effort)
+        with plan.checking("herdr-template", path):
+            ledger.validate_worker_mode(harness, worker["permission_mode"])
+            identity = paths.identity(path, follow=False)
+            if identity in wanted:
+                raise ValueError("Worker identities map to the same Herdr filename. Remove one with gongyu config worker remove.")
+            wanted[identity] = path.name
+            target = herdr.read_target(path)
+            if target is not None and identity not in owned:
+                raise ValueError("Unowned worker template. Move it to another filename or remove this worker from the list.")
+            data = herdr.render_template(**worker)
+            if (warning := herdr.check_template(data)):
+                raise ValueError(warning)
+            plan.file("herdr-template", path, data.encode("utf-8"))
+    for name in sorted(owned[key] for key in owned.keys() - wanted.keys()):
+        path = directory / name
+        with plan.checking("herdr-template", path):
+            if herdr.read_target(path) is None:
+                continue
+            info = paths.regular(path)
+            if info.st_nlink != 1:
+                raise ValueError("Refusing to remove a file with multiple hard links")
+            if os.name == "nt" and paths.is_readonly(info.st_mode):
+                raise ValueError("Read-only destination. Make the generated template writable and retry.")
+            plan.actions.append(Action("herdr-template", path, "remove", previous=path.read_bytes(), info=info))
+    if wanted:
+        ownership[location] = sorted(wanted.values())
+    else:
+        ownership.pop(location, None)
+    return set(owned.values()) | set(wanted.values())
+
+
 def build(homes, scope, *, update=False, inspect=False):
     plan = Plan(homes, scope)
     try:
@@ -197,12 +295,9 @@ def build(homes, scope, *, update=False, inspect=False):
                 if paths.entry(shadow) is not None:
                     plan.shadows.append(str(shadow))
                     plan.issues.append(f"Active harness shadow: {shadow}")
+        ownership = herdr.ownership(scope.saved)
         if scope.runtime == "herdr":
-            for tool in herdr.TOOLS:
-                if not scope.clis[tool]:
-                    plan.issues.append(f"Herdr dispatch requires {tool} on PATH")
-            plan.herdr_issues = herdr.inspect(homes, warnings=plan.herdr_warnings if inspect else None)
-            plan.issues.extend(plan.herdr_issues)
+            plan_herdr(plan, ownership, inspect=inspect)
 
         policy = assets.read(assets.CORE["sources/tech-lead.md"])
         for rel, asset in assets.CORE.items():
@@ -255,7 +350,7 @@ def build(homes, scope, *, update=False, inspect=False):
                     link = homes.home / rel / skill
                     with plan.checking("link", link):
                         plan.link(link, homes.agents / "skills" / skill)
-        record = scope.record()
+        record = scope.record(ownership)
         if scope.saved == record:
             plan.actions.append(Action("scope", homes.record, "ok"))
         else:
@@ -299,7 +394,10 @@ def execute(plan):
                              and path.read_bytes() == action.previous)
             if not unchanged:
                 raise ValueError(f"Destination changed since preflight: {path}")
-            if action.group == "directory":
+            if action.status == "remove":
+                path.unlink()
+                written.append(action)
+            elif action.group == "directory":
                 path.mkdir()
                 created.append(path)
             elif action.group == "link":
@@ -334,6 +432,8 @@ def execute(plan):
                 paths.ancestors(path)
                 if action.group == "link":
                     paths.remove_directory_link(path, action.target)
+                elif action.status == "remove":
+                    paths.atomic_file(path, action.previous, stat.S_IMODE(action.info.st_mode), None)
                 else:
                     current = paths.regular(path)
                     if not current or current.st_nlink != 1 or path.read_bytes() != action.data:

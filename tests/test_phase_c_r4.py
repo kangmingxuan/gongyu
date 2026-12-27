@@ -184,6 +184,47 @@ class PhaseCFixTests(HostCase):
             view.line('Message ' + 'word ' * 16 + value)
         self.assertTrue(any(value in line for line in stream.getvalue().splitlines()))
 
+    def test_protected_path_does_not_split_punctuated_suffixes(self):
+        from gongyu.ui import Display
+        for suffix in ('.txt', ',suffix', ';option', ':8080', '.\u4e2d'):
+            with self.subTest(suffix=suffix), patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
+                stream = Terminal()
+                view = Display(stream, 'never')
+                view.paths.add('/tmp/example')
+                token = '/tmp/example' + suffix
+                view.line('Message ' + 'word ' * 16 + token + ' more text here')
+                self.assertTrue(any(token in line for line in stream.getvalue().splitlines()), stream.getvalue())
+        path = '/tmp/a directory with spaces'
+        for punctuation in ('.', ',', ';', ':'):
+            for ending in ('', ' more text', '" more text', "' more text", '] more text', ') more text'):
+                with self.subTest(punctuation=punctuation, ending=ending), patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
+                    stream = Terminal()
+                    view = Display(stream, 'never')
+                    view.paths.add(path)
+                    view.line('Message ' + 'word ' * 16 + path + punctuation + ending)
+                    self.assertIn(path, stream.getvalue().splitlines())
+
+    def test_open_grant_target_stays_whole_in_tty_modes(self):
+        from textwrap import wrap
+        from gongyu.ui import cell_width
+        target = 'Read /tmp/' + ('directory with spaces/' * 4) + 'report \u4e2d'
+        self.assertGreater(cell_width(target), 80)
+        self.call('ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner', '--target', target,
+                  '--expires-in', '1h', '--reason', 'review')
+        for mode in ('plain', 'color', 'no-rich'):
+            with self.subTest(mode=mode):
+                output = self.tty(['ledger', 'open'], mode)
+                self.assertIn(target, output.splitlines())
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'), redirect_stdout(out), redirect_stderr(err):
+            code = main(['ledger', 'open', '--home', str(self.home), '--color=never'])
+        self.assertEqual((code, err.getvalue()), (0, ''))
+        expected = wrap(target, width=80, initial_indent='    Target: ', subsequent_indent=' ' * 12,
+                        drop_whitespace=False, break_long_words=False, break_on_hyphens=False)
+        lines = out.getvalue().splitlines()
+        start = lines.index(expected[0])
+        self.assertEqual(lines[start:start + len(expected)], expected)
+
     def test_preview_includes_evidence_and_only_last_agent_note(self):
         identity = ('--harness', 'codex', '--model', 'example', '--effort', 'default')
         for attempt, route in (('first', 'default'), ('second', 'edge')):

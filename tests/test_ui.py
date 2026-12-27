@@ -482,13 +482,17 @@ assert 'rich' not in sys.modules
             self.assertNotIn("Active Cooldowns", work)
             self.assertNotIn(attempt, work)
             lines = work.splitlines()
-            start = next(i for i, line in enumerate(lines) if line.startswith("    Target: "))
-            target_lines = [lines[start][12:]]
-            for line in lines[start + 1:]:
-                if not line.startswith(" " * 12):
-                    break
-                target_lines.append(line[12:])
-            self.assertEqual("".join(target_lines), target)
+            if stream is Terminal:
+                start = lines.index("    Target:")
+                self.assertEqual(lines[start + 1], target)
+            else:
+                start = next(i for i, line in enumerate(lines) if line.startswith("    Target: "))
+                target_lines = [lines[start][12:]]
+                for line in lines[start + 1:]:
+                    if not line.startswith(" " * 12):
+                        break
+                    target_lines.append(line[12:])
+                self.assertEqual("".join(target_lines), target)
             self.assertNotIn("fixture-tree", work)
             for value in ("fixture-tree", "Terminal: t1", "Created:", attempt):
                 self.assertIn(value, ledger("open", "-v", stream=stream()))
@@ -834,7 +838,7 @@ assert 'rich' not in sys.modules
             self.assertNotIn("expired fixture", text)  # SQL excludes decisions that already expired.
             lines = text.splitlines()
             start = next(i for i, line in enumerate(lines) if line.startswith("    Target:"))
-            self.assertTrue(lines[start + 1].startswith("            "))
+            self.assertEqual(lines[start + 1], target)
             self.assertIn("x" * 90, text)
             self.assertTrue(any(line.rstrip().endswith("final clause.") for line in lines))
             verbose = self.output(*flags, "-v")

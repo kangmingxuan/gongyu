@@ -118,7 +118,8 @@ class Display:
                 return
             if cell_width(value) > width:
                 for path in sorted(self.paths, key=len, reverse=True):
-                    match = re.search(r'''(?<![^\s"'(\[=:])''' + re.escape(path) + r'''(?=$|[\s"'.,;:)\]])''', value)
+                    match = re.search(r'''(?<![^\s"'(\[=:])''' + re.escape(path)
+                                      + r'''(?=$|[\s"')\]]|[.,;:]+(?=$|[\s"')\]]))''', value)
                     if match:
                         before, after = value[:match.start()], value[match.end():]
                         if before.strip():
@@ -626,10 +627,13 @@ def open_work(view, args, report):
         expiry = expiry_text(row["expires_at"], args.verbose, now=current)
         view.line(f"  #{row['decision_id']} {row['action']} | {row['actor']} | {expiry}", "bold")
         if row["target"]:
-            for line in wrap(printable(row["target"]), width=max(width, 13), initial_indent="    Target: ",
-                             subsequent_indent=" " * 12, drop_whitespace=False, break_long_words=False,
-                             break_on_hyphens=False):
-                view.show(view.text(line), line=True)
+            if view.stream.isatty():
+                view.field("    Target: ", row["target"])
+            else:
+                for line in wrap(printable(row["target"]), width=max(width, 13), initial_indent="    Target: ",
+                                 subsequent_indent=" " * 12, drop_whitespace=False, break_long_words=False,
+                                 break_on_hyphens=False):
+                    view.show(view.text(line), line=True)
         if row["role"]:
             view.line(f"    {row['role']} | {binding(row)}")
         elif row.get("scope") == "agent":

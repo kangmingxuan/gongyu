@@ -9,7 +9,7 @@
 <h1 align="center">Gongyu (攻玉)</h1>
 
 <p align="center">
-  <strong>Cross-family multi-agent orchestration for Claude Code, Codex CLI, GitHub Copilot CLI, and Antigravity (<code>agy</code>).</strong><br>
+  <strong>Cross-family multi-agent orchestration for Claude Code, Codex CLI, GitHub Copilot CLI, Antigravity (<code>agy</code>), and Kimi workers.</strong><br>
   <em>"他山之石，可以攻玉" — Stones from another hill can polish jade.</em>
 </p>
 
@@ -119,7 +119,7 @@ uv tool install git+https://github.com/kangmingxuan/gongyu.git
 gongyu doctor
 ```
 
-Hand one-shot onboarding to your favorite coding CLI (`claude`, `agy`, `codex`, or `copilot`):
+Hand one-shot onboarding to your favorite lead-capable coding CLI (`claude`, `agy`, `codex`, or `copilot`):
 
 > Ask your coding agent to run `gongyu show docs/setup.md`, follow [the setup guide](docs/setup.md), and confirm your harness scope and Primary Tech Lead before applying changes.
 
@@ -143,7 +143,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | --- | --- |
 | `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints `Launch:` (`primary_launch_command` in JSON) (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, Windows NTFS directory junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr`, `--runtime none`). |
-| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and routing matrix capped at 6,000 UTF-8 bytes (`assign`, `assess`, `decide`, `matrix`, `open`). Read history with `log`. Use `gongyu ledger <subcommand> --json` for JSON. |
+| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and Routing Matrix capped at 6,000 UTF-8 bytes (`assign`, `assess`, `decide`, `matrix`, `open`). Read history with `log`. Use `gongyu ledger <subcommand> --json` for JSON. |
 | `gongyu config worker add\|remove` | Maintains the worker list for Herdr templates. Read it with `gongyu config show`. |
 | `gongyu uninstall` | Removes verified roles, core assets, `dispatch-brief` and `capability-probe` links or junctions, recorded Herdr launch assets, and the installation record. Preserves `~/.agents/local/`, personal configs, and legacy Herdr skills (`--dry-run`, `--json`). See [ownership](docs/overlays.md). |
 | `gongyu show [ASSET] [--raw]` | List bundled assets or print one by full ID or unique short name (for example, `setup`). Use `--raw` for the original bytes on a terminal. |

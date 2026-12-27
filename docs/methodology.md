@@ -36,10 +36,10 @@ Effective routing matches **both** harness capabilities and model independence:
 
 Real-world reliability depends on the full execution tuple, not a model name alone:
 
-- **`harness`**: CLI tool adapters, prompt framing, batch/browser tools, and permission mechanics (`claude`, `agy`, `codex`, `copilot`).
+- **`harness`**: CLI tool adapters, prompt framing, batch/browser tools, and permission mechanics (`claude`, `agy`, `codex`, `copilot`, and worker-only `kimi`; read current harness settings and lead eligibility with `gongyu config show`).
 - **`route`**: access path to the model. Read default routes with `gongyu config show` and recorded routes with `gongyu ledger matrix`.
 - **`model`**: exact pinned model identifier.
-- **`effort`**: reasoning effort. Use `default` for the harness default. Read recorded efforts with `gongyu ledger matrix`.
+- **`effort`**: reasoning effort. Use `default` for the harness default. Read recorded efforts with `gongyu ledger matrix`. For Kimi, the effort value records the expected `[thinking] effort` setting in Kimi's config and does not change launch argv; confirm the displayed effort before scoring.
 - **`role`**: task class and verification method. Read the current catalog with `gongyu ledger role list`.
 
 Gongyu tracks qualification per `(harness, route, model, effort, role)` rather than assuming one model ranks best at every role or across endpoints.
@@ -48,7 +48,7 @@ Gongyu tracks qualification per `(harness, route, model, effort, role)` rather t
 
 ## 3. Deterministic `Agent x Role` Lifecycle
 
-Read current lifecycle state with `gongyu ledger matrix`. Each `(harness, route, model, effort, role)` tuple progresses through four core states in `~/.agents/local/ledger.db`, with an optional `Primary` marker (`is_primary`, at most one per `role`) and two non-destructive transient flags (`reverify` and `cooldown`):
+Read current lifecycle state with `gongyu ledger matrix`. Each `(harness, route, model, effort, role)` tuple progresses through four core states in `~/.agents/local/ledger.db`, with an optional `Primary` marker (`is_primary`, at most one per `role`) and non-destructive transient flags (`open` for bindings with unassessed attempts, `reverify`, and `cooldown`; JSON reports `open` as `active` and CLI output reports `unassessed`):
 
 ```mermaid
 stateDiagram-v2
@@ -110,7 +110,7 @@ Gongyu standardizes on **`Shadow Trials`** because each run is a controlled, hyp
 1. Pick a verifiable medium-scope task (clear tests, factual check, review precision, or scope discipline) and write evaluation criteria before inspecting outputs. Skip extra shadows by default when co-reviewers are already active. Reuse the primary task and evaluation criteria for the shadow, updating routing, mode, isolated paths, and the stricter shadow write or plan-only boundaries in step 3.
 2. Register the primary worker (`--mode primary`) and shadow candidate (`--mode shadow-trial`) via `gongyu ledger assign` with explicit `--effort` and `--trust-level`.
 3. Match write boundaries to the role under trial:
-   - **Writing `Shadow Trial`** (candidate implementer or doc writer): runs in its **own isolated `git worktree`** with a distinct result file (`TASK-WORKER-r1.md`), edits only in-scope files inside **that isolated worktree** plus its result file to build and test its candidate change, and **never commits, pushes, merges, edits shared/global configs, or mutates live systems**.
+   - **Writing `Shadow Trial`** (candidate implementer or doc writer): runs in its **own isolated `git worktree`** (branch `<type>/<short-topic>` at `WORKTREE_ROOT/REPO/<branch-slug>`, replacing `/` with `-`) with a distinct result file (`result-<worker>-r<round>.md`), edits only in-scope files inside **that isolated worktree** plus its result file to build and test its candidate change, and **never commits, pushes, merges, edits shared/global configs, or mutates live systems**.
    - **Read-only or live-ops `Shadow Trial`** (candidate reviewer, auditor, or live-ops planner): writes **only its own result file** with zero repository/config edits or live mutations (for live ops, the shadow writes an execution plan only).
 4. Compare live-ops shadow plans against verified primary actions. Score both attempts with `gongyu ledger assess` (`--true-catches`, `--false-positives`, `--rework`, `--scope-clean`). The primary worker ships by default; selectively adopt verified review findings or standalone test cases from the shadow, or adopt the shadow's verified isolated worktree **whole** only if replacing a failed primary—never splice code hunks.
 
@@ -127,6 +127,6 @@ flowchart LR
     Hot -->|"fast read per dispatch"| TL["Tech Lead Routing"]
 ```
 
-- **Cold (`~/.agents/local/runs/YYYY/MM/YYYY-MM-DD-<topic>/`)**: full dispatch briefs, per-round worker reports, and raw verification outputs. Kept outside repositories and read on demand when auditing specific runs (`gongyu doctor` reports any legacy dispatch log for owner review).
-- **Warm (`~/.agents/local/ledger.db`)**: transactional SQLite database storing structured attempt records, scored outcomes, automatic lifecycle transitions, cooldowns, and temporary approval grants. Use `gongyu ledger open` to recover active state after session resume or compaction without rebuilding `matrix.md`. Use `gongyu ledger log` to inspect past events.
-- **Hot (`~/.agents/local/matrix.md`)**: compact Markdown snapshot capped at **6,000 UTF-8 bytes**, regenerated automatically on `assess`, `decide`, `remove-agent`, and `matrix --refresh`. Use `gongyu ledger matrix` to read current routing evidence without writing. The `--role` and `--capability` filters affect only displayed output.
+- **Cold (`~/.agents/local/runs/YYYY/MM/YYYY-MM-DD-<topic>/`)**: full dispatch briefs (`brief-<worker>-r<round>.md`, or `brief.md` when shared), per-round worker reports (`result-<worker>-r<round>.md`), capability probe records (`probe-<harness>-r<round>.md`), and raw verification outputs. Kept outside repositories and read on demand when auditing specific runs (`gongyu doctor` reports any legacy dispatch log for owner review).
+- **Warm (`~/.agents/local/ledger.db`)**: transactional SQLite database storing structured attempt records, scored outcomes, automatic lifecycle transitions, cooldowns, and temporary approval grants. Use `gongyu ledger open` to recover unassessed attempts, active grants, and cooldowns after session resume or compaction without rebuilding `matrix.md`. Use `gongyu ledger log` to inspect past events.
+- **Hot (`~/.agents/local/matrix.md`)**: compact Routing Matrix snapshot capped at **6,000 UTF-8 bytes**, regenerated automatically on `assess`, `decide`, `remove-agent`, and `matrix --refresh`. Use `gongyu ledger matrix` to read current routing evidence without writing. The `--role` and `--capability` filters affect only displayed output.

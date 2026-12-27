@@ -82,7 +82,7 @@ class UITests(HostCase):
         self.call("apply", "--harnesses", "agy", "--runtime", "none")
         self.call("config", "worker", "add", "--harness", "agy", "--model", "example",
                   "--effort", "default", "--permission-mode", "auto")
-        show = self.output("config", "show", *home)
+        show = self.output("config", "show", *home, "-v")
         self.assertIn("Worker permission modes: accept-edits, auto", show)
         self.assertIn("Effort choices from captured help: default, none, low, medium, high, xhigh, max", show)
         self.assertIn("Effort choices: unverified", show)
@@ -600,7 +600,7 @@ assert 'rich' not in sys.modules
             self.assertIn("default/worker: unverified", self.output(*doctor))
 
     def test_config_show_reports_worker_launch_guards(self):
-        output = self.output("config", "show", "--home", self.home, "--color=never")
+        output = self.output("config", "show", "--home", self.home, "--color=never", "-v")
         self.assertIn("claude | route default | capabilities - | lead and worker | "
                       "worker guards: nested delegation launch, hc lifecycle launch", output)
         self.assertIn("copilot | route default | capabilities - | lead and worker | "
@@ -782,8 +782,7 @@ assert 'rich' not in sys.modules
     def test_narrow_catalog_preserves_asset_ids_and_descriptions(self):
         with patch.dict(os.environ, COLUMNS="80"):
             text = SGR.sub("", self.output("show"))
-        lines = [line.split("│")[-2].strip() for line in text.splitlines() if line.startswith("│")]
-        descriptions = " ".join(" ".join(lines).split())
+        descriptions = " ".join(text.split())
         for asset, description in assets.CATALOG.items():
             self.assertIn(asset, text)
             self.assertIn(description, descriptions)
@@ -807,7 +806,7 @@ assert 'rich' not in sys.modules
             text = SGR.sub("", self.output(*flags))
             filtered = SGR.sub("", self.output(*flags, "--role", "design-consultation"))
             verbose = SGR.sub("", self.output(*flags, "--role", "design-consultation", "-v"))
-        self.assertIn("4 bindings with unassessed attempts", text)
+        self.assertIn("4 bindings with unassessed attempts", " ".join(text.split()))
         self.assertLess(text.index("code-review"), text.index("design-consultation"))
         self.assertLess(filtered.index("high"), filtered.rindex(models[0]))
         for model in models:
@@ -1066,7 +1065,7 @@ assert 'rich' not in sys.modules
                          {"assignments": [], "decisions": [row]})
         raw = stream.getvalue()
         text = SGR.sub("", raw)
-        self.assertIn("[bold red]markup[/bold red] (1) | expires in 8d", text)
+        self.assertIn("[bold red]markup[/bold red] (1) | expires in 8d", " ".join(text.split()))
         header = next(line for line in raw.splitlines() if "Standing" in line)
         self.assertIn("\x1b[2m", header)
         self.assertNotIn("\x1b[31m", raw)

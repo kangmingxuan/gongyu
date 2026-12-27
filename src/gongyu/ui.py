@@ -87,7 +87,15 @@ class Display:
             write(self.stream, capture.get())
 
     def line(self, value, style=""):
-        self.show(self.text(value, style), line=True)
+        value = printable(value)
+        if self.stream.isatty() and not value.startswith("Next: "):
+            width = shutil.get_terminal_size((80, 24)).columns
+            indent = value[:len(value) - len(value.lstrip())]
+            for line in wrap(value, width=width, break_long_words=False, break_on_hyphens=False,
+                             subsequent_indent=indent, replace_whitespace=False, drop_whitespace=True) or [""]:
+                self.show(self.text(line, style), line=True)
+        else:
+            self.show(self.text(value, style), line=True)
 
     def next(self, value):
         self.line("Next: " + value, "bold cyan")
@@ -113,6 +121,16 @@ class Display:
         return "\n".join("  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in lines)
 
     def records(self, headers, rows, *, wrap_column):
+        if self.stream.isatty():
+            width = shutil.get_terminal_size((80, 24)).columns
+            widths = [max(len(printable(name)), *(len(printable(row[i])) for row in rows))
+                      for i, name in enumerate(headers)]
+            if sum(widths) + 3 * len(headers) + 1 > width:
+                for row in rows:
+                    for name, value in zip(headers, row):
+                        self.line(f"  {name}: {value}")
+                    self.line("")
+                return
         if not self.console:
             self.show(self.table(headers, rows, rounded=True))
             return
@@ -504,7 +522,7 @@ def open_work(view, args, report):
             for line in wrap(printable(row["target"]), width=max(width, 13), initial_indent="    Target: ",
                              subsequent_indent=" " * 12, drop_whitespace=False, break_long_words=False,
                              break_on_hyphens=False):
-                view.line(line)
+                view.show(view.text(line), line=True)
         if row["role"]:
             view.line(f"    {row['role']} | {binding(row)}")
         elif row.get("scope") == "agent":
@@ -641,9 +659,17 @@ def receipt(view, args, report):
         note_lines(view, report["notes"], indent="  ")
     elif args.ledger_command == "assess":
         view.line(f"Assessment {report['assessment_id']} | state: {report['state']} (matrix.md updated)", "bold green")
+        if view.stream.isatty():
+            view.line(f"  Attempt: {report['attempt_id']}")
     else:
         action = report["action"]
         view.line(f"Decision {report['decision_id']} | action: {action} (matrix.md updated)", "bold green")
+        if view.stream.isatty():
+            view.line(f"  Actor: {report['actor']}")
+            if report['target'] is not None:
+                view.line(f"  Target: {report['target']}")
+            if report['expires_at'] is not None:
+                view.line(f"  Expires: {report['expires_at']}")
         if action == "revoke":
             view.line(f"  Revoked decision #{report['revoked_decision_id']}")
         if report.get("scope") == "agent":
@@ -673,13 +699,16 @@ def catalog_rows(view, rows):
             view.line("  " + row["description"])
 
 
-def harness_rows(view, rows):
+def harness_rows(view, rows, *, compact=False):
     for row in rows:
         guards = row["launch_guards"]
         nested = "launch" if guards["nested_delegation"] else "prompt"
         lifecycle = "launch" if guards["hc_lifecycle"] else "prompt"
         role = "lead and worker" if row["can_lead"] else "worker only"
         capabilities = ", ".join(row["capabilities"]) or "-"
+        if compact:
+            view.line(f"{row['harness']} | route {row['default_route']} | capabilities {capabilities}")
+            continue
         view.line(f"{row['harness']} | route {row['default_route']} | capabilities {capabilities} | "
                   f"{role} | worker guards: nested delegation {nested}, hc lifecycle {lifecycle}")
         modes = row["worker_permission_modes"]
@@ -804,7 +833,8 @@ def render(args, report, stream):
         elif "capability" in report:
             catalog_rows(view, [report["capability"]])
         elif "harnesses" in report or "settings" in report:
-            harness_rows(view, report["harnesses"] if "harnesses" in report else [report["settings"]])
+            harness_rows(view, report["harnesses"] if "harnesses" in report else [report["settings"]],
+                         compact=stream.isatty() and args.config_command == "show" and not args.verbose)
         if "workers" in report:
             workers = report["workers"]
             view.line("Herdr workers" if workers else "Herdr workers: none configured")
@@ -819,14 +849,26 @@ def render(args, report, stream):
     elif args.ledger_command in ("acceptance_record", "acceptance_list"):
         rows = [report["acceptance"]] if "acceptance" in report else report["acceptances"]
         if rows:
-            view.show(view.table(["ID", "Harness", "Route", "Mode", "Version", "Result"],
+            if stream.isatty():
+                view.records(("ID", "Harness", "Route", "Mode", "Version", "Result", "Evidence", "Actor", "Time"),
+                             [(str(r["id"]), r["harness"], r["route"], r["launch_mode"], r["harness_version"],
+                               r["result"], r["report"], r["actor"], r["created_at"]) for r in rows], wrap_column="Evidence")
+            else:
+                view.show(view.table(["ID", "Harness", "Route", "Mode", "Version", "Result"],
                                  [(str(r["id"]), r["harness"], r["route"], r["launch_mode"], r["harness_version"],
                                    r["result"]) for r in rows]))
         else:
             view.line("No acceptance records.")
     elif args.ledger_command == "remove-agent":
-        view.line("Removed agent: " + binding(report["agent"]), "bold green")
-        view.line("Verified archive: " + report["archive"])
+        if report.get("dry_run"):
+            view.line("Removal preview: " + binding(report["agent"]))
+            view.line("Archive directory: " + report["archive_directory"])
+            view.line("Matrix to rebuild: " + report["matrix"])
+            for name in ("bindings", "events", "details", "worker_notes"):
+                view.line(name + ": " + repr(report[name]))
+        else:
+            view.line("Removed agent: " + binding(report["agent"]), "bold green")
+            view.line("Verified archive: " + report["archive"])
     elif args.ledger_command == "matrix":
         matrix(view, args, report)
     elif args.ledger_command == "open":
@@ -837,7 +879,18 @@ def render(args, report, stream):
         for warning in report.get("warnings", ()):
             view.line("Warning: " + warning, "bold yellow")
     step = report["next"]
+    if stream.isatty() and args.command == "config" and args.config_command == "show":
+        step = ""
+    if stream.isatty() and args.command == "ledger" and args.ledger_command == "acceptance_list":
+        step = ""
+    if stream.isatty() and args.command == "ledger":
+        from .guidance import follow
+        if args.ledger_command == "note" and args.note_command == "note_list":
+            step = follow(args, "ledger open")
+        elif args.ledger_command == "open" and report.get("assignments") and not args.verbose:
+            step = follow(args, "ledger open -v")
     if "overlay" in report:
         path = report["overlay"]["path"]
         step = step.replace(f" in {path}, then run ", f" in {display_path(path, args)}, then run ", 1)
-    view.next(step)
+    if step:
+        view.next(step)

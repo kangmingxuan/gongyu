@@ -798,7 +798,8 @@ def decide(db, args, at):
     if args.action in ("promote-primary", "clear-primary", "retire", "retest"):
         apply_binding_event(db, binding, decision_id, at, preserve_clear=False)
     report = {"decision_id": decision_id, "action": args.action, "attempt_id": attempt_id,
-              "binding": {key: binding[key] for key in KEY} if binding else None, "binding_created": created}
+              "binding": {key: binding[key] for key in KEY} if binding else None, "binding_created": created,
+              "actor": args.actor, "target": args.target, "expires_at": expiry}
     if created and (warning := harnesses.effort_warning(binding["harness"], binding["effort"])):
         report["warnings"] = [warning]
     if args.action == "revoke":
@@ -1364,6 +1365,26 @@ def run(home, args):
     validate_args(args, command)
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
+    if command == "remove-agent" and args.dry_run:
+        if database_info(path) is None:
+            raise LedgerError("unknown_agent", "No agent matches the removal selector.")
+        with read_database(path) as db:
+            db.execute("PRAGMA temp_store=MEMORY")
+            agent = prepare_removal(db, args)
+            bindings = [dict(row) for row in db.execute("SELECT * FROM bindings WHERE agent_id=? ORDER BY id", (agent["id"],))]
+            events = [dict(row) for row in db.execute("SELECT * FROM events WHERE id IN (SELECT id FROM removal_events) ORDER BY id")]
+            details = {}
+            for table in ("assignments", "assessments", "transitions", "decisions"):
+                details[table] = [dict(row) for row in db.execute(f"SELECT * FROM {table} WHERE event_id IN (SELECT id FROM removal_events) ORDER BY event_id")]
+            details["decision_evidence"] = [dict(row) for row in db.execute("SELECT * FROM decision_evidence WHERE decision_id IN (SELECT id FROM removal_events) ORDER BY decision_id")]
+            notes = []
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_notes'").fetchone():
+                notes = [dict(row) for row in db.execute("""SELECT * FROM worker_notes WHERE harness=? AND model=? AND model<>''
+                    AND NOT EXISTS (SELECT 1 FROM agents WHERE harness=? AND model=? AND id<>?)""",
+                    (agent["harness"], agent["model"], agent["harness"], agent["model"], agent["id"]))]
+            return {"dry_run": True, "agent": {k: agent[k] for k in AGENT_KEY}, "bindings": bindings,
+                    "events": events, "details": details, "worker_notes": notes,
+                    "archive_directory": str(path.parent / "archive"), "matrix": str(matrix)}
     if command in ("open", "log", "show", "role_list", "capability_list", "acceptance_list", "note_list") or (
             command == "matrix" and not args.refresh):
         if database_info(path) is None:

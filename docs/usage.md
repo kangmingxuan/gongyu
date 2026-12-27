@@ -94,6 +94,14 @@ python -c "import hashlib, pathlib, sys; print(hashlib.sha256((pathlib.Path(sys.
 
 For Herdr GUI worker templates, `programs.json`, optional shell shortcuts (`cltl`/`atl`/`ctl`/`cxtl`), custom homes, or removal, see **[docs/advanced.md](advanced.md)**.
 
+### Human output conventions
+
+Interactive catalog and matrix tables use labeled records when they do not fit. Color adds emphasis but does not change the meaning. Acceptance records show the evidence reference, actor, and time. Use `ledger open -v` for full attempt IDs and `config show -v` for launch guards and other harness details. Redirected output and `--raw` retain their existing formats. JSON reports include the complete structured data.
+
+### Recover a damaged ledger
+
+Stop all Gongyu writers first. Back up `ledger.db` and any `ledger.db-wal`, `ledger.db-shm`, and `ledger.db-journal` files together. Preserve `matrix.md` too. Restore a verified ledger backup and its required SQLite sidecars, or preserve the original files before you recreate an empty ledger. An empty ledger loses routing history. The existing matrix may prevent creation to protect that history. Inspect and preserve it before you move it aside. Run `gongyu ledger open` with the same `--home` after recovery.
+
 <a id="4-gongyu-ledger-daily-loop--command-reference"></a>
 
 ## 5. Read the Routing Records
@@ -279,7 +287,7 @@ gongyu ledger matrix --capability browser --capability image-input
 
 ### Remove an Agent
 
-Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for unassessed attempts. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has unassessed attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Removing the last agent for a harness and model also deletes that model's note. Keep the archive path from the receipt.
+Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for unassessed attempts. Add `--dry-run` to preview the selected records and blockers without writing. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has unassessed attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Removing the last agent for a harness and model also deletes that model's note. Keep the archive path from the receipt.
 
 ```sh
 gongyu ledger remove-agent --harness codex --route default --model "<model>" --effort default \

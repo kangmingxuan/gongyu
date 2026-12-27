@@ -67,8 +67,20 @@ def cell_width(value):
     return len(value) + sum(east_asian_width(c) in ("F", "W") for c in value)
 
 
-def needs_path_protection(path, width):
-    return any(char.isspace() for char in path) or cell_width(path) > width
+def path_tokens(value, path):
+    pattern = (r'''(?<![^\s"'(\[=:])''' + re.escape(path)
+               + r'''(?=$|[\s"')\]]|[.,;:]+(?=$|[\s"')\]]))''')
+    for match in re.finditer(pattern, value):
+        left, right = match.span()
+        while left and not value[left - 1].isspace():
+            left -= 1
+        while right < len(value) and not value[right].isspace():
+            right += 1
+        yield match, left, right
+
+
+def needs_path_protection(path, token, width):
+    return any(char.isspace() for char in path) or cell_width(token) > width
 
 
 class Display:
@@ -120,23 +132,22 @@ class Display:
             if cell_width(value) <= width:
                 self.show(self.text(value, style), line=True)
                 return
-            if cell_width(value) > width:
-                for path in sorted(self.paths, key=len, reverse=True):
-                    if not needs_path_protection(path, width):
-                        continue
-                    match = re.search(r'''(?<![^\s"'(\[=:])''' + re.escape(path)
-                                      + r'''(?=$|[\s"')\]]|[.,;:]+(?=$|[\s"')\]]))''', value)
-                    if match:
-                        before, after = value[:match.start()], value[match.end():]
+            indent = continuation if continuation is not None else value[:len(value) - len(value.lstrip())]
+            available = max(1, width - cell_width(indent))
+            for path in sorted(self.paths, key=len, reverse=True):
+                for match, left, right in path_tokens(value, path):
+                    if needs_path_protection(path, value[left:right], available):
+                        if any(char.isspace() for char in path):
+                            left, right = match.span()
+                        before, after = value[:left], value[right:]
                         if before.strip():
                             self.line(before.rstrip(), style, continuation=continuation)
-                        self.field("", path, style=style)
+                        self.field("", value[left:right], style=style)
                         if after.strip():
                             self.line(after.lstrip(), style, continuation=continuation)
                         return
             if any(east_asian_width(c) in ("F", "W") for c in value):
                 width = max(1, width // 2)
-            indent = continuation if continuation is not None else value[:len(value) - len(value.lstrip())]
             for line in wrap(value, width=width, break_long_words=False, break_on_hyphens=False,
                              subsequent_indent=indent, replace_whitespace=False, drop_whitespace=True) or [""]:
                 self.show(self.text(line, style), line=True)
@@ -241,13 +252,16 @@ class Display:
                         return False
                     if block.headers:
                         return True
-                    return any(path in str(value) and needs_path_protection(
-                        path, max(1, width - 4 - sum(widths[:index] + widths[index + 1:])
-                                  - 2 * (len(widths) - 1)))
-                               for row in block.rows for index, value in enumerate(row) for path in self.paths)
+                    return any(needs_path_protection(
+                        path, str(value)[left:right],
+                        max(1, width - 4 - sum(widths[:index] + widths[index + 1:])
+                            - 2 * (len(widths) - 1)))
+                               for row in block.rows for index, value in enumerate(row) for path in self.paths
+                               for _, left, right in path_tokens(str(value), path))
                 value = str(block)
                 return cell_width(value) + 4 > width and any(
-                    path in value and needs_path_protection(path, width - 4) for path in self.paths)
+                    needs_path_protection(path, value[left:right], width - 4)
+                    for path in self.paths for _, left, right in path_tokens(value, path))
             if not self.console or any(needs_flat(block) for block in blocks):
                 self.line(title, "bold")
                 for block in blocks:

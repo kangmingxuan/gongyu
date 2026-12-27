@@ -342,9 +342,12 @@ def doctor(view, args, report):
     for issue in permissions["issues"]:
         if "snippet" in issue:
             path = display_path(issue["path"], args)
-            action = (f"create {path} with this baseline" if issue["code"] == "missing_file"
-                      else f"repair {path} as needed and merge this baseline into it")
-            view.line(f"After owner approval, {action}.")
+            if issue["code"] == "unsupported":
+                view.line(f"Reference form for {path}")
+            else:
+                action = (f"create {path} with this baseline" if issue["code"] == "missing_file"
+                          else f"repair {path} as needed and merge this baseline into it")
+                view.line(f"After owner approval, {action}.")
             write(view.stream, issue["snippet"])
         if "command" in issue:
             view.line("If the owner approves keeping this setting, replace <dur> and <why> and record the grant.")

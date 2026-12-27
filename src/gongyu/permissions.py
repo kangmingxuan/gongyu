@@ -6,7 +6,6 @@ import os
 import re
 import tokenize
 import tomllib
-import warnings
 from dataclasses import dataclass, field
 from io import StringIO
 from pathlib import Path
@@ -24,8 +23,16 @@ RULE_PARAMETERS = {
     "network_rule": ("host", "protocol", "decision", "justification"),
 }
 DECISIONS = ("allow", "prompt", "forbidden")
-SHELL_PART = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)|([^"'\\ \t\n]+)""", re.DOTALL)
+RULE_WORDS = {*RULE_PARAMETERS, *(word for fields in RULE_PARAMETERS.values() for word in fields), "True", "False"}
+RULE_STRING = re.compile(r"""r?(?:"[^"\\]*"|'[^'\\]*')""")
+SHELL_PART = re.compile(r"""'([^']*)'|"([^"]*)"|([^"' \t]+)""")
 SHELL_BOUNDARY = re.compile(r"[ \t\n]+|#[^\n]*")
+
+
+class UnsupportedRule(ValueError):
+    def __init__(self, line, construct):
+        super().__init__(construct)
+        self.line = line
 
 
 @dataclass
@@ -142,7 +149,8 @@ def executable_key(name):
 
 def host_executable(fields):
     name, declared_paths = fields.get("name"), fields.get("paths")
-    if not isinstance(name, str) or not name or Path(name).name != name or not string_list(declared_paths):
+    if (not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\\" in name
+            or Path(name).name != name or not string_list(declared_paths)):
         raise ValueError("invalid host_executable declaration")
     key = executable_key(name)
     resolved = set()
@@ -209,13 +217,7 @@ def shell_example(text):
             continue
         word = []
         while part := SHELL_PART.match(text, cursor):
-            single, double, escaped, literal = part.groups()
-            if double is not None:
-                word.append(re.sub(r'\\([$"`\\\n])', lambda match: match[1].removesuffix("\n"), double))
-            elif escaped is not None:
-                word.append(escaped.removesuffix("\n"))
-            else:
-                word.append(single if single is not None else literal)
+            word.append(next(value for value in part.groups() if value is not None))
             cursor = part.end()
         if not word or cursor < len(text) and text[cursor] not in " \t\n":
             raise ValueError("invalid prefix_rule example shell syntax")
@@ -223,7 +225,7 @@ def shell_example(text):
     return argv
 
 
-def prefix_rule(fields, host_paths):
+def prefix_rule(fields, host_paths, line):
     pattern = fields.get("pattern")
     decision = fields.get("decision", "allow")
     canonical = fields.get("canonical_matching", False)
@@ -238,47 +240,93 @@ def prefix_rule(fields, host_paths):
             raise ValueError("invalid prefix_rule examples")
         for example in examples:
             argv = shell_example(example) if isinstance(example, str) else example
-            if not argv or not string_list(argv) or example_matches(pattern, argv, canonical, host_paths) != expected:
+            if not argv or not string_list(argv):
+                raise ValueError("invalid prefix_rule example")
+            if argv[0].startswith("//"):
+                raise UnsupportedRule(line, "double-slash path in a prefix_rule example")
+            if example_matches(pattern, argv, canonical, host_paths) != expected:
                 raise ValueError("invalid prefix_rule example")
     return pattern, canonical, decision
 
 
-def codex_rules(text):
-    """Read literal rule declarations. Reject constructs that require evaluation."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", SyntaxWarning)
-        warnings.simplefilter("ignore", DeprecationWarning)
-        statements = ast.parse(text).body
-    # Python can silently join adjacent string literals and accept a Unicode string prefix.
-    # Codex's Starlark parser rejects both.
+def rule_source(raw):
+    """Check bytes and token spellings before Python can normalize either."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise UnsupportedRule(1, "UTF-8 byte order mark")
+    raw = raw.replace(b"\r\n", b"\n")
+    for line, source in enumerate(raw.split(b"\n"), 1):
+        if b"\r" in source:
+            raise UnsupportedRule(line, "standalone carriage return")
+        if not source.isascii():
+            raise UnsupportedRule(line, "non-ASCII byte")
+        if re.search(rb"[^\t -~]", source):
+            raise UnsupportedRule(line, "ASCII control character")
+    text = raw.decode("ascii")
     previous_string = False
-    for token in tokenize.generate_tokens(StringIO(text).readline):
-        if token.type in (tokenize.NL, tokenize.COMMENT):
-            continue
-        is_string = token.type == tokenize.STRING
-        if is_string and (previous_string or token.string[0] not in "'\"rR"):
-            raise ValueError("unsupported Starlark string literal")
-        previous_string = is_string
+    try:
+        for token in tokenize.generate_tokens(StringIO(text).readline):
+            if token.type in (tokenize.NL, tokenize.COMMENT):
+                continue
+            line, _ = token.start
+            if token.type == tokenize.STRING:
+                if previous_string:
+                    raise UnsupportedRule(line, "adjacent string literal")
+                if not token.string.isprintable() or not RULE_STRING.fullmatch(token.string):
+                    raise UnsupportedRule(line, "string literal outside the plain quoted form")
+            elif token.type == tokenize.NAME:
+                if token.string not in RULE_WORDS:
+                    raise UnsupportedRule(line, "identifier outside the known rule and parameter names")
+            elif token.type == tokenize.OP:
+                if token.string not in ("(", ")", "[", "]", ",", "="):
+                    raise UnsupportedRule(line, "operator outside the literal form")
+            elif token.type not in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                raise UnsupportedRule(line, "token outside the literal form")
+            previous_string = token.type == tokenize.STRING
+    except tokenize.TokenError as exc:
+        raise UnsupportedRule(exc.args[1][0], "incomplete literal rule syntax") from None
+    except IndentationError as exc:
+        raise UnsupportedRule(exc.lineno or 1, "rule indentation") from None
+    return text
+
+
+def codex_rules(raw):
+    """Check supported literal rule declarations without evaluating Starlark."""
+    try:
+        statements = ast.parse(rule_source(raw)).body
+    except SyntaxError as exc:
+        raise UnsupportedRule(exc.lineno or 1, "literal rule syntax") from None
     prefixes = []
     host_paths = {}
     for statement in statements:
+        line = statement.lineno
         call = statement.value if isinstance(statement, ast.Expr) else None
         if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
-            raise ValueError("expected a literal rule declaration")
+            raise UnsupportedRule(line, "statement outside the literal rule declarations")
         name = call.func.id
         if name not in RULE_PARAMETERS:
-            raise ValueError("unsupported rule declaration")
-        fields = literal_args(call, RULE_PARAMETERS[name])
-        validate_justification(fields)
-        if name == "host_executable":
-            key, declared = host_executable(fields)
-            host_paths[key] = declared
-        elif name == "network_rule":
-            network_rule(fields)
-        else:
-            prefixes.append(fields)
-    forbidden = [(pattern, canonical) for pattern, canonical, decision in
-                 (prefix_rule(fields, host_paths) for fields in prefixes) if decision == "forbidden"]
+            raise UnsupportedRule(line, "unknown rule declaration")
+        try:
+            fields = literal_args(call, RULE_PARAMETERS[name])
+            validate_justification(fields)
+            if name == "host_executable":
+                key, declared = host_executable(fields)
+                host_paths[key] = declared
+            elif name == "network_rule":
+                network_rule(fields)
+            else:
+                prefixes.append((line, fields))
+        except ValueError:
+            raise UnsupportedRule(line, f"{name} declaration outside the supported literal form") from None
+    forbidden = []
+    for line, fields in prefixes:
+        try:
+            pattern, canonical, decision = prefix_rule(fields, host_paths, line)
+        except UnsupportedRule:
+            raise
+        except ValueError:
+            raise UnsupportedRule(line, "prefix_rule arguments or examples outside the supported literal form") from None
+        if decision == "forbidden":
+            forbidden.append((pattern, canonical))
     return Check(missing=tuple(command for command in DENIES if not any(
         prefix_matches(pattern, command.split(), canonical) for pattern, canonical in forbidden)))
 
@@ -304,9 +352,13 @@ def inspect(homes, selected, grants):
             if paths.regular(target) is None:
                 raise FileNotFoundError
             encoding = "utf-8-sig" if path.suffix in (".json", ".toml") else "utf-8"
-            check = parse(target.read_text(encoding=encoding))
+            check = parse(target.read_bytes() if parse is codex_rules else target.read_text(encoding=encoding))
         except FileNotFoundError:
             issue("missing_file", "Required file is missing.", snippet=snippet)
+            return
+        except UnsupportedRule as exc:
+            issue("unsupported", f"Line {exc.line}: {exc}. After owner approval, rewrite it in the plain form "
+                  "shown in the reference snippet.", line=exc.line, snippet=snippet)
             return
         except (OSError, ValueError, SyntaxError, tokenize.TokenError, RuntimeError, OverflowError, TypeError):
             # Some parser exceptions include source text. Keep user configuration out of the report.

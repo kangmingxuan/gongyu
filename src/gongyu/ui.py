@@ -113,6 +113,9 @@ class Display:
         value = printable(value)
         if self.stream.isatty():
             width = shutil.get_terminal_size((80, 24)).columns
+            if cell_width(value) <= width:
+                self.show(self.text(value, style), line=True)
+                return
             if cell_width(value) > width:
                 for path in sorted(self.paths, key=len, reverse=True):
                     match = re.search(r'''(?<![^\s"'(\[=:])''' + re.escape(path) + r'''(?=$|[\s"'.,;:)\]])''', value)
@@ -779,6 +782,8 @@ def receipt(view, args, report):
         view.line(f"Decision {report['decision_id']} | action: {action} (matrix.md updated)", "bold green")
         if view.stream.isatty():
             view.line(f"  Actor: {report['actor']}")
+            if report['attempt_id'] is not None:
+                view.field("  Attempt: ", report['attempt_id'])
             if report['target'] is not None:
                 view.field("  Target: ", report['target'])
             if report['expires_at'] is not None:

@@ -4,7 +4,7 @@ import builtins
 import importlib.util
 import io
 import os
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from unittest.mock import patch
 from unittest import skipUnless
 
@@ -257,6 +257,54 @@ class PhaseCFixTests(HostCase):
                                '--effort', 'default', '--trust-level', 'trusted'], mode)
             self.assertIn('Attempt:', output)
             self.assertTrue(any(attempt in line for line in output.splitlines()))
+
+    def test_fitting_wide_line_keeps_spaced_path_intact(self):
+        from gongyu.ui import Display, cell_width
+        path = '/tmp/a directory with a fairly long spaced name/file'
+        value = 'Status: ' + path + ' \u4e2d'
+        self.assertGreater(cell_width(value), 40)
+        self.assertLessEqual(cell_width(value), 80)
+        original = builtins.__import__
+        def without_rich(name, *args, **kwargs):
+            if name == 'rich' or name.startswith('rich.'):
+                raise ImportError('simulated missing Rich')
+            return original(name, *args, **kwargs)
+        for mode in ('plain', 'color', 'no-rich'):
+            with self.subTest(mode=mode), patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color',
+                                                     NO_COLOR='1' if mode == 'plain' else ''):
+                missing = patch('builtins.__import__', side_effect=without_rich) if mode == 'no-rich' else nullcontext()
+                with missing:
+                    out = Terminal()
+                    view = Display(out, 'always')
+                    view.paths.add(path)
+                    view.line(value)
+                    self.assertEqual(SGR.sub('', out.getvalue()).splitlines(), [value])
+                    wrapped = Terminal()
+                    Display(wrapped, 'always').line('Message: ' + '\u4e2d ' * 45)
+                    lines = SGR.sub('', wrapped.getvalue()).splitlines()
+                    self.assertTrue(all(cell_width(line) <= 80 for line in lines), lines)
+                    self.assertEqual(sum(line.count('\u4e2d') for line in lines), 45)
+
+    def test_decision_receipt_shows_resolved_attempt_only_on_tty(self):
+        attempt = 'attempt-for-decision-1234'
+        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+                  '--task-id', 'task', '--attempt-id', attempt, '--effort', 'default', '--trust-level', 'trusted')
+        decision = ['ledger', 'decide', '--action', 'cooldown', '--attempt-id', 'attempt-for',
+                    '--expires-in', '1h', '--reason', 'review']
+        for mode in ('plain', 'color', 'no-rich'):
+            with self.subTest(mode=mode):
+                output = self.tty(decision, mode)
+                self.assertIn('  Attempt: ' + attempt, output.splitlines())
+        report = self.call(*decision)
+        self.assertEqual(report['attempt_id'], attempt)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main([*decision, '--home', str(self.home), '--color=never'])
+        self.assertEqual((code, err.getvalue()), (0, ''))
+        self.assertNotIn('  Attempt:', out.getvalue())
+        grant = self.tty(['ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner',
+                          '--target', 'exact operation', '--expires-in', '1h', '--reason', 'review'], 'plain')
+        self.assertNotIn('  Attempt:', grant)
 
     @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
     def test_stacked_records_keep_role_and_state_style(self):

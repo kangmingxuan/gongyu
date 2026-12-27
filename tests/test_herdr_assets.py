@@ -232,13 +232,18 @@ class HerdrAssetTests(HostCase):
         self.assertEqual([row["model"] for row in self.call("config", "show")["workers"]], ["vendor/example"])
 
     def test_worker_add_rejects_canonically_equivalent_filenames(self):
-        self.worker("add", model="\u1100\u1161")
-        before = self.call("config", "show")["workers"]
-        self.assertEqual(before[0]["model"], "\u1100\u1161")
-        error = self.worker("add", model="\uac00", code=1)["error"]
-        self.assertEqual(error["code"], "invalid_state")
-        self.assertIn("same Herdr filename", error["message"])
-        self.assertEqual(self.call("config", "show")["workers"], before)
+        composed, decomposed = "\uac00", "\u1100\u1161"
+        for order, (first, second) in enumerate(((decomposed, composed), (composed, decomposed))):
+            home = self.root / f"order-{order}"
+            home.mkdir()
+            with self.subTest(first=first), patch.object(self, "home", home):
+                self.worker("add", model=first)
+                before = self.call("config", "show")["workers"]
+                self.assertEqual([row["model"] for row in before], [first])
+                error = self.worker("add", model=second, code=1)["error"]
+                self.assertEqual(error["code"], "invalid_state")
+                self.assertIn("same Herdr filename", error["message"])
+                self.assertEqual(self.call("config", "show")["workers"], before)
 
     def test_apply_preflight_rejects_existing_canonically_equivalent_filenames(self):
         self.install()

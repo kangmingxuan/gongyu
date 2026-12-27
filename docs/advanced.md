@@ -40,7 +40,7 @@ Apply preserves read-only templates and reports a conflict if removal is pending
 - Use `--effort default` for the harness default. The worker command omits the effort flag in this case. Check `gongyu config show` for captured effort choices. A new worker registration with an unlisted value fails when Gongyu has captured choices. Check the installed CLI and selected model for supported values.
 - Run `gongyu config worker add --help` or `gongyu config show` for supported worker permission modes. When you omit the option, the generated Claude command uses `manual` and the generated Antigravity command omits `--mode`.
 - Copilot templates use `--mode interactive`. Never add `--allow-tool="shell(hc send:*)"` to a template. Copilot prompts once per callback send in manual permission mode.
-- Kimi is worker-only. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). Its effort comes from `[thinking] effort` in its configuration. The template description shows the expected value. Two effort values use the same command for a given model. Compare the displayed effort with the assigned effort before scoring.
+- Kimi is worker-only. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). For Kimi, `--effort` records the expected `[thinking] effort` value in the Kimi config. The template description shows the expected value. The worker launch argv stays the same for a given model. The Tech Lead confirms the displayed effort matches the assigned effort before scoring.
 - Template command tokenization is unverified on Windows. Check the worker's argv after its first template launch.
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)

@@ -18,7 +18,7 @@ New ledger and config identities use the same identifier rules. Models and route
 - **Codex CLI:** `codex --no-daemon -p tech-lead -m "<codex-primary-model>" [-c model_reasoning_effort="<effort>"]`
 - **Copilot CLI:** `copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --model "<copilot-lead-model>" [--reasoning-effort "<effort>"]` *(always pass `--model`)*
 
-Kimi is worker-only. Read its template source with `gongyu show herdr/templates/kimi.md.template`.
+Kimi is worker-only. For Kimi, `--effort` records the expected `[thinking] effort` value in the Kimi config. The worker launch argv stays the same for a given model. The Tech Lead confirms the displayed effort matches the assigned effort before scoring. Read the template with `gongyu show herdr/templates/kimi.md.template`.
 
 Under `--runtime herdr`, apply writes the Primary Tech Lead launcher and worker templates. Run `gongyu config worker add` or `gongyu config worker remove` with `--harness`, `--model`, and `--effort` to update the worker list. Read it back with `gongyu config show`. Run `gongyu apply` after changes to the lead or worker list, then verify with `gongyu doctor --strict`. [Herdr launch assets](advanced.md#1-herdr-gui-integration-herdr-app--hc)
 
@@ -86,7 +86,8 @@ python -c "import hashlib, pathlib, sys; print(hashlib.sha256((pathlib.Path(sys.
 ├── ledger.db                                # SQLite routing history, roles, harness settings, and the Primary Tech Lead
 ├── matrix.md                                # Hot <= 6,000 UTF-8 bytes routing table regenerated from ledger.db
 └── runs/2026/12/2026-12-10-fix-retry/       # Cold per-task briefs, worker results & evidence
-    ├── brief-impl.md
+    ├── brief-impl-r1.md
+    ├── brief-review-r1.md
     ├── result-impl-r1.md
     └── result-review-r1.md
 ```
@@ -97,7 +98,7 @@ For Herdr GUI worker templates, `programs.json`, optional shell shortcuts (`cltl
 
 ## 5. Read the Routing Records
 
-Run the ledger checks in [JSON Preflight Checks](#json-preflight-checks) first. If you used `--home` to install Gongyu, pass the same flag and value to every `gongyu ledger` and `gongyu config` command, including the decision readback below. The Tech Lead tracks routing qualification and open attempts via `gongyu ledger`. Pass `--json` on each subcommand via `gongyu ledger <subcommand> --json`. Inspect full options with `gongyu ledger <subcommand> --help`.
+Run the ledger checks in [JSON Preflight Checks](#json-preflight-checks) first. If you used `--home` to install Gongyu, pass the same flag and value to every `gongyu ledger` and `gongyu config` command, including the decision readback below. The Tech Lead tracks routing qualification and unassessed attempts via `gongyu ledger`. Pass `--json` on each subcommand via `gongyu ledger <subcommand> --json`. Inspect full options with `gongyu ledger <subcommand> --help`.
 
 See the [JSON report contract](json.md) for report variants and exit codes. By default, `open`, `log`, and `matrix` read the ledger without changing the home. On a fresh home, `open` and `log` return empty lists and report the missing ledger in `next`. If Gongyu reports an unsupported schema, follow [Upgrade from 0.12](#upgrade-from-012).
 
@@ -112,7 +113,7 @@ gongyu ledger open
 # Read the last five events for a task
 gongyu ledger log --task-id fix-retry --limit 5
 
-# Read current roles before filtering the routing matrix.
+# Read current roles before filtering the Routing Matrix.
 gongyu ledger role list
 gongyu ledger matrix --role code-review
 
@@ -122,7 +123,7 @@ gongyu ledger matrix --refresh
 
 ### Harness acceptance
 
-Use `gongyu doctor --probe-versions` to check worker acceptance for the intended route. If acceptance is missing or stale, use the next dispatch to that harness as the supervised drill. Confirm startup and trust handling, read back model and effort, verify the literal parent callback and the launch guards from `gongyu config show`, and check that the worker stayed in scope.
+Use `gongyu doctor --probe-versions` to check worker acceptance for the intended route. Doctor shows `fail` for a recorded failure and `unverified` for a recorded pass when the installed version is unavailable. If acceptance is missing or stale, use the next dispatch to that harness as the supervised drill. Confirm startup and trust handling, read back model and effort, verify the literal parent callback and the launch guards from `gongyu config show`, and check that the worker stayed in scope.
 
 Record the outcome with a path or reference to the drill evidence. The route defaults to the configured harness route. The actor defaults to `tech-lead`. Use `--actor owner` when the owner records the result.
 
@@ -157,7 +158,7 @@ Gongyu 0.13 reads and writes only ledger schema v2. If you need to retain your e
 
 To start a fresh ledger on 0.13:
 
-1. Finish active attempts in 0.12. Close all Gongyu sessions and other tools that have the ledger open.
+1. Finish unassessed attempts in 0.12. Close all Gongyu sessions and other tools that have the ledger open.
 2. Create a backup folder outside `~/.agents/local/`. Use the corresponding local directory if you installed with `--home`.
 3. Move `ledger.db`, any `ledger.db-wal` and `ledger.db-shm` files, and `matrix.md` together into the backup folder. Verify that the files are in the backup folder. Moving only the database can leave a matrix that blocks ledger creation.
 4. Preview with `gongyu apply --dry-run`. Run `gongyu apply` with the same home and scope flags if the plan is correct. Verify the new ledger with `gongyu ledger open`.
@@ -178,7 +179,7 @@ Run `gongyu ledger role list` to choose a declared role. Run `gongyu config show
 
 Use the same task ID across retries, including the exact ID of a legacy task. New task IDs and new attempt IDs must have no outer whitespace or control characters. Replay a stored assignment with its exact ID. Omitted identity fields such as route and effort keep the recorded values. A conflicting value fails.
 
-An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, `decide`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. The default `ledger open` view displays full IDs when an eight-character prefix is shared, including by a closed attempt. Use `-v` or `--json` for all full pending IDs.
+An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, `decide`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. The default `ledger open` view displays full IDs when an eight-character prefix is shared, including by an assessed attempt. Use `-v` or `--json` for full IDs for all unassessed attempts.
 
 `assign` probes the harness CLI version for each new attempt. If the probe fails, pass `--harness-version` with the version number you observed, for example `1.2.3`. Exact replay returns the original version without probing.
 
@@ -207,7 +208,7 @@ gongyu ledger note list --harness codex
 gongyu ledger note clear --harness codex --model "<model>"
 ```
 
-`ledger assign` and exact replays show the current matching notes. `ledger open` shows them for each unassessed assignment. The harness-wide note comes first. The model-specific note applies across routes, efforts, and roles. Verify each listed check before recording an assessment. Listing notes is read-only. Note commands leave the routing matrix unchanged.
+`ledger assign` and exact replays show the current matching notes. `ledger open` shows them for each unassessed attempt. The harness-wide note comes first. The model-specific note applies across routes, efforts, and roles. Verify each listed check before recording an assessment. Listing notes is read-only. Note commands leave the Routing Matrix unchanged.
 
 ### Governance Decisions (`gongyu ledger decide`)
 
@@ -278,7 +279,7 @@ gongyu ledger matrix --capability browser --capability image-input
 
 ### Remove an Agent
 
-Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for open attempts. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has open attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Removing the last agent for a harness and model also deletes that model's note. Keep the archive path from the receipt.
+Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for unassessed attempts. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has unassessed attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Removing the last agent for a harness and model also deletes that model's note. Keep the archive path from the receipt.
 
 ```sh
 gongyu ledger remove-agent --harness codex --route default --model "<model>" --effort default \

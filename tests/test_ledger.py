@@ -113,11 +113,13 @@ class LedgerTests(HostCase):
         self.version_probe.assert_called_once_with("codex")
         self.assertEqual(self.rows()[0]["state"], "trial")
 
-        for task, attempt in (("new padded ", "new-attempt"), (legacy_task, " padded-attempt ")):
+        for task, attempt in (("new padded ", "new-attempt"), ("retry  ", "near-match"),
+                              (legacy_task, " padded-attempt "), (legacy_task, legacy_task)):
             for version_flags in ((), ("--harness-version", version)):
-                result = self.call("ledger", "assign", *self.key, "--task-id", task, "--attempt-id", attempt,
-                                   "--effort", "default", "--trust-level", "trusted", *version_flags, code=2)
-                self.assertEqual(result["error"]["code"], "invalid_usage")
+                with self.subTest(task=task, attempt=attempt, version_flags=version_flags):
+                    result = self.call("ledger", "assign", *self.key, "--task-id", task, "--attempt-id", attempt,
+                                       "--effort", "default", "--trust-level", "trusted", *version_flags, code=2)
+                    self.assertEqual(result["error"]["code"], "invalid_usage")
         self.version_probe.assert_called_once_with("codex")
 
     def test_legacy_default_route_requires_override_for_new_rows(self):
@@ -168,6 +170,17 @@ class LedgerTests(HostCase):
             error = self.call("ledger", *command, code=2)["error"]
             self.assertEqual(error["code"], "invalid_usage")
         self.assertEqual(self.call("ledger", "log")["decisions"], before)
+
+    def test_agent_cooldown_on_missing_malformed_tuple_does_not_write(self):
+        self.assign("valid")
+        error = self.call("ledger", "decide", "--action", "cooldown", "--scope", "agent",
+                          "--harness", "codex", "--model", "legacy;model", "--route", "bad|route",
+                          "--effort", "very high", "--reason", "review", "--expires-in", "1h", code=1)["error"]
+        self.assertEqual(error["code"], "unknown_agent")
+        with ledger.read_database(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0], 0)
+        self.assertFalse(self.matrix.exists())
 
     def test_log_includes_assessment_scope_and_breach(self):
         for expected, flags in (

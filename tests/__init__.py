@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +49,10 @@ class HostCase(unittest.TestCase):
             self.seed_permission_baseline(harness)
         self.which = self.enterContext(patch("shutil.which", side_effect=lambda n: n if n == "codex" else None))
         self.enterContext(patch("gongyu.harnesses.probe_version", return_value="0.177.4"))
+        self.policy_check = self.enterContext(patch(
+            "gongyu.permissions.run_policy_check",
+            return_value=CompletedProcess([], 0, stdout=b'{"decision":"forbidden"}', stderr=b""),
+        ))
 
     def seed_permission_baseline(self, harness):
         seed_permissions(self.home / PERMISSION_HOMES[harness], harness)

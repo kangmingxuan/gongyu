@@ -1,12 +1,13 @@
 import io
 import json
 import os
-import shlex
+import shutil
 import sqlite3
 import unittest
 from contextlib import closing, contextmanager, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
+from subprocess import DEVNULL, CompletedProcess, TimeoutExpired
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -16,10 +17,11 @@ from gongyu.cli import main
 from gongyu.guidance import quote
 
 
-class PermissionParserTests(unittest.TestCase):
-    def check_rules(self, text):
-        return permissions.codex_rules(text.encode("ascii"))
+REAL_CODEX = shutil.which("codex")
+REAL_POLICY_CHECK = permissions.run_policy_check
 
+
+class PermissionParserTests(unittest.TestCase):
     def test_claude_recognizes_deny_spellings_and_warns_for_bare_rules(self):
         for suffix in (" *", ":*", ""):
             with self.subTest(suffix=suffix):
@@ -73,122 +75,6 @@ class PermissionParserTests(unittest.TestCase):
             with self.subTest(parser=parser.__name__, text=text), self.assertRaises(ValueError):
                 parser(text)
 
-    def test_codex_literal_rules_accept_equivalent_spellings(self):
-        text = """
-prefix_rule(
-    decision = 'forbidden',
-    pattern = ['hc', ['exec', 'other']],
-    match = ['hc exec shell', ['hc', 'exec']],
-    not_match = ['hc exec-other'],
-)
-prefix_rule(['hc', 'send', '--force'], decision='forbidden')
-prefix_rule(pattern=['hc','send'], decision='allow')
-"""
-        self.assertEqual(self.check_rules(text).missing, ())
-
-    def test_codex_plain_quotes_lowercase_raw_and_crlf_are_supported(self):
-        raw = b"""# Literal reference rules\r
-prefix_rule([r"hc", 'exec'], "forbidden")\r
-prefix_rule(['hc', r'send', "--force"], "forbidden")\r
-"""
-        self.assertEqual(permissions.codex_rules(raw).missing, ())
-
-    def test_codex_blocks_non_plain_literals_and_comments(self):
-        for raw, construct in (
-            (b'prefix_rule(["h" "c"], "forbidden")', "adjacent string"),
-            (b'prefix_rule(["""hc"""], "forbidden")', "string literal"),
-            (b'prefix_rule([r"h\\c"], "forbidden")', "string literal"),
-            (b'prefix_rule([u"hc"], "forbidden")', "string literal"),
-            (b'prefix_rule([b"hc"], "forbidden")', "string literal"),
-            (b'prefix_rule([f"hc"], "forbidden")', "outside"),
-            (b'prefix_rule(["h\tc"], "forbidden")', "string literal"),
-            (b"# non-ASCII \xc3\xa9\n", "non-ASCII"),
-            (b"# control \x0c\n", "ASCII control"),
-        ):
-            with self.subTest(raw=raw), self.assertRaisesRegex(permissions.UnsupportedRule, construct):
-                permissions.codex_rules(raw)
-
-    def test_codex_positional_declarations_and_absolute_examples(self):
-        executable = Path.cwd() / "bin/hc"
-        examples = [f"{shlex.quote(executable.as_posix())} exec fixture"]
-        text = f"""
-prefix_rule(["hc", "exec"], "forbidden", {json.dumps(examples)}, [], "Fixture", True)
-prefix_rule(["hc", "send", "--force"], "forbidden", [["hc", "send", "--force", "fixture"]],
-            [[{json.dumps(executable.as_posix())}, "send", "fixture"]])
-host_executable("hc", [{json.dumps(executable.as_posix())}])
-host_executable(name="git", paths=[])
-"""
-        self.assertEqual(self.check_rules(text).missing, ())
-
-    def test_codex_examples_apply_host_paths_and_canonical_matching(self):
-        declared = (Path.cwd() / "bin/hc").as_posix()
-        other = (Path.cwd() / "other/hc").as_posix()
-        declaration = f'host_executable("hc", [{json.dumps(declared)}])'
-        prefix = 'prefix_rule(["HC", "EXEC"], "forbidden", canonical_matching=True'
-        match = json.dumps([[declared, "exec"]])
-        not_match = json.dumps([[other, "exec"]])
-        text = f"{prefix}, match={match}, not_match={not_match})\n{declaration}"
-        self.assertEqual(self.check_rules(text).missing, ("hc send --force",))
-        with self.assertRaises(ValueError):
-            self.check_rules(f"{prefix}, match={not_match})\n{declaration}")
-
-    def test_codex_example_comments_only_start_at_token_boundaries(self):
-        text = """
-prefix_rule(["git", "abc#def"], match=["git abc#def # tail"], not_match=["git abc #def"])
-prefix_rule(["git", "#fixture"], match=["git '#fixture'"], not_match=["git #fixture"])
-"""
-        self.assertEqual(self.check_rules(text).missing, permissions.DENIES)
-
-    def test_codex_network_rules_validate_without_command_coverage(self):
-        baseline = permissions.deny_snippet("codex", permissions.DENIES)
-        network = 'network_rule(host="example.com", protocol="https", decision="allow", justification="Fixture")\n'
-        self.assertEqual(self.check_rules(baseline + network).missing, ())
-        self.assertEqual(self.check_rules(network).missing, permissions.DENIES)
-        for text in (
-            'network_rule("https://example.com", "https", "allow")',
-            'network_rule("*.example.com", "https", "allow")',
-            'network_rule("[::1]:abc", "https", "allow")',
-            'network_rule("example.com", "unknown", "allow")',
-            'network_rule("example.com", "https", "unknown")',
-            'network_rule("example.com", "https", "allow", "")',
-        ):
-            with self.subTest(text=text), self.assertRaises(ValueError):
-                self.check_rules(baseline + text)
-
-    def test_codex_checks_only_matching_forbidden_prefixes(self):
-        text = """
-# prefix_rule(pattern=["hc","exec"], decision="forbidden")
-prefix_rule(pattern=["hc","exec"], decision="prompt")
-prefix_rule(pattern=["hc","exec","shell"], decision="forbidden")
-prefix_rule(pattern=["hc","send","--force-more"], decision="forbidden")
-prefix_rule(pattern=["hc","send","--*"], decision="forbidden")
-prefix_rule(pattern=["sh","-c","hc send --force"], decision="forbidden")
-prefix_rule(pattern=["hc","send","--force"], justification="forbidden")
-"""
-        self.assertEqual(self.check_rules(text).missing, ("hc exec", "hc send --force"))
-
-    def test_codex_rules_reject_malformed_or_unevaluated_declarations(self):
-        for text in (
-            'prefix_rule(pattern=["hc",',
-            'prefix_rule(pattern=["hc","exec"], decision="forbid")',
-            'prefix_rule(pattern=["hc","exec"], decision="allow", decision="forbidden")',
-            'prefix_rule(pattern=["hc",[]], decision="forbidden")',
-            'prefix_rule(pattern=["hc","exec"], decision="forbidden", match=["hc send"])',
-            'prefix_rule(pattern=["hc","exec"], decision="forbidden", not_match=["hc exec bash"])',
-            'prefix_rule(pattern=["git"], decision="prompt", justification="")',
-            'prefix_rule(pattern=["git"], decision="prompt", justification=" ")',
-            'prefix_rule(pattern=["git"], decision="prompt", canonical_matching="true")',
-            'prefix_rule(["git", "ab" "cd"], "prompt")',
-            'prefix_rule([u"git"], "prompt")',
-            'host_executable(name="git", paths=["git"])',
-            'host_executable(name="bin/git", paths=[])',
-            'host_executable(name="", paths=[])',
-            f'host_executable(name="git", paths=[{json.dumps((Path.cwd() / "bin/other").as_posix())}])',
-            'if False:\n    prefix_rule(pattern=["hc","exec"], decision="forbidden")',
-        ):
-            with self.subTest(text=text), self.assertRaises((ValueError, SyntaxError)):
-                self.check_rules(text)
-
     def test_codex_config_detects_modes_only_in_shared_top_level(self):
         values = dict(approval_policy="never", sandbox_mode="danger-full-access", approvals_reviewer="auto_review")
         text = "\n".join(f"{key} = '{value}'" for key, value in values.items())
@@ -214,6 +100,165 @@ class PermissionDoctorTests(HostCase):
     def grant(self, target, *scope, duration="1h"):
         return self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner",
                          "--target", target, "--expires-in", duration, "--reason", "Fixture", *scope)
+
+    def test_codex_checks_both_command_vectors_with_resolved_executable(self):
+        self.install_codex()
+        resolved = str(self.root / "tools with spaces/codex.exe")
+        self.which.side_effect = lambda name: resolved if name == "codex" else None
+        configured = self.root / "owner Codex config"
+        seed_permissions(configured, "codex")
+        flags = ("--codex-home", configured)
+        self.call("apply", *flags)
+        self.policy_check.assert_not_called()
+        ready = self.call("doctor", "--strict", *flags)
+        self.assertTrue(ready["summary"]["converged"])
+        self.assertEqual(ready["permissions"]["issues"], [])
+        prefix = [resolved, "execpolicy", "check", "--rules", str(configured / "rules/default.rules")]
+        self.assertEqual([entry.args[0] for entry in self.policy_check.call_args_list],
+                         [prefix + ["hc", "exec", "x"], prefix + ["hc", "send", "--force", "x", "y"]])
+        for entry in self.policy_check.call_args_list:
+            options = entry.kwargs
+            self.assertEqual(options["stdin"], DEVNULL)
+            self.assertTrue(options["capture_output"])
+            self.assertFalse(options["shell"])
+            self.assertGreater(options["timeout"], 0)
+            self.assertLessEqual(options["timeout"], 5)
+        scratch = Path(self.policy_check.call_args.kwargs["env"]["CODEX_HOME"])
+        self.assertNotEqual(scratch, configured)
+        self.assertFalse(scratch.exists())
+
+    def test_codex_allow_or_no_match_prints_only_the_missing_deny(self):
+        self.install_codex()
+        for output in (b'{"decision":"allow"}', b'{"matchedRules":[]}'):
+            with self.subTest(output=output):
+                self.policy_check.side_effect = [
+                    CompletedProcess([], 0, b'{"decision":"forbidden"}', b""),
+                    CompletedProcess([], 0, output, b""),
+                ]
+                blocked = self.call("doctor", "--strict", code=1)
+                self.assertNotIn("primary_launch_command", blocked)
+                issue, = blocked["permissions"]["issues"]
+                self.assertEqual(issue["code"], "missing_deny")
+                self.assertEqual(issue["snippet"], permissions.deny_snippet("codex", ("hc send --force",)))
+
+    def test_codex_parse_error_reports_diagnostic_and_location_without_excerpt(self):
+        self.install_codex()
+        file = self.home / ".codex/rules/default.rules"
+        stderr = (f"WARNING: unrelated helper warning\nError: failed to parse policy at {file}\n\n"
+                  f"Caused by:\n    starlark error: error: Parse error: tabs are not allowed\n"
+                  f"     --> {file}:3:21\n      |\n    3 | private source excerpt\n").encode()
+        self.policy_check.return_value = CompletedProcess([], 1, b"", stderr)
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(issue["code"], "unsupported")
+        self.assertEqual(issue["line"], 3)
+        self.assertIn("line 3, column 21", issue["message"])
+        self.assertIn("tabs are not allowed", issue["message"])
+        self.assertNotIn("private source excerpt", str(issue))
+        self.assertNotIn("helper warning", str(issue))
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            self.assertEqual(main(["doctor", "--strict", "--color=never", "--home", str(self.home)]), 1)
+        self.assertIn("line 3, column 21", stream.getvalue())
+        self.assertIn("Reference form for ", stream.getvalue())
+
+    def test_codex_missing_executable_is_unverifiable(self):
+        self.install_codex()
+        self.which.side_effect = lambda name: None
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(issue["code"], "unverifiable")
+        self.assertIn("PATH", issue["message"])
+        self.policy_check.assert_not_called()
+
+    def test_windows_codex_batch_file_cannot_run_the_shell_free_check(self):
+        with (patch.object(permissions.os, "name", "nt"),
+              patch.object(permissions, "rule_signature"),
+              self.assertRaisesRegex(permissions.RuleCheckError, "native Codex executable") as failure):
+            permissions.codex_rules("fixture.rules", "codex.cmd")
+        self.assertEqual(failure.exception.code, "unverifiable")
+        self.policy_check.assert_not_called()
+
+    def test_codex_checker_failures_are_unverifiable_with_recovery_guidance(self):
+        self.install_codex()
+        for outcome, detail in (
+            (TimeoutExpired("codex", 3), "timed out"),
+            (OSError("executable missing"), "Could not start"),
+            (CompletedProcess([], 0, b"not JSON", b""), "invalid JSON"),
+            (CompletedProcess([], 0, b"[]", b""), "invalid JSON"),
+            (CompletedProcess([], 2, b"", b"error: unrecognized subcommand 'execpolicy'"), "Update Codex"),
+            (CompletedProcess([], 2, b"", b"error: unrecognized subcommand 'check'"), "Update Codex"),
+            (CompletedProcess([], 2, b"", b"error: unexpected argument '--rules' found"), "Update Codex"),
+        ):
+            with self.subTest(detail=detail):
+                self.policy_check.side_effect = [outcome, outcome]
+                report = self.call("doctor", "--strict", code=1)
+                issue, = report["permissions"]["issues"]
+                self.assertEqual(issue["code"], "unverifiable")
+                self.assertIn(detail, issue["message"])
+                self.assertNotIn("primary_launch_command", report)
+
+    def test_changing_codex_rules_are_unverifiable(self):
+        self.install_codex()
+        rules = self.home / ".codex/rules/default.rules"
+
+        def probe(*args, **options):
+            rules.write_bytes(rules.read_bytes() + b"# edited during check\n")
+            return self.policy_check.return_value
+
+        self.policy_check.side_effect = probe
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(issue["code"], "unverifiable")
+        self.assertIn("changed during", issue["message"])
+
+    @unittest.skipUnless(REAL_CODEX, "requires Codex CLI on PATH")
+    def test_real_codex_policy_checker_is_read_only_and_blocks_regressions(self):
+        if os.name == "nt" and Path(REAL_CODEX).suffix.lower() in (".bat", ".cmd"):
+            self.skipTest("requires native Codex CLI on PATH")
+        self.which.side_effect = lambda name: REAL_CODEX if name == "codex" else None
+        codex_home = self.root / "owner Codex config"
+        seed_permissions(codex_home, "codex")
+        rules = codex_home / "rules/default.rules"
+        baseline = rules.read_bytes()
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        flags = ("--codex-home", codex_home)
+        self.call("apply", "--harnesses", "codex", "--runtime", "none", *flags)
+        self.set_lead()
+
+        # The configured executable is real, and both the installation and ambient
+        # homes are disposable. Keep the rule examples independent of the checkout path.
+        home = str(self.home)
+        env = dict(HOME=home, USERPROFILE=home, CODEX_HOME=str(codex_home),
+                   XDG_CONFIG_HOME=home, XDG_CACHE_HOME=home, XDG_DATA_HOME=home, XDG_STATE_HOME=home)
+        with patch.object(permissions, "run_policy_check", REAL_POLICY_CHECK), patch.dict(os.environ, env):
+            for label, content, expected in (
+                ("reference baseline", baseline, ()),
+                ("tab between tokens", baseline + b'prefix_rule(["git"],\tdecision="allow")\n', ("unsupported",)),
+                ("double-slash host path with not_match", baseline +
+                 b'host_executable("git", ["//usr/bin/git"])\nprefix_rule(["git","log"], not_match=["/usr/bin/git log"])\n',
+                 ("unsupported",)),
+                ("named escape", br'prefix_rule(["\N{LATIN SMALL LETTER H}c"], "forbidden")',
+                 ("missing_deny", "unsupported")),
+                ("surrogate escape", baseline + br'prefix_rule(["git", "\uD800"], "prompt")', ("unsupported",)),
+                ("uppercase raw", baseline + b'prefix_rule(["git"], "prompt", justification=R"local")',
+                 ("unsupported",)),
+                ("ordinary escape accepted by Codex",
+                 baseline + br'prefix_rule(["git"], "prompt", justification="slash\\fixture")', ()),
+                ("lone carriage return", b"# comment\r" + baseline.rstrip(b"\n").replace(b"\n", b"\r"),
+                 ("missing_deny", "unsupported")),
+                ("missing second deny", baseline.splitlines()[0] + b"\n", ("missing_deny",)),
+            ):
+                with self.subTest(label=label):
+                    rules.write_bytes(content)
+                    before = sorted(p.relative_to(codex_home) for p in codex_home.rglob("*"))
+                    report = self.call("doctor", "--strict", *flags, code=int(bool(expected)))
+                    issues = report["permissions"]["issues"]
+                    if expected:
+                        issue, = issues
+                        self.assertIn(issue["code"], expected)
+                        self.assertNotIn("primary_launch_command", report)
+                    else:
+                        self.assertEqual(issues, [])
+                    self.assertEqual(rules.read_bytes(), content)
+                    self.assertEqual(sorted(p.relative_to(codex_home) for p in codex_home.rglob("*")), before)
 
     def test_claude_bare_rules_individually_block_until_repaired(self):
         self.which.side_effect = lambda name: name if name == "claude" else None
@@ -241,19 +286,13 @@ class PermissionDoctorTests(HostCase):
         self.assertIn("reference spellings", issue["message"])
         self.assertIn("blocks worker callbacks", issue["message"])
 
-    def test_doctor_accepts_json_and_toml_bom_but_rejects_rules_bom(self):
+    def test_doctor_accepts_json_and_toml_bom(self):
         self.install_codex()
         self.which.side_effect = lambda name: name if name in ("codex", "copilot") else None
         self.put(".copilot/settings.json", b'\xef\xbb\xbf{}')
         self.put(".codex/config.toml", b'\xef\xbb\xbfapprovals_reviewer = "user"\n')
         self.call("apply", "--harnesses", "codex,copilot")
         self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
-        self.put(".codex/rules/default.rules", b"\xef\xbb\xbf" +
-                 permissions.deny_snippet("codex", permissions.DENIES).encode())
-        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
-        self.assertEqual(issue["code"], "unsupported")
-        self.assertEqual(issue["line"], 1)
-        self.assertTrue(issue["path"].endswith("default.rules"))
 
     def test_damaged_timestamps_in_the_v2_schema_do_not_authorize(self):
         self.install_codex()
@@ -309,35 +348,6 @@ class PermissionDoctorTests(HostCase):
         self.assertTrue(report["ledger"]["valid"])
         self.assertEqual(report["ledger"]["active_decisions"], 1)
         self.assertEqual([issue["target"] for issue in report["permissions"]["issues"]], [self.approval_target])
-
-    def test_codex_unsupported_rules_block_with_line_and_rewrite_guidance(self):
-        self.install_codex()
-        baseline = permissions.deny_snippet("codex", permissions.DENIES).encode()
-        for text, line, construct in (
-            (br'prefix_rule(["\N{LATIN SMALL LETTER H}c"], "forbidden")', 1, "string literal"),
-            (baseline + b'host_executable(name="..", paths=[])', 3, "host_executable"),
-            (baseline + b'host_executable(name=".", paths=[])', 3, "host_executable"),
-            (baseline + b'host_executable(name="bin/git", paths=[])', 3, "host_executable"),
-            (baseline + b'prefix_rule(["git"], "prompt", justification=R"local")', 3, "string literal"),
-            (baseline + (chr(0xff50) + 'refix_rule(["git"], "prompt")').encode(), 3, "non-ASCII"),
-            (baseline + br'prefix_rule(["git", "\uD800"], "prompt")', 3, "string literal"),
-            (b"# comment\r" + baseline.rstrip(b"\n").replace(b"\n", b"\r"), 1, "carriage return"),
-            (baseline + b'prefix_rule(["git", "log"], match=["//usr/bin/git log"])', 3, "double-slash"),
-        ):
-            with self.subTest(construct=construct, line=line):
-                self.put(".codex/rules/default.rules", text)
-                blocked = self.call("doctor", "--strict", code=1)
-                self.assertNotIn("primary_launch_command", blocked)
-                issue, = blocked["permissions"]["issues"]
-                self.assertEqual(issue["code"], "unsupported")
-                self.assertEqual(issue["line"], line)
-                self.assertIn(construct, issue["message"])
-                self.assertIn("plain form", issue["message"])
-        stream = io.StringIO()
-        with redirect_stdout(stream):
-            self.assertEqual(main(["doctor", "--strict", "--color=never", "--home", str(self.home)]), 1)
-        self.assertIn("Line 3: double-slash", stream.getvalue())
-        self.assertIn("Reference form for ", stream.getvalue())
 
     def test_non_owner_and_non_grant_rows_cannot_authorize_even_with_tampered_checks(self):
         self.install_codex()
@@ -433,6 +443,7 @@ class PermissionDoctorTests(HostCase):
         self.assertNotIn("primary_launch_command", blocked)
         issue, = blocked["permissions"]["issues"]
         rules = codex / "rules/default.rules"
+        self.policy_check.assert_not_called()
         self.assertEqual(issue["path"], str(rules))
         self.assertIn(issue["message"], blocked["issues"])
         self.assertFalse(rules.exists())

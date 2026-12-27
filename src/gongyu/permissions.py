@@ -1,37 +1,33 @@
 """Read user-level permission baselines without loading or executing harness code."""
 
-import ast
 import json
 import os
 import re
-import tokenize
 import tomllib
 from dataclasses import dataclass, field
-from io import StringIO
-from pathlib import Path
-from unicodedata import normalize
+from subprocess import DEVNULL, TimeoutExpired, run as run_policy_check
+from tempfile import TemporaryDirectory
 
 from . import paths
 from .guidance import quote
+from .ledger import redact
 
 
 DENIES = ("hc exec", "hc send --force")
 REVIEWER_BASELINE = 'approvals_reviewer = "user"'
-RULE_PARAMETERS = {
-    "prefix_rule": ("pattern", "decision", "match", "not_match", "justification", "canonical_matching"),
-    "host_executable": ("name", "paths"),
-    "network_rule": ("host", "protocol", "decision", "justification"),
-}
-DECISIONS = ("allow", "prompt", "forbidden")
-RULE_WORDS = {*RULE_PARAMETERS, *(word for fields in RULE_PARAMETERS.values() for word in fields), "True", "False"}
-RULE_STRING = re.compile(r"""r?(?:"[^"\\]*"|'[^'\\]*')""")
-SHELL_PART = re.compile(r"""'([^']*)'|"([^"]*)"|([^"' \t]+)""")
-SHELL_BOUNDARY = re.compile(r"[ \t\n]+|#[^\n]*")
+CODEX_PROBES = (("hc", "exec", "x"), ("hc", "send", "--force", "x", "y"))
+CODEX_TIMEOUT = 3
+USAGE_ERROR = re.compile(
+    r"""^error: (?:unrecognized subcommand ['"](?:execpolicy|check)['"]|unexpected argument ['"]--rules['"])""",
+    re.IGNORECASE,
+)
+ERROR_LOCATION = re.compile(r"^--> .+:(\d+):(\d+)$")
 
 
-class UnsupportedRule(ValueError):
-    def __init__(self, line, construct):
-        super().__init__(construct)
+class RuleCheckError(ValueError):
+    def __init__(self, code, message, *, line=None):
+        super().__init__(message)
+        self.code = code
         self.line = line
 
 
@@ -120,215 +116,83 @@ def codex_config(text):
     return Check(automated=automated)
 
 
-def string_list(value):
-    return isinstance(value, list) and all(isinstance(token, str) for token in value)
+def codex_failure(stderr, status):
+    lines = [line.strip() for line in stderr.decode("utf-8", errors="replace").splitlines()]
+    if any(USAGE_ERROR.match(line) for line in lines):
+        return RuleCheckError("unverifiable", "Update Codex on PATH to a version that supports execpolicy check --rules.")
+    headline = next((line for line in lines if line.lower().startswith("error:")), "")
+    # Rust CLI errors put the native diagnostic after the file-loading summary.
+    if headline.lower().startswith("error: failed to parse policy") and "Caused by:" in lines:
+        causes = lines[lines.index("Caused by:") + 1:]
+        headline = next((line for line in causes if line and not line.startswith(("-->", "|"))), headline)
+    detail = redact(headline)[:256] if headline else f"exit status {status}"
+    location = next((match for line in lines if (match := ERROR_LOCATION.fullmatch(line))), None)
+    line_number = int(location[1]) if location else None
+    if location:
+        detail = f"line {line_number}, column {location[2]}: {detail}"
+    return RuleCheckError("unsupported", f"Codex rejected the rules file ({detail}). "
+                          "Review the error and correct the rules after owner approval.", line=line_number)
 
 
-def literal_args(call, parameters):
-    names = [*parameters[:len(call.args)], *(keyword.arg for keyword in call.keywords)]
-    if len(call.args) > len(parameters) or len(set(names)) != len(names) or set(names) - set(parameters):
-        raise ValueError("invalid rule arguments")
-    values = [*call.args, *(keyword.value for keyword in call.keywords)]
-    return {name: ast.literal_eval(value) for name, value in zip(names, values)}
+def permission_file(path):
+    target = path.resolve(strict=True)
+    stat = paths.regular(target)
+    if stat is None:
+        raise FileNotFoundError(path)
+    return target, stat
 
 
-def validate_justification(fields):
-    if "justification" in fields:
-        value = fields["justification"]
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError("invalid rule justification")
+def rule_signature(path):
+    target, stat = permission_file(path)
+    return target, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def executable_key(name):
-    if os.name == "nt":
-        name = name.translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"))
-        if name.endswith((".exe", ".cmd", ".bat", ".com")):
-            return name[:-4]
-    return name
-
-
-def host_executable(fields):
-    name, declared_paths = fields.get("name"), fields.get("paths")
-    if (not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\\" in name
-            or Path(name).name != name or not string_list(declared_paths)):
-        raise ValueError("invalid host_executable declaration")
-    key = executable_key(name)
-    resolved = set()
-    for raw in declared_paths:
-        if not Path(raw).is_absolute():
-            raise ValueError("expected an absolute host_executable path")
-        path = os.path.normpath(raw)
-        if executable_key(Path(path).name) != key:
-            raise ValueError("host_executable basename does not match its name")
-        resolved.add(path)
-    return key, resolved
-
-
-def network_rule(fields):
-    host = fields.get("host")
-    if (not isinstance(host, str) or any(char in host for char in "/?#")
-            or fields.get("protocol") not in ("http", "https", "https_connect", "http-connect", "socks5_tcp", "socks5_udp")
-            or fields.get("decision") not in (*DECISIONS, "deny")):
-        raise ValueError("invalid network_rule declaration")
-    host = host.strip()
-    if host.startswith("["):
-        host, bracket, suffix = host[1:].partition("]")
-        port = suffix.removeprefix(":")
-        if not bracket or suffix and (not suffix.startswith(":") or not port.isascii() or not port.isdecimal()):
-            raise ValueError("invalid bracketed network_rule host")
-    elif host.count(":") == 1:
-        name, port = host.rsplit(":", 1)
-        if name and port.isascii() and port.isdecimal():
-            host = name
-    host = host.rstrip(".").strip()
-    if not host or "*" in host or any(char.isspace() for char in host):
-        raise ValueError("invalid network_rule host")
-
-
-def canonical_key(token):
-    return normalize("NFD", normalize("NFD", token).casefold())
-
-
-def prefix_matches(pattern, argv, canonical):
-    return len(pattern) <= len(argv) and all(
-        any((canonical_key(option) == canonical_key(token)) if canonical else option == token for option in options)
-        for options, token in zip(pattern, argv))
-
-
-def example_matches(pattern, argv, canonical, host_paths):
-    if prefix_matches(pattern, argv, canonical):
-        return True
-    path = os.path.abspath(argv[0])
-    basename = executable_key(Path(path).name)
-    if not basename or basename in host_paths and path not in host_paths[basename]:
-        return False
-    heads = [head for head in pattern[0]
-             if executable_key(head) not in host_paths or path in host_paths[executable_key(head)]]
-    return prefix_matches([heads, *pattern[1:]], [basename, *argv[1:]], canonical)
-
-
-def shell_example(text):
-    """Split the example like Codex's shlex, without expanding any shell syntax."""
-    argv = []
-    cursor = 0
-    while cursor < len(text):
-        if boundary := SHELL_BOUNDARY.match(text, cursor):
-            cursor = boundary.end()
-            continue
-        word = []
-        while part := SHELL_PART.match(text, cursor):
-            word.append(next(value for value in part.groups() if value is not None))
-            cursor = part.end()
-        if not word or cursor < len(text) and text[cursor] not in " \t\n":
-            raise ValueError("invalid prefix_rule example shell syntax")
-        argv.append("".join(word))
-    return argv
-
-
-def prefix_rule(fields, host_paths, line):
-    pattern = fields.get("pattern")
-    decision = fields.get("decision", "allow")
-    canonical = fields.get("canonical_matching", False)
-    if (not isinstance(pattern, list) or not pattern
-            or not all(isinstance(token, str) or token and string_list(token) for token in pattern)
-            or decision not in DECISIONS or not isinstance(canonical, bool)):
-        raise ValueError("invalid prefix_rule declaration")
-    pattern = [[token] if isinstance(token, str) else token for token in pattern]
-    for key, expected in (("match", True), ("not_match", False)):
-        examples = fields.get(key, [])
-        if not isinstance(examples, list):
-            raise ValueError("invalid prefix_rule examples")
-        for example in examples:
-            argv = shell_example(example) if isinstance(example, str) else example
-            if not argv or not string_list(argv):
-                raise ValueError("invalid prefix_rule example")
-            if argv[0].startswith("//"):
-                raise UnsupportedRule(line, "double-slash path in a prefix_rule example")
-            if example_matches(pattern, argv, canonical, host_paths) != expected:
-                raise ValueError("invalid prefix_rule example")
-    return pattern, canonical, decision
-
-
-def rule_source(raw):
-    """Check bytes and token spellings before Python can normalize either."""
-    if raw.startswith(b"\xef\xbb\xbf"):
-        raise UnsupportedRule(1, "UTF-8 byte order mark")
-    raw = raw.replace(b"\r\n", b"\n")
-    for line, source in enumerate(raw.split(b"\n"), 1):
-        if b"\r" in source:
-            raise UnsupportedRule(line, "standalone carriage return")
-        if not source.isascii():
-            raise UnsupportedRule(line, "non-ASCII byte")
-        if re.search(rb"[^\t -~]", source):
-            raise UnsupportedRule(line, "ASCII control character")
-    text = raw.decode("ascii")
-    previous_string = False
+def codex_decision(executable, path, argv, env):
     try:
-        for token in tokenize.generate_tokens(StringIO(text).readline):
-            if token.type in (tokenize.NL, tokenize.COMMENT):
+        result = run_policy_check([executable, "execpolicy", "check", "--rules", str(path), *argv],
+                                  env=env, stdin=DEVNULL, capture_output=True, shell=False,
+                                  timeout=CODEX_TIMEOUT)
+    except TimeoutExpired:
+        raise RuleCheckError("unverifiable", "Codex execpolicy check timed out. "
+                             "Verify that the installed Codex can check the rules file, then retry doctor.") from None
+    except OSError:
+        raise RuleCheckError("unverifiable", "Could not start Codex execpolicy check. "
+                             "Verify that the Codex executable on PATH can run, then retry doctor.") from None
+    if result.returncode:
+        raise codex_failure(result.stderr, result.returncode)
+    try:
+        return parse_settings(result.stdout).get("decision")
+    except (ValueError, RecursionError):
+        raise RuleCheckError("unverifiable", "Codex execpolicy check returned invalid JSON. "
+                             "Verify the installed Codex CLI and retry doctor.") from None
+
+
+def codex_rules(path, executable):
+    before = rule_signature(path)
+    if executable is None:
+        raise RuleCheckError("unverifiable", "Install Codex with execpolicy check support and make it available on PATH.")
+    # Windows can route batch files through cmd.exe even when shell=False.
+    if os.name == "nt" and executable.lower().endswith((".bat", ".cmd")):
+        raise RuleCheckError("unverifiable", "Put the native Codex executable on PATH for a shell-free policy check.")
+    missing = []
+    failures = []
+    # Codex CLI startup writes helper aliases under CODEX_HOME even for execpolicy check.
+    # Use its explicit rules-file argument to inspect the effective file without writing to the owner home.
+    with TemporaryDirectory(prefix="gongyu-policy-") as scratch:
+        env = dict(os.environ, CODEX_HOME=scratch)
+        for command, argv in zip(DENIES, CODEX_PROBES):
+            try:
+                decision = codex_decision(executable, path, argv, env)
+            except RuleCheckError as exc:
+                failures.append(exc)
                 continue
-            line, _ = token.start
-            if token.type == tokenize.STRING:
-                if previous_string:
-                    raise UnsupportedRule(line, "adjacent string literal")
-                if not token.string.isprintable() or not RULE_STRING.fullmatch(token.string):
-                    raise UnsupportedRule(line, "string literal outside the plain quoted form")
-            elif token.type == tokenize.NAME:
-                if token.string not in RULE_WORDS:
-                    raise UnsupportedRule(line, "identifier outside the known rule and parameter names")
-            elif token.type == tokenize.OP:
-                if token.string not in ("(", ")", "[", "]", ",", "="):
-                    raise UnsupportedRule(line, "operator outside the literal form")
-            elif token.type not in (tokenize.NEWLINE, tokenize.ENDMARKER):
-                raise UnsupportedRule(line, "token outside the literal form")
-            previous_string = token.type == tokenize.STRING
-    except tokenize.TokenError as exc:
-        raise UnsupportedRule(exc.args[1][0], "incomplete literal rule syntax") from None
-    except IndentationError as exc:
-        raise UnsupportedRule(exc.lineno or 1, "rule indentation") from None
-    return text
-
-
-def codex_rules(raw):
-    """Check supported literal rule declarations without evaluating Starlark."""
-    try:
-        statements = ast.parse(rule_source(raw)).body
-    except SyntaxError as exc:
-        raise UnsupportedRule(exc.lineno or 1, "literal rule syntax") from None
-    prefixes = []
-    host_paths = {}
-    for statement in statements:
-        line = statement.lineno
-        call = statement.value if isinstance(statement, ast.Expr) else None
-        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
-            raise UnsupportedRule(line, "statement outside the literal rule declarations")
-        name = call.func.id
-        if name not in RULE_PARAMETERS:
-            raise UnsupportedRule(line, "unknown rule declaration")
-        try:
-            fields = literal_args(call, RULE_PARAMETERS[name])
-            validate_justification(fields)
-            if name == "host_executable":
-                key, declared = host_executable(fields)
-                host_paths[key] = declared
-            elif name == "network_rule":
-                network_rule(fields)
-            else:
-                prefixes.append((line, fields))
-        except ValueError:
-            raise UnsupportedRule(line, f"{name} declaration outside the supported literal form") from None
-    forbidden = []
-    for line, fields in prefixes:
-        try:
-            pattern, canonical, decision = prefix_rule(fields, host_paths, line)
-        except UnsupportedRule:
-            raise
-        except ValueError:
-            raise UnsupportedRule(line, "prefix_rule arguments or examples outside the supported literal form") from None
-        if decision == "forbidden":
-            forbidden.append((pattern, canonical))
-    return Check(missing=tuple(command for command in DENIES if not any(
-        prefix_matches(pattern, command.split(), canonical) for pattern, canonical in forbidden)))
+            if decision != "forbidden":
+                missing.append(command)
+    if rule_signature(path) != before:
+        raise RuleCheckError("unverifiable", "The rules file changed during the Codex checks. Retry doctor.")
+    if failures:
+        raise failures[0]
+    return Check(missing=tuple(missing))
 
 
 def deny_snippet(harness, commands):
@@ -339,28 +203,28 @@ def deny_snippet(harness, commands):
     return json.dumps({"permissions": {"deny": rules}}, indent=2) + "\n"
 
 
-def inspect(homes, selected, grants):
+def inspect(homes, scope, grants):
     issues, warnings, not_inspected = [], [], {}
 
-    def check_file(harness, path, parse, snippet):
+    def check_file(harness, path, inspect_file, snippet):
         def issue(code, message, **extra):
             issues.append(dict(harness=harness, path=str(path), code=code, message=f"{harness} permissions at {path}: "
                                + message, **extra))
 
         try:
-            target = path.resolve(strict=True)
-            if paths.regular(target) is None:
-                raise FileNotFoundError
-            encoding = "utf-8-sig" if path.suffix in (".json", ".toml") else "utf-8"
-            check = parse(target.read_bytes() if parse is codex_rules else target.read_text(encoding=encoding))
+            check = inspect_file(path)
         except FileNotFoundError:
             issue("missing_file", "Required file is missing.", snippet=snippet)
             return
-        except UnsupportedRule as exc:
-            issue("unsupported", f"Line {exc.line}: {exc}. After owner approval, rewrite it in the plain form "
-                  "shown in the reference snippet.", line=exc.line, snippet=snippet)
+        except RuleCheckError as exc:
+            details = {}
+            if exc.code == "unsupported":
+                details["snippet"] = snippet
+                if exc.line is not None:
+                    details["line"] = exc.line
+            issue(exc.code, str(exc), **details)
             return
-        except (OSError, ValueError, SyntaxError, tokenize.TokenError, RuntimeError, OverflowError, TypeError):
+        except (OSError, ValueError, RuntimeError):
             # Some parser exceptions include source text. Keep user configuration out of the report.
             issue("unreadable_file", "Could not read the supported permission settings or rules.", snippet=snippet)
             return
@@ -379,17 +243,26 @@ def inspect(homes, selected, grants):
                 issue("unacknowledged_mode", f"{key}={value} requires an active owner grant.",
                       target=target, command=command)
 
-    for harness in selected:
+    def check_settings(harness, path, parse, snippet):
+        def read_settings(file):
+            target, _ = permission_file(file)
+            return parse(target.read_text(encoding="utf-8-sig"))
+
+        check_file(harness, path, read_settings, snippet)
+
+    for harness in scope.harnesses:
         if harness == "claude":
-            check_file(harness, homes.home / ".claude/settings.json", claude, deny_snippet(harness, DENIES))
+            check_settings(harness, homes.home / ".claude/settings.json", claude, deny_snippet(harness, DENIES))
         elif harness == "codex":
-            check_file(harness, homes.codex / "rules/default.rules", codex_rules, deny_snippet(harness, DENIES))
-            check_file(harness, homes.codex / "config.toml", codex_config, REVIEWER_BASELINE + "\n")
+            rules = homes.codex / "rules/default.rules"
+            check_file(harness, rules, lambda path: codex_rules(path, scope.clis["codex"]), deny_snippet(harness, DENIES))
+            check_settings(harness, homes.codex / "config.toml", codex_config, REVIEWER_BASELINE + "\n")
         elif harness == "agy":
-            check_file(harness, homes.home / ".gemini/antigravity-cli/settings.json", agy, deny_snippet(harness, DENIES))
+            check_settings(harness, homes.home / ".gemini/antigravity-cli/settings.json",
+                           agy, deny_snippet(harness, DENIES))
             not_inspected[harness] = "Automated approval mode not inspected."
         elif harness == "copilot":
-            check_file(harness, homes.copilot / "settings.json", copilot, "{}\n")
+            check_settings(harness, homes.copilot / "settings.json", copilot, "{}\n")
         elif harness == "kimi":
             not_inspected[harness] = "Permission settings not inspected."
     return dict(issues=issues, warnings=warnings, not_inspected=not_inspected)

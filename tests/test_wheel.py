@@ -82,9 +82,17 @@ class WheelTests(unittest.TestCase):
             invoke(python, "-I", "-m", "pip", "install", "--no-index", "--no-deps", wheel)
             tools = work / "bin"
             tools.mkdir()
-            stub = tools / ("codex.cmd" if os.name == "nt" else "codex")
-            stub.write_bytes(b"@echo codex-cli 0.177.4\r\n" if os.name == "nt" else b"#!/bin/sh\necho codex-cli 0.177.4\n")
-            stub.chmod(0o755)
+            if os.name == "nt":
+                # A native fixture launcher avoids cmd.exe. Python runs the execpolicy
+                # fixture in the subprocess working directory.
+                shutil.copyfile(python, bindir / "codex.exe")
+                (work / "execpolicy").write_text('print(\'{"decision":"forbidden"}\')\n', encoding="utf-8")
+            else:
+                stub = tools / "codex"
+                stub.write_bytes(b"#!/bin/sh\n"
+                                 b'if [ "$1" = execpolicy ]; then echo \'{"decision":"forbidden"}\';\n'
+                                 b"else echo codex-cli 0.177.4; fi\n")
+                stub.chmod(0o755)
             home = work / "owner"
             home.mkdir()
             seed_permissions(home / ".codex", "codex")
@@ -122,8 +130,10 @@ class WheelTests(unittest.TestCase):
             report("apply", "--check", expected=1)
             report("apply", "--dry-run")
             self.assertEqual(set(home.rglob("*")), initial)
+            version_flags = ("--harness-version", "0.177.4") if os.name == "nt" else ()
             assignment = report("ledger", "assign", "--harness", "codex", "--role", "code-review",
-                                "--task-id", "fixture", "--model", "example", "--effort", "default", "--trust-level", "trusted")["assignment"]
+                                "--task-id", "fixture", "--model", "example", "--effort", "default",
+                                "--trust-level", "trusted", *version_flags)["assignment"]
             self.assertEqual(assignment["harness_version"], "0.177.4")
             self.assertEqual(report("ledger", "open")["assignments"][0]["attempt_id"], assignment["attempt_id"])
             self.assertEqual(report("doctor")["ledger"]["open_attempts"], 1)

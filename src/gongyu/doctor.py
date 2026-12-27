@@ -387,7 +387,7 @@ def diagnose(homes, scope, probe=False):
     history, lead, latest, workers, grants = ledger.diagnostics(
         homes.overlay.parent, include_acceptances=probe, include_workers=use_herdr, require_workers=require_workers)
     plan = apply.build(homes, scope, inspect=True, launch_state=(history, lead, workers))
-    permission_report = permissions.inspect(homes, scope.harnesses, grants)
+    permission_report = permissions.inspect(homes, scope, grants)
     plan.issues.extend(issue["message"] for issue in permission_report["issues"])
     for key in scope.harnesses:
         if not scope.clis[key]:

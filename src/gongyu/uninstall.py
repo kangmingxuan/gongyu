@@ -14,6 +14,7 @@ from .scope import parse_record
 class Plan:
     actions: list[Action] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
     @contextmanager
     def checking(self, group, path):
@@ -69,8 +70,8 @@ def inspect_link(action, target):
             action.status = "remove"
 
 
-def protected_paths(homes):
-    protected = [*homes.globals(), homes.agents / "local", homes.overlay, homes.herdr_core, homes.herdr_app]
+def protected_paths(homes, *, herdr_roots=()):
+    protected = [*homes.globals(), homes.agents / "local", homes.overlay, *herdr_roots]
     reserved = {paths.identity(p, follow=follow) for p in protected for follow in (False, True)}
     # A global file can reach a user file through a managed skill link. Protect
     # each link needed to read it, even when its final target is outside the plan.
@@ -96,6 +97,38 @@ def protected_paths(homes):
     return reserved
 
 
+def plan_herdr(plan, homes, ownership):
+    directory = homes.herdr_core / "templates"
+    seen = set()
+    for name, digest in ownership["templates"].items():
+        with plan.checking("herdr-template", directory / name) as action:
+            identity = paths.identity(action.path, follow=False)
+            if identity in seen:
+                raise ValueError("Receipt entries refer to the same Herdr destination")
+            seen.add(identity)
+            action.info, action.previous = herdr.managed_snapshot(action.path)
+            if action.info is not None:
+                if herdr.template_digest(action.previous) == digest:
+                    action.status = "remove"
+                else:
+                    action.status = "skip"
+                    plan.warnings.append(f"{action.path}: Generated worker template was edited. Preserving it.")
+    if keys := ownership["programs"]:
+        with plan.checking("herdr-programs", homes.herdr_app / "programs.json") as action:
+            action.info, action.previous = herdr.managed_snapshot(action.path)
+            if action.info is None:
+                return
+            data = herdr.read_programs(action.previous.decode("utf-8"))
+            if set(keys).isdisjoint(data["programs"]):
+                action.status = "skip"
+                return
+            paths.require_writable_file(action.path, action.info)
+            for key in keys:
+                data["programs"].pop(key, None)
+            action.data = herdr.program_bytes(data)
+            action.status = "remove"
+
+
 def build(homes):
     plan = Plan()
     try:
@@ -106,15 +139,29 @@ def build(homes):
         plan.issues.extend(message for owner, message in homes.errors if owner != "herdr")
         if plan.issues:
             return plan
-        reserved = protected_paths(homes)
     except (OSError, ValueError, RuntimeError) as exc:
         plan.issues.append(str(exc))
         return plan
 
+    saved = None
     with plan.checking("scope", homes.record) as record:
         inspect_file(record)
         if record.previous is not None:
-            parse_record(record.previous)
+            saved = parse_record(record.previous)
+    ownership = herdr.ownership(saved)
+    manage_herdr = any(ownership.values())
+    try:
+        herdr_roots = ()
+        if manage_herdr:
+            plan.issues.extend(message for owner, message in homes.errors if owner == "herdr")
+            if plan.issues:
+                return plan
+            paths.check_herdr_homes(homes)
+            herdr_roots = (homes.herdr_core, homes.herdr_app)
+        reserved = protected_paths(homes, herdr_roots=herdr_roots)
+    except (OSError, ValueError, RuntimeError) as exc:
+        plan.issues.append(str(exc))
+        return plan
     for key, path in homes.roles().items():
         with plan.checking("role", path) as action:
             inspect_file(action, lambda data: roles.is_generated_file(key, data))
@@ -127,6 +174,9 @@ def build(homes):
     for rel, asset in assets.CORE.items():
         with plan.checking("core", homes.agents / rel) as action:
             inspect_file(action, lambda data: owns_core(asset, data))
+    ordinary_actions = list(plan.actions)
+    if manage_herdr:
+        plan_herdr(plan, homes, ownership)
 
     removals = {a.path for a in plan.actions if a.status == "remove"}
     for directory in [*(skill_dir / skill for skill in SKILLS), skill_dir, homes.agents / "sources"]:
@@ -142,12 +192,24 @@ def build(homes):
     # Keep the ownership evidence until every dependent removal succeeds.
     plan.actions.remove(record)
     plan.actions.append(record)
+    herdr_actions = {"herdr-template", "herdr-programs"}
+    protected = None
     for action in plan.actions:
         if action.status == "conflict" or (action.group == "directory" and action.status != "remove"):
             continue
         try:
             key = paths.identity(action.path, follow=False)
-            if any(paths.overlap(key, other) for other in reserved):
+            if action.group in herdr_actions:
+                if action.status != "remove":
+                    continue
+                if protected is None:
+                    protected = protected_paths(homes)
+                    protected.update(paths.identity(a.path, follow=False) for a in ordinary_actions
+                                     if a.status != "conflict")
+                destinations = protected
+            else:
+                destinations = reserved
+            if any(paths.overlap(key, other) for other in destinations):
                 raise ValueError("Destination overlaps a protected path")
         except (OSError, ValueError, RuntimeError) as exc:
             action.status = "conflict"
@@ -180,7 +242,9 @@ def verify(action, *, mode=None):
 def remove(action):
     verify(action)
     path = action.path
-    if action.group == "directory":
+    if action.group == "herdr-programs":
+        paths.atomic_file(path, action.data, stat.S_IMODE(action.info.st_mode), action.info)
+    elif action.group == "directory":
         path.rmdir()
     elif action.group == "link":
         paths.remove_directory_link(path, action.target)

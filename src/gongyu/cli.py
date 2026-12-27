@@ -80,7 +80,7 @@ def catalog_parser(subs, prefix, name, fields):
 def config_parser(commands):
     root = command(commands, "config", "Inspect and edit local harness settings.", "config show")
     subs = root.add_subparsers(dest="config_command", required=True)
-    show = command(subs, "show", "Show the Primary Tech Lead, default routes, and capability sets.", "config show")
+    show = command(subs, "show", "Show the Primary Tech Lead, worker list, routes, and capabilities.", "config show")
     route = command(subs, "route", "Set a default route for new attempts and decision tuples.", "config route --harness codex --route default")
     caps = command(subs, "capabilities", "Replace a harness capability set.",
                    "config capabilities --harness codex --set browser,image-input")
@@ -99,6 +99,18 @@ def config_parser(commands):
     lead.add_argument("--actor", metavar="ACTOR", help="Set to owner to confirm owner authority.")
     lead.add_argument("--clear", action="store_true", help="Clear the selector without removing the agent.")
     catalog_parser(subs, "config", "capability", ("description",))
+    worker = command(subs, "worker", "Manage the worker list used for Herdr templates.", "config worker add --help")
+    ops = worker.add_subparsers(dest="worker_command", required=True)
+    for operation in ("add", "remove"):
+        edit = command(ops, operation, f"{operation.capitalize()} a worker launch identity.",
+                       f"config worker {operation} --harness codex --model example --effort default")
+        ledger_options(edit)
+        harness_option(edit, required=True)
+        edit.add_argument("--model", required=True, help="Exact model to launch.")
+        edit.add_argument("--effort", required=True, help="Explicit effort. Use default for the harness default.")
+        if operation == "add":
+            edit.add_argument("--permission-mode", metavar="MODE",
+                              help="Claude: manual, acceptEdits, auto, dontAsk. Antigravity: accept-edits, auto.")
 
 
 def acceptance_parser(subs):
@@ -244,8 +256,8 @@ def make_parser():
         sub.add_argument("--home", metavar="DIR", help="Use this home and ignore ambient harness homes.")
         sub.add_argument("--codex-home", metavar="DIR", help="Override CODEX_HOME (usual default: ~/.codex).")
         sub.add_argument("--copilot-home", metavar="ABS_DIR", help="Override COPILOT_HOME with an absolute path (usual default: ~/.copilot).")
-    diag.add_argument("--herdr-core-home", metavar="DIR", help="Inspect this Herdr Core configuration directory.")
-    diag.add_argument("--herdr-app-home", metavar="DIR", help="Inspect this Herdr GUI configuration directory.")
+        sub.add_argument("--herdr-core-home", metavar="DIR", help="Use this Herdr Core configuration directory.")
+        sub.add_argument("--herdr-app-home", metavar="DIR", help="Use this Herdr GUI configuration directory.")
     diag.add_argument("--strict", action="store_true", help="Return exit code 1 unless the installation is statically converged.")
     diag.add_argument("--probe-versions", action="store_true", help="Run bounded CLI version probes.")
     install.add_argument("--update-core", action="store_true", help="Update upstream files.")
@@ -293,7 +305,8 @@ def run(args):
             plan = uninstall.Plan(issues=[str(exc)])
         summary = {"mode": "dry-run" if args.dry_run else "uninstall",
                    "planned_removals": sum(a.status == "remove" for a in plan.actions)}
-        return int(bool(plan.issues)), {"actions": [a.report() for a in plan.actions], "issues": plan.issues, "summary": summary}
+        return int(bool(plan.issues)), {"actions": [a.report() for a in plan.actions], "issues": plan.issues,
+                                       **({"warnings": plan.warnings} if plan.warnings else {}), "summary": summary}
     mode = "check" if args.check else "dry-run" if args.dry_run else "apply"
     try:
         with installation_lock(homes.home) if mode == "apply" else nullcontext():

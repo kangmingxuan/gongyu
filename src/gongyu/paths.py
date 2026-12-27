@@ -87,6 +87,11 @@ def is_readonly(mode: int) -> bool:
     return stat.S_IMODE(mode) == 0o400
 
 
+def require_writable_file(path, info):
+    if not info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH):
+        raise ValueError(f"Read-only destination: {path}")
+
+
 def is_reparse_point(info: os.stat_result) -> bool:
     return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
@@ -293,6 +298,31 @@ class Homes:
             paths.extend([self.home / ".gemini/config/agents/tech-lead/agent.md",
                           self.agents / "agents/tech-lead.md", self.agents / "agents/tech-lead/agent.md"])
         return paths
+
+
+def launcher_home_differs(homes, harness, environ=None):
+    if harness not in ("codex", "copilot"):
+        return False
+    if environ is None:
+        environ = os.environ
+    ambient = environ.get(f"{harness.upper()}_HOME")
+    try:
+        shell_home = Path(ambient) if ambient else Path.home() / f".{harness}"
+        if harness == "codex" and shell_home.parts[:1] == ("~",):
+            shell_home = absolute(ambient, tilde=Path.home())
+        return not shell_home.is_absolute() or identity(getattr(homes, harness)) != identity(shell_home)
+    except (OSError, RuntimeError, ValueError):
+        return True
+
+
+def check_herdr_homes(homes):
+    home, agents = identity(homes.home), identity(homes.agents)
+    roots = {identity(homes.home / name) for name in (".claude", ".gemini", ".codex", ".copilot", ".kimi-code")}
+    roots.update((identity(homes.codex), identity(homes.copilot)))
+    for root in (homes.herdr_core, homes.herdr_app):
+        key = identity(root)
+        if key.is_relative_to(agents) or home.is_relative_to(key) or any(overlap(key, other) for other in roots):
+            raise ValueError(f"Herdr home overlaps the installation home, agent state, or a harness home: {root}")
 
 
 def identity(path: Path, *, follow: bool = True) -> Path:

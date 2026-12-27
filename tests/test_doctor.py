@@ -230,6 +230,7 @@ class DoctorTests(HostCase):
             for effort in ("default", "high"):
                 with (self.subTest(harness=harness, effort=effort),
                       patch.object(doctor, "os", SimpleNamespace(name="nt", environ={})),
+                      patch("gongyu.paths.identity", side_effect=lambda path: path),
                       patch.object(Path, "home", return_value=home)):
                     self.assertEqual(doctor.launch_command(dict(harness=harness, model="example", effort=effort), homes),
                                      command + (suffix if effort == "high" else ""))
@@ -239,6 +240,7 @@ class DoctorTests(HostCase):
         self.which.side_effect = lambda name: name
         self.call("apply", "--runtime", "herdr", "--harnesses", "codex")
         self.set_lead()
+        self.call("apply")
         local = self.home / ".agents/local"
         with patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
             result = self.call("doctor", "--strict")
@@ -269,8 +271,8 @@ class DoctorTests(HostCase):
         self.assertTrue(report["ledger"]["error"])
         self.assertIn("invalid ledger", report["next"])
         self.put(".agents/local/tech-lead.md", OVERLAY + "\nChanged overlay.\n")
-        report = self.call("doctor")
-        self.assertEqual(report["summary"]["state"], "needs-apply")
+        report = self.call("doctor", code=1)
+        self.assertEqual(report["summary"]["state"], "needs-attention")
         self.assertIn("invalid ledger", report["next"])
 
     def test_v06_assigned_installation_without_dynamic_files_reuses_agy_skill_link(self):

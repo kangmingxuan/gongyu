@@ -1,7 +1,7 @@
 ---
 name: <active-name>
 description: Antigravity CLI worker running <agy-model> (<agy-effort>, <agy-mode-desc>).
-command: agy --model <agy-model> <agy-effort-flags> <agy-mode-flags>
+command: <worker-command>
 ---
 You are a dispatched worker running inside an `hc` persistent terminal.
 - Stay strictly within the files, repo, and read/write scope assigned in the task below.

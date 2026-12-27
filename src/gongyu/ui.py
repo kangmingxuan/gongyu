@@ -298,7 +298,7 @@ def doctor(view, args, report):
                     summaries.append(f"{row['route']}/{row['launch_mode']}: {status}")
                 line += " | " + (", ".join(summaries) or "no acceptance")
             grid.append((name, line))
-    pending = counts["create"] + counts["update"]
+    pending = counts["create"] + counts["update"] + counts["remove"]
     installed = "0 installed" if state == "fresh" else f"{counts['ok']} up to date"
     grid.append(("Files", f"{installed}, {pending} pending"))
     if args.verbose:
@@ -689,6 +689,7 @@ def changes(view, args, report):
         blocks.append(table)
     blocks.extend(legacy_manuals(view, args, report))
     blocks.extend(view.text(note) for note in report.get("notes", ()))
+    blocks.extend(view.text("Warning: " + warning, "bold yellow") for warning in report.get("warnings", ()))
     folded = [f"[{s}] {counts[s]}" for s in ("ok", "absent") if counts[s]]
     subtitle = " | ".join(folded) + " (pass -v to list paths)" if folded and not args.verbose else ""
     failed = bool(report["issues"])
@@ -709,9 +710,10 @@ def changes(view, args, report):
     if failed:
         result = "Preview blocked" if preview else "Apply failed" if applying else "Uninstall failed"
     elif applying:
-        pending = counts["create"] + counts["update"]
+        pending = counts["create"] + counts["update"] + counts["remove"]
         if preview:
-            result = f"Plan: {counts['create']} to create, {counts['update']} to update, 0 conflicts."
+            removals = f", {counts['remove']} to remove" if counts["remove"] else ""
+            result = f"Plan: {counts['create']} to create, {counts['update']} to update{removals}, 0 conflicts."
         elif pending:
             unit = "change" if pending == 1 else "changes"
             result = f"Applied {pending} {unit}"
@@ -773,6 +775,13 @@ def render(args, report, stream):
             catalog_rows(view, [report["capability"]])
         elif "harnesses" in report or "settings" in report:
             harness_rows(view, report["harnesses"] if "harnesses" in report else [report["settings"]])
+        if "workers" in report:
+            workers = report["workers"]
+            view.line("Herdr workers" if workers else "Herdr workers: none configured")
+            if workers:
+                view.records(("Harness", "Model", "Effort", "Permission mode"),
+                             [(row["harness"], printable(row["model"]), row["effort"], row["permission_mode"] or "—")
+                              for row in workers], wrap_column="Model")
     elif args.ledger_command == "role":
         catalog_rows(view, report["roles"] if "roles" in report else [report["role"]])
     elif args.ledger_command == "note":

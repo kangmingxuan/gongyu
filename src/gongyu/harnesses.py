@@ -49,12 +49,41 @@ REGISTRY = {harness.key: harness for harness in (
     Harness("kimi", re.compile(VERSION)),
 )}
 LEAD_HARNESSES = tuple(key for key, harness in REGISTRY.items() if harness.lead is not None)
+WORKER_PERMISSION_MODES = {"claude": ("manual", "acceptEdits", "auto", "dontAsk"), "agy": ("accept-edits", "auto")}
 VERSION_TIMEOUT = 5
 VERSION_OUTPUT_LIMIT = 4096
 
 
 class VersionProbeError(ValueError):
     pass
+
+
+def effort_argv(harness, effort):
+    lead = REGISTRY[harness].lead
+    return lead.effort.format(effort).split() if lead and effort != "default" else []
+
+
+def lead_argv(harness, model, effort):
+    lead = REGISTRY[harness].lead
+    if lead is None:
+        raise ValueError(f"{harness} is worker-only")
+    return [harness, *lead.argv, model, *effort_argv(harness, effort)]
+
+
+def worker_argv(harness, model, effort, permission_mode=None):
+    guards = REGISTRY[harness].worker_guard_argv
+    options = effort_argv(harness, effort)
+    if harness == "claude":
+        return [harness, "--model", model, *options, "--permission-mode", permission_mode or "manual", *guards]
+    if harness == "agy":
+        mode = ["--mode", permission_mode] if permission_mode else []
+        return [harness, "--model", model, *options, *mode]
+    if harness == "codex":
+        return [harness, "--no-daemon", "-m", model, *options]
+    if harness == "copilot":
+        exclusion, *denies = guards
+        return [harness, exclusion, "--model", model, *options, "--mode", "interactive", *denies]
+    return [harness, "--yolo", "-m", model]
 
 
 def parse_version(key, stdout):

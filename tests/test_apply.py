@@ -9,6 +9,10 @@ from gongyu.guidance import quote
 
 
 class ApplyTests(HostCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
+
     def test_kimi_worker_only_install_and_uninstall(self):
         self.which.side_effect = lambda name: name if name in ("kimi", *herdr.TOOLS) else None
         self.put(".agents/local/tech-lead.md", OVERLAY)
@@ -43,6 +47,7 @@ class ApplyTests(HostCase):
         roles = [action for action in mixed["actions"] if action["group"] == "role"]
         self.assertEqual([action["path"] for action in roles], [str(self.home / ".codex/tech-lead.config.toml")])
         self.set_lead()
+        self.call("apply")
         self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
         self.call("uninstall")
         self.assertFalse((self.home / ".codex/tech-lead.config.toml").exists())
@@ -121,6 +126,7 @@ class ApplyTests(HostCase):
         self.assertEqual(json.loads(record.read_bytes())["schema_version"], 2)
         self.assertEqual(manual.read_bytes(), b"Owner notes")
         self.set_lead()
+        self.call("apply")
         self.assertEqual(self.call("doctor", "--strict")["summary"]["state"], "converged")
 
     def test_concurrent_apply_stops_before_writing_and_can_retry(self):

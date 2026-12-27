@@ -9,7 +9,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from . import apply, assets, harnesses, ledger, paths
+from . import apply, assets, harnesses, herdr, ledger, paths
 from .guidance import powershell_literal
 from .herdr import PLACEHOLDER
 
@@ -123,11 +123,7 @@ def strip_markdown_comments_and_fences(text: str) -> str:
 
 def launch_command(binding, homes):
     harness, model, effort = binding["harness"], binding["model"], binding["effort"]
-    lead = harnesses.REGISTRY[harness].lead
-    if lead is None:
-        raise ValueError(f"{harness} is worker-only")
-    if effort == "default":
-        effort = None
+    argv = harnesses.lead_argv(harness, model, effort)
 
     def quote(value):
         if re.fullmatch(r"[\w./:@ +\-]+", value):
@@ -137,22 +133,17 @@ def launch_command(binding, homes):
         return shlex.quote(value)
 
     prefix = ""
-    if harness in ("codex", "copilot"):
-        harness_home = getattr(homes, harness)
+    if paths.launcher_home_differs(homes, harness, os.environ):
         variable = f"{harness.upper()}_HOME"
-        ambient = os.environ.get(variable)
-        try:
-            shell_home = Path(ambient) if ambient else Path.home() / f".{harness}"
-            if harness == "codex" and shell_home.parts[:1] == ("~",):
-                shell_home = paths.absolute(ambient, tilde=Path.home())
-        except (RuntimeError, ValueError):
-            shell_home = None
-        if harness_home != shell_home:
-            value = str(harness_home)
-            prefix = (f"$env:{variable}={powershell_literal(value)}; " if os.name == "nt"
-                      else f"{variable}={shlex.quote(value)} ")
-    command = f"{prefix}{harness} {' '.join(lead.argv)} {quote(model)}"
-    return command + (" " + lead.effort.format(quote(effort)) if effort else "")
+        value = str(getattr(homes, harness))
+        prefix = (f"$env:{variable}={powershell_literal(value)}; " if os.name == "nt"
+                  else f"{variable}={shlex.quote(value)} ")
+    model_index = len(harnesses.REGISTRY[harness].lead.argv) + 1
+    argv[model_index] = quote(model)
+    if effort != "default":
+        setting, equals, value = argv[-1].rpartition("=")
+        argv[-1] = setting + equals + quote(value)
+    return prefix + " ".join(argv)
 
 
 def cli_details(name, executable, probe):
@@ -391,13 +382,16 @@ def legacy_suggestions(homes, manuals, overlay):
 
 
 def diagnose(homes, scope, probe=False):
-    plan = apply.build(homes, scope, inspect=True)
+    use_herdr = scope.runtime == "herdr"
+    require_workers = use_herdr and bool(herdr.ownership(scope.saved)["templates"])
+    history, lead, latest, workers = ledger.diagnostics(
+        homes.overlay.parent, include_acceptances=probe, include_workers=use_herdr, require_workers=require_workers)
+    plan = apply.build(homes, scope, inspect=True, launch_state=(history, lead, workers))
     for key in scope.harnesses:
         if not scope.clis[key]:
             plan.issues.append(f"Selected harness is missing from PATH: {key}")
     local = check_overlay(plan.overlay, checked=plan.overlay_checked)
     local["path"] = str(homes.overlay)
-    history, lead, latest = ledger.diagnostics(homes.overlay.parent, include_acceptances=probe)
     clis = {name: cli_details(name, path, probe) for name, path in scope.clis.items()}
     if probe:
         for name in harnesses.REGISTRY:

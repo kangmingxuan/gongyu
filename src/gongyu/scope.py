@@ -6,9 +6,11 @@ import shutil
 from dataclasses import dataclass
 
 from . import __version__
+from . import herdr
 from .harnesses import REGISTRY
 from .herdr import TOOLS
 from .paths import regular
+from .text import unique_keys
 
 HARNESSES = tuple(REGISTRY)
 
@@ -24,15 +26,6 @@ def harness_list(value):
     return names
 
 
-def unique_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        result[key] = value
-    return result
-
-
 def saved_record(path):
     if regular(path) is None:
         return None
@@ -42,11 +35,13 @@ def saved_record(path):
 def parse_record(raw):
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
     version = data.get("schema_version") if isinstance(data, dict) else None
-    if type(version) is not int or version not in (1, 2):
+    if type(version) is not int or version not in (1, 2, 3):
         raise ValueError("invalid installation record version")
     keys = {"schema_version", "gongyu_version", "harnesses", "runtime"}
     if version == 1:
         keys.add("manuals")
+    if version == 3:
+        keys.add("herdr_assets")
     if set(data) != keys:
         raise ValueError("unexpected or missing installation record fields")
     names = data["harnesses"]
@@ -58,6 +53,8 @@ def parse_record(raw):
     if version == 1 and (data["manuals"] not in ("generate", "existing")
                          or (data["runtime"] == "none" and data["manuals"] != "existing")):
         raise ValueError("invalid installation record values")
+    if version == 3:
+        herdr.validate_ownership(data["herdr_assets"])
     return data
 
 
@@ -101,5 +98,8 @@ class Scope:
     def selection(self):
         return {**self.logical(), "origin": self.origin}
 
-    def record(self):
-        return {"schema_version": 2, "gongyu_version": __version__, **self.logical()}
+    def record(self, ownership):
+        record = {"schema_version": 2, "gongyu_version": __version__, **self.logical()}
+        if any(ownership.values()):
+            record.update(schema_version=3, herdr_assets=ownership)
+        return record

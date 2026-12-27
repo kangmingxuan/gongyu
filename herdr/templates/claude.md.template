@@ -1,7 +1,7 @@
 ---
 name: <active-name>
 description: Claude Code worker running <claude-model> (<claude-effort>, <claude-permission-mode> mode).
-command: claude --model <claude-model> --effort <claude-effort> --permission-mode <claude-permission-mode> --disallowedTools Agent "Bash(hc run *)" "Bash(hc exec *)" "Bash(hc kill *)" "Bash(hc rm *)" "Bash(hc send --force *)"
+command: <worker-command>
 ---
 You are a dispatched worker running inside an `hc` persistent terminal.
 - Stay strictly within the files, repo, and read/write scope assigned in the task below.

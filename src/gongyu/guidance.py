@@ -25,11 +25,9 @@ def follow(args, command):
     subcommand = command.split()[0]
     flags = ["home"]
     if subcommand in ("doctor", "apply", "uninstall"):
-        flags.extend(("codex_home", "copilot_home"))
+        flags.extend(("codex_home", "copilot_home", "herdr_core_home", "herdr_app_home"))
     if subcommand in ("doctor", "apply"):
         flags.extend(("harnesses", "runtime"))
-    if subcommand == "doctor":
-        flags.extend(("herdr_core_home", "herdr_app_home"))
     result = "gongyu " + command
     for name in flags:
         value = getattr(args, name, None)
@@ -69,8 +67,6 @@ def doctor_next(args, report):
             commands = ["gongyu show " + quote(assets.CORE[path.relative_to(home / ".agents").as_posix()])
                         for path in drift]
             preview = "Review the differences first with " + ", ".join(commands) + ". Preview with " + preview
-        if args.herdr_core_home or args.herdr_app_home:
-            preview = "Confirm the effective Herdr homes for apply. " + preview
         step = preview
     elif ledger.get("error"):
         step = ""

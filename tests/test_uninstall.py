@@ -31,6 +31,10 @@ def link_directory(link, target):
 
 
 class UninstallTests(HostCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
+
     def require_file_symlinks(self):
         if os.name == "nt" and not paths.can_create_symlinks():
             self.skipTest("Host cannot create file symlinks")
@@ -52,6 +56,7 @@ class UninstallTests(HostCase):
         owner_files = {p: entry for p, entry in snapshot(self.home).items() if p.is_file()}
         self.install_all()
         self.set_lead()
+        self.call("apply")
         self.call("doctor", "--strict")
 
         before = snapshot(self.home)
@@ -61,15 +66,19 @@ class UninstallTests(HostCase):
         with patch("gongyu.cli.installation_lock", side_effect=AssertionError("dry-run took the lock")):
             preview = self.call("uninstall", "--dry-run")
         self.assertEqual(snapshot(self.home), before)
-        self.assertEqual(preview["summary"], {"mode": "dry-run", "planned_removals": 16})
+        self.assertEqual(preview["summary"], {"mode": "dry-run", "planned_removals": 17})
         self.assertEqual(preview["actions"][-1]["group"], "scope")
         result = self.call("uninstall")
         self.assertEqual(result["actions"], preview["actions"])
         self.assertEqual(result["issues"], [])
         for row in result["actions"]:
             self.assertEqual(row["status"], "remove", row)
-            self.assertFalse(os.path.lexists(row["path"]), row)
-        self.assertEqual({p: entry for p, entry in snapshot(self.home).items() if p.is_file()}, owner_files)
+            if row["group"] == "herdr-programs":
+                self.assertEqual(json.loads(Path(row["path"]).read_bytes()), {"programs": {}})
+            else:
+                self.assertFalse(os.path.lexists(row["path"]), row)
+        self.assertEqual({p: entry for p, entry in snapshot(self.home).items()
+                          if p.is_file() and p.name != "programs.json"}, owner_files)
         self.assertEqual(self.call("uninstall")["summary"], {"mode": "uninstall", "planned_removals": 0})
         self.assertEqual(self.call("doctor")["summary"]["state"], "fresh")
 
@@ -182,6 +191,7 @@ class UninstallTests(HostCase):
         for runtime, mode in (("herdr", "generate"), ("herdr", "existing"), ("none", "existing")):
             with self.subTest(runtime=runtime, mode=mode):
                 self.home = self.root / f"{runtime}-{mode}"
+                self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
                 self.put(".agents/local/tech-lead.md", OVERLAY)
                 self.call("apply", "--harnesses", "codex", "--runtime", runtime)
                 files, links = self.legacy_skills()
@@ -214,6 +224,8 @@ class UninstallTests(HostCase):
                 current = dict(schema_version=2, gongyu_version=__version__, harnesses=["codex"], runtime=runtime)
                 self.assertEqual(json.loads(record.read_bytes()), current)
                 self.set_lead()
+                if runtime == "herdr":
+                    check("apply", pending=True)
                 self.assertEqual(check("doctor", "--strict")["state"], "converged")
                 self.assertEqual(check("apply", "--check")["planned_writes"], 0)
                 self.assertEqual(check("apply", "--update-core")["planned_writes"], 0)
@@ -274,6 +286,7 @@ class UninstallTests(HostCase):
         hc_file.unlink()
         hc_file.parent.rmdir()
         self.set_lead()
+        self.call("apply")
         expected = [str(files[1]), *(str(link) for link in links)]
         for command, flags in (("doctor", ("--strict",)), ("apply", ("--check",))):
             report = self.call(command, *flags)
@@ -368,8 +381,7 @@ class UninstallTests(HostCase):
                 if kind == "hardlink" and os.name == "nt":
                     alias.chmod(0o600)
                 alias.unlink()
-        for root in (self.home, self.home / ".agents/local", self.home / ".claude/CLAUDE.md/sub",
-                     reserved, self.home / ".config/herdr-app/private"):
+        for root in (self.home, self.home / ".agents/local", self.home / ".claude/CLAUDE.md/sub", reserved):
             before = snapshot(self.root)
             self.call("uninstall", *flags, "--codex-home", root, code=1)
             self.assertEqual(snapshot(self.root), before)

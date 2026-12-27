@@ -11,7 +11,7 @@
 
 Run `gongyu config show` to read the Primary Tech Lead. The launch arguments depend on its harness and effort. Doctor omits the effort flag when the configured effort is `default`. The route identifies the agent in SQLite. Configure and verify the corresponding access path in the harness.
 
-Ledger and config writes use the same identifier rules. Models and routes allow word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`, with single spaces between words. Effort allows ASCII letters, digits, underscores, dots, and hyphens. Each value must start with a character other than a hyphen. Gongyu trims and lowercases routes and efforts. Model IDs preserve case and must have no outer whitespace. Malformed values return `invalid_usage`.
+New ledger and config identities use the same identifier rules. Models and routes allow word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`, with single spaces between words. Effort allows ASCII letters, digits, underscores, dots, and hyphens. Each value must start with a character other than a hyphen. Gongyu trims and lowercases routes and efforts. Model IDs preserve case and must have no outer whitespace. Malformed new values return `invalid_usage`.
 
 - **Claude Code:** `claude --agent tech-lead --disallowedTools Agent --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
@@ -176,7 +176,7 @@ To start a fresh ledger on 0.13:
 
 Run `gongyu ledger role list` to choose a declared role. Run `gongyu config show` to check the harness's default route and captured effort choices. For a new attempt, provide `--effort` and `--trust-level`. Use `default` for the harness default. If a value falls outside the harness's captured choices, a new assignment warns and records the supplied effort. Verify the effective value in the harness. When you omit `--route`, the CLI uses the configured default.
 
-Use the same task ID across retries. Keep outer whitespace and control characters out of task and attempt IDs for new assignments. Replay a stored assignment with its exact ID. Omitted identity fields such as route and effort keep the recorded values. A conflicting value fails.
+Use the same task ID across retries, including the exact ID of a legacy task. New task IDs and new attempt IDs must have no outer whitespace or control characters. Replay a stored assignment with its exact ID. Omitted identity fields such as route and effort keep the recorded values. A conflicting value fails.
 
 An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, `decide`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. The default `ledger open` view displays full IDs when an eight-character prefix is shared, including by a closed attempt. Use `-v` or `--json` for all full pending IDs.
 
@@ -214,6 +214,8 @@ gongyu ledger note clear --harness codex --model "<model>"
 `decide` rebuilds `matrix.md` and defaults `--actor` to `tech-lead`. Pass `--actor tech-lead` explicitly on routine governance and require `--actor owner` for owner overrides (`approve-grant`, owner `retire` exclusions, owner-excluded `retest`, or promoting a non-`qualified` row). Each binding decision requires `--attempt-id <id>` or `--harness <harness> --model "<model>" --role <role>` (plus matching `--route` and `--effort` when set) and a non-empty `--reason`.
 
 Match an existing binding exactly. The CLI trims and lowercases harness, route, and effort. If you omit the route in a decision tuple, Gongyu looks for an existing binding on the harness default route from `gongyu config show`. If you omit effort, Gongyu looks for an existing binding with effort `default`. Check the current tuple and qualification with `gongyu ledger matrix`. Use `gongyu ledger role list` to check the role. Only an owner decision to retire or promote a primary can create a new binding. Provide both `--route` and `--effort` explicitly when creating the binding. Use `--effort default` to select the harness default. Check the receipt for the resolved binding and whether the CLI created it.
+
+When a decision selects an existing binding or agent, you can use its stored identifiers, including legacy values. New bindings and route selectors for pool cooldowns must follow the current identifier rules.
 
 For a binding cooldown, select an attempt or supply the binding tuple. For `--scope agent`, supply the full agent tuple. For `--scope pool`, supply the route. A pool on route `default` also requires the harness. A named pool matches all harnesses on that route, including agents created later. Use `gongyu ledger open` to check active cooldowns and `gongyu ledger matrix` to see affected bindings.
 

@@ -33,7 +33,7 @@ Apply updates only the Primary Tech Lead's launcher key in `<herdr-app-dir>/prog
 
 Apply writes `<harness>-<model>-<effort>.md` for each registered worker in `<herdr-core-dir>/templates/`. It replaces `/` and `:` in the model with `-` and uses the file stem as the template name. Apply refreshes templates after an upgrade and deletes templates for removed workers when their bytes match the receipt. If a filename collides with an unowned template, move that file aside with the owner's approval or remove the colliding worker entry. If a generated template has been edited, preserve the edits separately or restore the original bytes before applying. The installation receipt records filenames, template hashes, and launcher keys. The source templates are available through `gongyu show herdr/templates/<harness>.md.template`.
 
-`gongyu config worker add` rejects identities that would produce the same filename, ignoring case. If an older worker list already contains a collision, remove one entry before applying.
+`gongyu config worker add` and apply planning compare filenames in Unicode NFC with case folding. If an older worker list already contains a collision, remove one entry before applying.
 
 Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. Restore the ledger or the worker list from a backup if these checks fail.
 

@@ -77,6 +77,33 @@ class UITests(HostCase):
         for command in ("assign", "assess", "decide", "matrix", "open", "log"):
             self.assertRegex(help_text, rf"(?m)^ +{command} +\w")
 
+    def test_config_settings_and_effort_warnings_in_terminal(self):
+        home = ("--home", self.home, "--color=never")
+        self.call("config", "worker", "add", "--harness", "agy", "--model", "example",
+                  "--effort", "default", "--permission-mode", "auto")
+        show = self.output("config", "show", *home)
+        self.assertIn("Worker permission modes: accept-edits, auto", show)
+        self.assertIn("Effort choices from captured help: default, none, low, medium, high, xhigh, max", show)
+        self.assertIn("Effort choices: unverified", show)
+        self.assertRegex(show, r"(?m)^agy +example +default +auto *$")
+
+        warning = "Warning: agy effort 'unlisted' is absent from captured help."
+        self.call("apply", "--harnesses", "agy", "--runtime", "none")
+        lead = self.output("config", "lead", *home, "--actor", "owner", "--harness", "agy",
+                           "--route", "default", "--model", "example", "--effort", "unlisted")
+        self.assertIn(warning, lead)
+        assign = self.output("ledger", "assign", *home, "--role", "code-review", "--harness", "agy",
+                             "--task-id", "task", "--model", "example", "--effort", "unlisted", "--trust-level", "trusted")
+        self.assertIn(warning, assign)
+
+    def test_worker_permission_mode_help_matches_registry(self):
+        with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exit_status:
+            main(["config", "worker", "add", "--help"])
+        self.assertEqual(exit_status.exception.code, 0)
+        help_text = " ".join(out.getvalue().split())
+        expected = " ".join(f"{key}: {', '.join(modes)}." for key, modes in harnesses.WORKER_PERMISSION_MODES.items())
+        self.assertIn(expected, help_text)
+
     def test_typo_suggestions(self):
         for args, expected in (
             (("docter",), "doctor"), (("ledger", "asses"), "assess"),

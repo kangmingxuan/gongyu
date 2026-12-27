@@ -406,7 +406,15 @@
           "accept-edits",
           "auto"
         ],
-        "effort_choices": null
+        "effort_choices": [
+          "default",
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "codex",
@@ -646,7 +654,15 @@
           "accept-edits",
           "auto"
         ],
-        "effort_choices": null
+        "effort_choices": [
+          "default",
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "codex",
@@ -1024,7 +1040,7 @@
     "error": {
       "code": "unknown_role",
       "message": "Unknown role: 'implementatio'.",
-      "hint": "Did you mean 'implementation'? Run 'gongyu ledger role list'."
+      "hint": "Did you mean 'implementation'? Run gongyu ledger role list --home <home>."
     },
     "subcommand": "assign"
   },

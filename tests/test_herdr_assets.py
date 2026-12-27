@@ -231,17 +231,42 @@ class HerdrAssetTests(HostCase):
                 self.assertIn("same Herdr filename", error["message"])
         self.assertEqual([row["model"] for row in self.call("config", "show")["workers"]], ["vendor/example"])
 
+    def test_worker_add_rejects_canonically_equivalent_filenames(self):
+        self.worker("add", model="\u1100\u1161")
+        before = self.call("config", "show")["workers"]
+        self.assertEqual(before[0]["model"], "\u1100\u1161")
+        error = self.worker("add", model="\uac00", code=1)["error"]
+        self.assertEqual(error["code"], "invalid_state")
+        self.assertIn("same Herdr filename", error["message"])
+        self.assertEqual(self.call("config", "show")["workers"], before)
+
+    def test_apply_preflight_rejects_existing_canonically_equivalent_filenames(self):
+        self.install()
+        self.worker("add", model="\uac00")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO workers VALUES ('codex', ?, 'high', NULL)", ("\u1100\u1161",))
+        receipt = self.receipt.read_bytes()
+        with patch.object(paths, "is_volume_case_insensitive", return_value=False):
+            report = self.call("apply", "--dry-run", *self.flags, code=1)
+        self.assertIn("same Herdr filename", " ".join(report["issues"]))
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        self.assertFalse((self.core / "templates").exists())
+
     def test_effort_guidance_matches_captured_help(self):
         fixtures = ROOT / "tests/fixtures"
         claude = (fixtures / "claude-2.1.358-effort.txt").read_text(encoding="utf-8")
+        agy = (fixtures / "agy-1.6.4-effort.txt").read_text(encoding="utf-8")
         copilot = (fixtures / "copilot-1.0.129-reasoning-effort.txt").read_text(encoding="utf-8")
-        captures = {"claude": claude.partition("(")[2].partition(")")[0],
-                    "copilot": copilot.partition("[possible values: ")[2].partition("]")[0]}
+        captures = {"claude": claude.partition("(")[2].partition(")")[0].split(", "),
+                    "agy": agy.partition("(")[2].partition(")")[0].split("|"),
+                    "copilot": copilot.partition("[possible values: ")[2].partition("]")[0].split(", ")}
         settings = {row["harness"]: row for row in self.call("config", "show")["harnesses"]}
         for key in harnesses.REGISTRY:
             self.assertEqual(settings[key]["worker_permission_modes"], list(harnesses.WORKER_PERMISSION_MODES.get(key, ())))
-            choices = ["default", *captures[key].split(", ")] if key in captures else None
-            self.assertEqual(settings[key]["effort_choices"], choices)
+            choices = ["default", *captures[key]] if key in captures else None
+            with self.subTest(harness=key):
+                self.assertEqual(settings[key]["effort_choices"], choices)
+        self.call("apply", "--harnesses", ",".join(captures), "--runtime", "none")
         for key in captures:
             self.worker("add", key, "example", "high")
             error = self.worker("add", key, "example", "unlisted", code=2)["error"]
@@ -249,16 +274,16 @@ class HerdrAssetTests(HostCase):
             report = self.call("ledger", "assign", "--task-id", key, "--role", "code-review", "--harness", key,
                                "--model", "example", "--effort", "unlisted", "--trust-level", "trusted")
             self.assertIn("Known choices:", report["warnings"][0])
-            decision = self.call("ledger", "decide", "--action", "retire", "--actor", "owner", "--reason", "Review",
-                                 "--role", "code-review", "--harness", key, "--model", "other",
-                                 "--route", "default", "--effort", "unlisted")
-            self.assertEqual(decision["warnings"], report["warnings"])
-        self.call("apply", "--harnesses", "claude", "--runtime", "none")
-        self.assertIn("Known choices:", self.set_lead("claude", effort="unlisted")["warnings"][0])
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO workers VALUES ('claude', 'legacy', 'unlisted', NULL)")
-        self.assertIn("unlisted", [row["effort"] for row in self.call("config", "show")["workers"]])
-        self.worker("remove", "claude", "legacy", "unlisted")
+            decision = ("decide", "--action", "retire", "--actor", "owner", "--reason", "Review",
+                        "--role", "code-review", "--harness", key, "--model", "other",
+                        "--route", "default", "--effort", "unlisted")
+            self.assertEqual(self.call("ledger", *decision)["warnings"], report["warnings"])
+            self.assertNotIn("warnings", self.call("ledger", *decision))
+            self.assertEqual(self.set_lead(key, effort="unlisted")["warnings"], report["warnings"])
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("INSERT INTO workers VALUES (?, 'legacy', 'unlisted', NULL)", (key,))
+            self.assertIn("unlisted", [row["effort"] for row in self.call("config", "show")["workers"]])
+            self.worker("remove", key, "legacy", "unlisted")
 
     def test_kimi_templates_label_expected_effort_even_with_identical_argv(self):
         fields = [herdr.parse_herdr_template_frontmatter(herdr.render_template("kimi", "example", effort))

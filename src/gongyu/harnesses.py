@@ -53,6 +53,7 @@ WORKER_PERMISSION_MODES = {"claude": ("manual", "acceptEdits", "auto", "dontAsk"
 # These lists mirror the versioned help excerpts in tests/fixtures.
 EFFORT_LEVELS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
+    "agy": ("none", "low", "medium", "high", "xhigh", "max"),
     "copilot": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
 }
 EFFORT_HELP = ("Use default for the harness default. Run gongyu config show for captured choices. "

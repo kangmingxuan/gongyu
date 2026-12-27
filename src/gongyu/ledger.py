@@ -116,7 +116,7 @@ def sync_catalogs(db):
                 db.execute(f"DELETE FROM {table} WHERE name=?", (name,))
 
 
-def require_catalog_name(db, table, name, *, args=None):
+def require_catalog_name(db, table, name, *, args):
     rows = {row["name"]: row for row in catalog(db, table)}
     if name in rows:
         return rows[name]
@@ -125,9 +125,8 @@ def require_catalog_name(db, table, name, *, args=None):
     matches = get_close_matches(name, rows, n=1, cutoff=0 if is_role else 0.6)
     query = "ledger role list" if is_role else "config capability list"
     suggestion = f"Did you mean {matches[0]!r}? " if matches else ""
-    command = follow(args, query) if args is not None else f"'gongyu {query}'"
     raise LedgerError("unknown_role" if is_role else "unknown_capability", f"Unknown {kind}: {name!r}.",
-                      f"{suggestion}Run {command}.")
+                      f"{suggestion}Run {follow(args, query)}.")
 
 
 def require_new_catalog_use(row, table):
@@ -381,7 +380,7 @@ def agent_for(db, args, *, create=False):
 
 
 def binding_for(db, args, *, create, new_attempt=False):
-    role = require_catalog_name(db, "roles", args.role)
+    role = require_catalog_name(db, "roles", args.role, args=args)
     route = args.route or default_route(db, args.harness)
     key = (args.harness, route, args.model, args.effort or "default", args.role)
     row = db.execute(BINDINGS + " WHERE (g.harness,g.route,g.model,g.effort,b.role)=(?,?,?,?,?)", key).fetchone()
@@ -393,6 +392,7 @@ def binding_for(db, args, *, create, new_attempt=False):
         missing = [f"--{name}" for name in ("route", "effort") if getattr(args, name) is None]
         if missing:
             raise UsageError(f"Specify {' and '.join(missing)} to create a binding.")
+        validate_identity(model=args.model, route=args.route, effort=args.effort)
         agent = agent_for(db, args, create=True)
         binding_id = insert(db, "bindings", dict(agent_id=agent["id"], role=args.role))
         return db.execute(BINDINGS + " WHERE b.id=?", (binding_id,)).fetchone(), True
@@ -476,15 +476,23 @@ def version_changed(verified, observed):
     return bool(verified and observed and canonical(verified) != canonical(observed))
 
 
-def require_new_attempt(args):
+def valid_assignment_id(value):
+    return value == value.strip() and not any(category(char) == "Cc" for char in value)
+
+
+def require_new_attempt(args, db):
     if args.trust_level is None:
         raise UsageError("--trust-level is required for new attempts")
     if args.effort is None:
         raise UsageError("--effort is required for new attempts. Use default for the harness default.")
     for field in ("task_id", "attempt_id"):
         value = getattr(args, field)
-        if value is not None and (value != value.strip() or any(category(char) == "Cc" for char in value)):
-            raise UsageError(f"--{field.replace('_', '-')} cannot contain outer whitespace or control characters")
+        if value is None or valid_assignment_id(value):
+            continue
+        if field == "task_id" and db is not None and db.execute(
+                "SELECT 1 FROM assignments WHERE task_id=? LIMIT 1", (value,)).fetchone():
+            continue
+        raise UsageError(f"--{field.replace('_', '-')} cannot contain outer whitespace or control characters")
     validate_identity(model=args.model, route=args.route, effort=args.effort)
 
 
@@ -496,11 +504,11 @@ def probe_ledger_version(harness, hint):
 
 
 def observe_new_attempt(path, database, args):
-    if database and args.attempt_id is not None:
-        with read_database(path) as db:
-            if assignment(db, args.attempt_id) is not None:
-                return
-    require_new_attempt(args)
+    lookup = database and (args.attempt_id is not None or not valid_assignment_id(args.task_id))
+    with read_database(path) if lookup else nullcontext() as db:
+        if db is not None and args.attempt_id is not None and assignment(db, args.attempt_id) is not None:
+            return
+        require_new_attempt(args, db)
     args.harness_version = probe_ledger_version(args.harness,
         "Pass --harness-version with the version number you observed, for example 1.2.3.")
 
@@ -523,7 +531,7 @@ def assign(db, args, at):
     row = assignment(db, attempt_id)
     warnings = []
     if row is None:
-        require_new_attempt(args)
+        require_new_attempt(args, db)
         if args.route is None:
             args.route = default_route(db, args.harness)
             validate_identity(route=args.route)
@@ -720,6 +728,7 @@ def validate_decision(args):
                 or any((args.attempt_id, args.model, args.effort, args.role))):
             raise UsageError("Pool cooldown requires --route and accepts --harness only for route default, "
                              "where --harness is required")
+        validate_identity(route=args.route)
     elif args.scope == "agent":
         if not all(getattr(args, k) for k in AGENT_KEY) or args.attempt_id or args.role:
             raise UsageError("Agent cooldown requires --harness, --model, --route and --effort without a role or attempt")
@@ -971,7 +980,7 @@ def validate_args(args, command):
     if lead_operation and args.harness is not None and args.harness not in harnesses.LEAD_HARNESSES:
         raise LedgerError("invalid_state", f"{args.harness.capitalize()} is worker-only.",
                           "Run gongyu config show to find a lead-capable harness.")
-    if command in ("decide", "route", "lead", "worker_add", "note_set", "acceptance_record"):
+    if command in ("route", "lead", "worker_add", "note_set", "acceptance_record"):
         validate_identity(model=getattr(args, "model", None), route=getattr(args, "route", None),
                           effort=getattr(args, "effort", None))
     for key in ("decision_id", "supersedes"):
@@ -1109,10 +1118,10 @@ def write_worker(db, args, command):
         if saved.rowcount == 0:
             raise LedgerError("invalid_state", "Worker already exists. Remove the entry before replacing it.")
         rows = workers(db)
-        filename = herdr.template_name(*key)
+        filename = herdr.template_filename_key(herdr.template_name(*key))
         keys = (tuple(row[field] for field in ("harness", "model", "effort")) for row in rows)
         other_keys = (other for other in keys if other != key)
-        if any(herdr.template_name(*other).casefold() == filename.casefold() for other in other_keys):
+        if any(herdr.template_filename_key(herdr.template_name(*other)) == filename for other in other_keys):
             raise LedgerError("invalid_state", "Worker identities map to the same Herdr filename.",
                               f"Choose another identity or remove the existing worker. Run {follow(args, 'config show')}.")
         return {"workers": rows}
@@ -1146,7 +1155,7 @@ def config_write(db, args, command, at):
         if len(set(capabilities)) != len(capabilities):
             raise UsageError("--set requires distinct capability names")
         for name in capabilities:
-            row = require_catalog_name(db, "capabilities", name)
+            row = require_catalog_name(db, "capabilities", name, args=args)
             require_new_catalog_use(row, "capabilities")
         db.execute("""INSERT INTO harness_settings(harness,updated_at) VALUES (?,?)
             ON CONFLICT (harness) DO UPDATE SET updated_at=excluded.updated_at""", (args.harness, at))

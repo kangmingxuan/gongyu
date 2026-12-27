@@ -8,6 +8,7 @@ import tomllib
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from pathlib import Path
+from unicodedata import normalize
 
 from . import assets, harnesses
 from . import paths
@@ -306,6 +307,10 @@ def template_digest(data):
 
 def template_name(harness, model, effort):
     return f"{harness}-{model.replace('/', '-').replace(':', '-')}-{effort}.md"
+
+
+def template_filename_key(name):
+    return normalize("NFC", normalize("NFC", name).casefold())
 
 
 def render_template(harness, model, effort, permission_mode=None):

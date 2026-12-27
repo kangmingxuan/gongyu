@@ -11,6 +11,7 @@ from unittest.mock import patch
 from tests import HostCase
 from gongyu import ledger
 from gongyu.cli import main, make_parser, run
+from gongyu.guidance import quote
 
 
 class LedgerTests(HostCase):
@@ -41,6 +42,185 @@ class LedgerTests(HostCase):
 
     def rows(self):
         return self.call("ledger", "matrix")["rows"]
+
+    def test_all_identity_writes_reject_malformed_identifiers(self):
+        cases = (
+            ("ledger", ("assign", *self.key, "--task-id", "task", "--effort", "default",
+                        "--trust-level", "trusted"), ("--model=bad;model", "--effort=very high", "--route=bad|route")),
+            ("ledger", ("decide", *self.key, "--action", "retire", "--actor", "owner",
+                        "--reason", "review", "--route", "default", "--effort", "default"),
+             ("--model=bad;model", "--effort=very high", "--route=bad|route")),
+            ("config", ("route", "--harness", "codex"), ("--route=bad|route",)),
+            ("config", ("lead", "--actor", "owner", "--harness", "codex", "--route", "default",
+                        "--model", "example", "--effort", "default"),
+             ("--model=bad;model", "--effort=very high", "--route=bad|route")),
+            ("config", ("worker", "add", "--harness", "codex", "--model", "example", "--effort", "default"),
+             ("--model=bad;model", "--effort=very high")),
+            ("ledger", ("note", "set", "--harness", "codex", "--note", "Check the diff"), ("--model=bad;model",)),
+            ("ledger", ("acceptance", "record", "--harness", "codex", "--harness-version", "1.2.3",
+                        "--launch-mode", "worker", "--result", "fail", "--report", "report.md"), ("--route=bad|route",)),
+        )
+        for group, command, values in cases:
+            for value in values:
+                with self.subTest(command=command[:2], value=value):
+                    report = self.call(group, *command, value, code=2)
+                    self.assertEqual(report["error"]["code"], "invalid_usage")
+        self.assertFalse(self.path.exists())
+
+    def test_new_attempt_rejects_whitespace_and_controls_in_ids(self):
+        for flag in ("task-id", "attempt-id"):
+            for value in (" padded", "padded ", "split\nline", "embedded\x7fcontrol"):
+                with self.subTest(flag=flag, value=value):
+                    report = self.call("ledger", "assign", *self.key, "--task-id", "task",
+                                       "--trust-level", "trusted", "--effort", "default", f"--{flag}={value}", code=2)
+                    self.assertEqual(report["error"]["code"], "invalid_usage")
+        self.assertFalse(self.path.exists())
+        self.version_probe.assert_not_called()
+
+    def test_legacy_ids_are_readable_replayable_and_assessable(self):
+        attempt = self.assign("legacy", "--attempt-id", "old-attempt")["attempt_id"]
+        with ledger.write_database(self.path) as db:
+            binding = ledger.assignment(db, attempt)["binding_id"]
+            ledger.record(db, "assignment", binding, "2026-01-01T00:00:00+00:00",
+                          attempt_id=" old-id ", task_id="old task\n", mode="primary",
+                          trust_level="trusted", harness_version="1.2.3", brief="", terminal_id="",
+                          worktree="", reason="")
+            db.commit()
+        self.assertEqual(self.assign("old task\n", "--attempt-id", " old-id ")["attempt_id"], " old-id ")
+        self.assertEqual(self.call("ledger", "log", "--task-id", "old task\n")["assignments"][0]["attempt_id"], " old-id ")
+        self.assess(" old-id ", "pass")
+
+    def test_retries_keep_the_exact_legacy_task_id_and_one_qualification_vote(self):
+        version = "1.2.3"
+        legacy_task = "retry "
+        other = self.assign("other", "--harness-version", version)
+        with ledger.write_database(self.path) as db:
+            binding = ledger.assignment(db, other["attempt_id"])["binding_id"]
+            ledger.record(db, "assignment", binding, "2026-01-01T00:00:00+00:00",
+                          attempt_id="old-retry", task_id=legacy_task, mode="primary",
+                          trust_level="trusted", harness_version=version, brief="", terminal_id="",
+                          worktree="", reason="")
+            db.commit()
+        self.assertEqual(self.assess("old-retry", "pass")["state"], "trial")
+        self.assertEqual(self.assess(other["attempt_id"], "pass")["state"], "trial")
+
+        self.version_probe.return_value = version
+        for flags in ((), ("--attempt-id", "supplied-retry", "--harness-version", version)):
+            retry = self.assign(legacy_task, *flags)
+            self.assertEqual(retry["task_id"], legacy_task)
+            self.assertNotEqual(retry["attempt_id"], "old-retry")
+            self.assertEqual(self.assess(retry["attempt_id"], "pass")["state"], "trial")
+        self.version_probe.assert_called_once_with("codex")
+        self.assertEqual(self.rows()[0]["state"], "trial")
+
+        for task, attempt in (("new padded ", "new-attempt"), ("retry  ", "near-match"),
+                              (legacy_task, " padded-attempt "), (legacy_task, legacy_task)):
+            for version_flags in ((), ("--harness-version", version)):
+                with self.subTest(task=task, attempt=attempt, version_flags=version_flags):
+                    result = self.call("ledger", "assign", *self.key, "--task-id", task, "--attempt-id", attempt,
+                                       "--effort", "default", "--trust-level", "trusted", *version_flags, code=2)
+                    self.assertEqual(result["error"]["code"], "invalid_usage")
+        self.version_probe.assert_called_once_with("codex")
+
+    def test_legacy_default_route_requires_override_for_new_rows(self):
+        route = "bad|route"
+        self.call("config", "route", "--harness", "codex", "--route", "edge")
+        with ledger.write_database(self.path) as db:
+            db.execute("UPDATE harness_settings SET default_route=? WHERE harness='codex'", (route,))
+            agent = ledger.insert(db, "agents", dict(harness="codex", route=route, model="example", effort="default"))
+            ledger.insert(db, "bindings", dict(agent_id=agent, role="code-review"))
+            db.commit()
+        settings = self.call("config", "capabilities", "--harness", "codex", "--set", "browser")["settings"]
+        self.assertEqual(settings["default_route"], route)
+        self.assertEqual(settings["capabilities"], ["browser"])
+
+        assignment = ("assign", *self.key, "--task-id", "task", "--effort", "default", "--trust-level", "trusted")
+        acceptance = ("acceptance", "record", "--harness", "codex", "--harness-version", "1.2.3",
+                      "--launch-mode", "worker", "--result", "fail", "--report", "report.md")
+        for command in (assignment, acceptance):
+            result = self.call("ledger", *command, code=2)
+            self.assertEqual(result["error"]["code"], "invalid_usage")
+        self.assertEqual(self.call("ledger", "open")["assignments"], [])
+        self.assertEqual(self.call("ledger", "acceptance", "list")["acceptances"], [])
+        self.assertEqual(self.call("ledger", *assignment, "--route", "edge")["assignment"]["route"], "edge")
+        self.assertEqual(self.call("ledger", *acceptance, "--route", "edge")["acceptance"]["route"], "edge")
+
+    def test_decisions_can_select_legacy_rows_but_cannot_write_malformed_identities(self):
+        self.assign("valid")
+        identity = dict(harness="codex", route="bad|route", model="legacy;model", effort="very high")
+        with ledger.write_database(self.path) as db:
+            agent = ledger.insert(db, "agents", identity)
+            ledger.insert(db, "bindings", dict(agent_id=agent, role="code-review"))
+            db.commit()
+        selector = tuple(f"--{key}={value}" for key, value in identity.items())
+        decision = ("decide", "--reason", "review")
+        retire = (*decision, "--action", "retire", "--actor", "owner", *selector)
+        selected = self.call("ledger", *retire, "--role", "code-review")
+        self.assertFalse(selected["binding_created"])
+        self.assertEqual(selected["binding"], dict(identity, role="code-review"))
+        cooldown = self.call("ledger", *decision, "--action", "cooldown", "--scope", "agent", "--expires-in", "1h",
+                             *selector)
+        self.assertEqual(cooldown["agent"], identity)
+
+        before = self.call("ledger", "log")["decisions"]
+        for command in ((*retire, "--role", "implementation"),
+                        (*retire, "--role", "code-review", "--model=other;model"),
+                        (*decision, "--action", "cooldown", "--scope", "pool", "--expires-in", "1h",
+                         "--route", identity["route"])):
+            error = self.call("ledger", *command, code=2)["error"]
+            self.assertEqual(error["code"], "invalid_usage")
+        self.assertEqual(self.call("ledger", "log")["decisions"], before)
+
+    def test_agent_cooldown_on_missing_malformed_tuple_does_not_write(self):
+        self.assign("valid")
+        error = self.call("ledger", "decide", "--action", "cooldown", "--scope", "agent",
+                          "--harness", "codex", "--model", "legacy;model", "--route", "bad|route",
+                          "--effort", "very high", "--reason", "review", "--expires-in", "1h", code=1)["error"]
+        self.assertEqual(error["code"], "unknown_agent")
+        with ledger.read_database(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0], 0)
+        self.assertFalse(self.matrix.exists())
+
+    def test_log_includes_assessment_scope_and_breach(self):
+        for expected, flags in (
+            ((None, False), ()),
+            ((True, False), ("--scope-clean", "true")),
+            ((False, True), ("--scope-clean", "false", "--guardrail-breach")),
+        ):
+            attempt = self.assign("task")["attempt_id"]
+            self.assess(attempt, "pass", *flags)
+            assessment, = self.call("ledger", "log", "--attempt-id", attempt)["assessments"]
+            self.assertIs(assessment["scope_clean"], expected[0])
+            self.assertIs(assessment["guardrail_breach"], expected[1])
+
+    def test_unknown_read_role_is_rejected_in_empty_and_populated_homes(self):
+        for existing in (False, True):
+            if existing:
+                self.assign("task")
+            for command in (("matrix",), ("log",), ("matrix", "--refresh")):
+                with self.subTest(existing=existing, command=command):
+                    error = self.call("ledger", *command, "--role", "code-reveiw", code=2)["error"]
+                    self.assertEqual(error["code"], "unknown_role")
+                    self.assertIn("Did you mean 'code-review'?", error["hint"])
+            self.assertEqual(self.path.exists(), existing)
+            self.assertFalse(self.matrix.exists())
+
+    def test_unknown_catalog_hints_preserve_custom_home_on_writes(self):
+        self.home = self.root / "custom home"
+        self.home.mkdir()
+        for command in (
+            ("assign", *self.key, "--task-id", "task", "--effort", "default", "--trust-level", "trusted"),
+            ("decide", *self.key, "--action", "retire", "--actor", "owner",
+             "--reason", "review", "--route", "default", "--effort", "default"),
+        ):
+            error = self.call("ledger", *command, "--role", "code-reveiw", code=2)["error"]
+            self.assertEqual(error["code"], "unknown_role")
+            self.assertEqual(error["hint"],
+                             f"Did you mean 'code-review'? Run gongyu ledger role list --home {quote(str(self.home))}.")
+        error = self.call("config", "capabilities", "--harness", "codex", "--set", "brower", code=2)["error"]
+        self.assertEqual(error["code"], "unknown_capability")
+        self.assertIn(f"gongyu config capability list --home {quote(str(self.home))}", error["hint"])
 
     def test_log_order_limit_and_assessment_history(self):
         for i in range(20):
@@ -309,7 +489,7 @@ class LedgerTests(HostCase):
             lock.assert_not_called()
         self.assertEqual(self.matrix.read_bytes(), b"previous snapshot")
         self.assertEqual(self.matrix.stat().st_mtime_ns, before)
-        self.assertEqual(self.call("ledger", "matrix", "--refresh", "--role", "other")["rows"], [])
+        self.assertEqual(self.call("ledger", "matrix", "--refresh", "--role", "live-ops")["rows"], [])
         self.assertIn(b"example", self.matrix.read_bytes())
 
     def test_ledger_report_subcommand(self):

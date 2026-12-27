@@ -33,13 +33,14 @@ Apply updates only the Primary Tech Lead's launcher key in `<herdr-app-dir>/prog
 
 Apply writes `<harness>-<model>-<effort>.md` for each registered worker in `<herdr-core-dir>/templates/`. It replaces `/` and `:` in the model with `-` and uses the file stem as the template name. Apply refreshes templates after an upgrade and deletes templates for removed workers when their bytes match the receipt. If a filename collides with an unowned template, move that file aside with the owner's approval or remove the colliding worker entry. If a generated template has been edited, preserve the edits separately or restore the original bytes before applying. The installation receipt records filenames, template hashes, and launcher keys. The source templates are available through `gongyu show herdr/templates/<harness>.md.template`.
 
+`gongyu config worker add` and apply planning compare filenames in Unicode NFC with case folding. If an older worker list already contains a collision, remove one entry before applying.
+
 Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. Restore the ledger or the worker list from a backup if these checks fail.
 
-- Use `--effort default` for the harness default. The worker command omits the effort flag in this case.
-- For Claude, `--permission-mode` accepts `manual`, `acceptEdits`, `auto`, or `dontAsk`. The generated command uses `manual` when you omit the option.
-- For Antigravity, `--permission-mode` accepts `accept-edits` or `auto`. When you omit the option, the generated command omits `--mode`.
+- Use `--effort default` for the harness default. The worker command omits the effort flag in this case. Check `gongyu config show` for captured effort choices. A new worker registration with an unlisted value fails when Gongyu has captured choices. Check the installed CLI and selected model for supported values.
+- Run `gongyu config worker add --help` or `gongyu config show` for supported worker permission modes. When you omit the option, the generated Claude command uses `manual` and the generated Antigravity command omits `--mode`.
 - Copilot templates use `--mode interactive`. Never add `--allow-tool="shell(hc send:*)"` to a template. Copilot prompts once per callback send in manual permission mode.
-- Kimi is worker-only. Use `gongyu show herdr/templates/kimi.md.template` to read the source. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). Read thinking effort from `[thinking] effort` in the Kimi config.
+- Kimi is worker-only. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). For Kimi, `--effort` records the expected `[thinking] effort` value for the Kimi config. Gongyu does not change the Kimi config. The template description shows the expected value. The worker launch argv stays the same for a given model. The Tech Lead confirms the displayed effort matches the assigned effort before scoring.
 - Template command tokenization is unverified on Windows. Check the worker's argv after its first template launch.
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)

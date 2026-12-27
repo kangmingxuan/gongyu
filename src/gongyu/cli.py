@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from difflib import get_close_matches
 from pathlib import Path
 
-from . import __version__, apply, assets, doctor, ledger, uninstall
+from . import __version__, apply, assets, doctor, harnesses, ledger, ledger_values, uninstall
 from .guidance import guidance
 from .paths import Homes, absolute, installation_lock
 from .scope import HARNESSES, Scope, UsageError, harness_list
@@ -95,7 +95,7 @@ def config_parser(commands):
     harness_option(lead)
     lead.add_argument("--route", metavar="ROUTE", help="Exact route in the agent identity.")
     lead.add_argument("--model", metavar="MODEL", help="Exact model to launch.")
-    lead.add_argument("--effort", metavar="EFFORT", help="Explicit effort. Use default for the harness default.")
+    lead.add_argument("--effort", metavar="EFFORT", help=harnesses.EFFORT_HELP)
     lead.add_argument("--actor", metavar="ACTOR", help="Set to owner to confirm owner authority.")
     lead.add_argument("--clear", action="store_true", help="Clear the selector without removing the agent.")
     catalog_parser(subs, "config", "capability", ("description",))
@@ -107,10 +107,11 @@ def config_parser(commands):
         ledger_options(edit)
         harness_option(edit, required=True)
         edit.add_argument("--model", required=True, help="Exact model to launch.")
-        edit.add_argument("--effort", required=True, help="Explicit effort. Use default for the harness default.")
+        edit.add_argument("--effort", required=True, help=harnesses.EFFORT_HELP)
         if operation == "add":
+            modes = " ".join(f"{key}: {', '.join(values)}." for key, values in harnesses.WORKER_PERMISSION_MODES.items())
             edit.add_argument("--permission-mode", metavar="MODE",
-                              help="Claude: manual, acceptEdits, auto, dontAsk. Antigravity: accept-edits, auto.")
+                              help=modes)
 
 
 def acceptance_parser(subs):
@@ -124,8 +125,8 @@ def acceptance_parser(subs):
     for sub in (record, listing):
         ledger_options(sub)
         harness_option(sub, required=sub is record)
-    record.add_argument("--launch-mode", required=True, choices=("worker", "lead"), help="Mode used in the drill.")
-    record.add_argument("--result", required=True, choices=("pass", "fail"), help="Observed drill result.")
+    record.add_argument("--launch-mode", required=True, choices=ledger_values.ACCEPTANCE_MODES, help="Mode used in the drill.")
+    record.add_argument("--result", required=True, choices=ledger_values.ACCEPTANCE_RESULTS, help="Observed drill result.")
     record.add_argument("--report", required=True, help="Path or reference to the drill evidence.")
     record.add_argument("--route", help="Route used in the drill (default: configured harness route).")
     record.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead", help="Who recorded the result.")
@@ -177,19 +178,19 @@ def ledger_parser(commands):
         sub.add_argument("--model", required=sub is assign, help="Exact model ID in the agent binding.")
         sub.add_argument("--route", help="Provider route. New attempts use the configured route if omitted. Exact replays keep the recorded route." if sub is assign
                          else "Provider route. Required to create a binding. Omit to look up a binding on the configured route.")
-        sub.add_argument("--effort", help="Required for a new attempt. Use default for the harness default." if sub is assign
+        sub.add_argument("--effort", help="Required for a new attempt. " + harnesses.EFFORT_HELP if sub is assign
                          else "Reasoning effort. Required to create a binding. Omit to match an existing default-effort binding.")
     assign.add_argument("--task-id", required=True, help="Required task identifier, shared across retries.")
-    assign.add_argument("--mode", choices=("primary", "co-review", "shadow-trial"),
+    assign.add_argument("--mode", choices=ledger_values.ATTEMPT_MODES,
                         help="Assignment mode (default: primary).")
-    assign.add_argument("--trust-level", choices=("trusted", "untrusted-external"),
+    assign.add_argument("--trust-level", choices=ledger_values.TRUST_LEVELS,
                         help="Required for new attempts. Omit on exact replay to keep the stored level.")
     assign.add_argument("--harness-version", help="Manually observed CLI version. Omit to probe on new attempts.")
     for name, help_text in (("brief", "Assignment brief reference."), ("reason", "Reason for this assignment."),
                             ("terminal-id", "Worker terminal ID."), ("worktree", "Worker checkout path.")):
         assign.add_argument("--" + name, default="", help=help_text)
     assess.add_argument("--attempt-id", required=True, help=attempt_help)
-    assess.add_argument("--outcome", choices=(*ledger.OUTCOMES, "material-failure"), required=True,
+    assess.add_argument("--outcome", choices=(*ledger_values.OUTCOMES, ledger_values.OUTCOME_ALIAS), required=True,
                         help="Required assessment result. Store material-failure as material_failure.")
     assess.add_argument("--assessor", default="tech-lead", help="Who assessed the work (default: tech-lead).")
     for name, help_text in (("reason", "Reason for this outcome."), ("evidence", "Supporting evidence reference."),
@@ -201,7 +202,7 @@ def ledger_parser(commands):
     assess.add_argument("--elapsed-s", type=float, help="Elapsed time in seconds (nonnegative).")
     assess.add_argument("--supersedes", type=int, help="Previous assessment ID for the same task and binding.")
     assess.add_argument("--guardrail-breach", action="store_true", help="Record a breach and retire the binding.")
-    decide.add_argument("--action", choices=ledger.ACTIONS, required=True, help="Required routing or grant decision.")
+    decide.add_argument("--action", choices=ledger_values.DECISION_ACTIONS, required=True, help="Required routing or grant decision.")
     decide.add_argument("--reason", required=True, help="Required reason for this decision.")
     decide.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead", help="Decision maker (grants require owner).")
     decide.add_argument("--target", help="Exact grant target (required for approve-grant).")
@@ -221,7 +222,7 @@ def ledger_parser(commands):
     log.add_argument("--role", help="Filter events by role.")
     log.add_argument("--limit", type=int, default=20, metavar="N", help="Show the latest N events (positive, default: 20).")
 
-    decide.add_argument("--scope", choices=("binding", "agent", "pool"), help="Cooldown scope (default: binding).")
+    decide.add_argument("--scope", choices=ledger_values.COOLDOWN_SCOPES, help="Cooldown scope (default: binding).")
     catalog_parser(subs, "ledger", "role", ("definition", "verification"))
     acceptance_parser(subs)
     note_parser(subs)

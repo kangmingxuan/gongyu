@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import assets
 from .harnesses import LEAD_HARNESSES
+from .ledger_values import OUTCOMES
 
 
 def powershell_literal(value):
@@ -143,7 +144,7 @@ def ledger_next(args, report):
     elif command == "assign":
         attempt = report["assignment"]["attempt_id"]
         selector = quote("--attempt-id=" + attempt) if attempt.startswith("-") else "--attempt-id " + quote(attempt)
-        target = (f"assess {selector} --outcome <pass|material_failure|inconclusive> "
+        target = (f"assess {selector} --outcome <{'|'.join(OUTCOMES)}> "
                   "--scope-clean <true|false>")
     elif command == "decide" and report["action"] in ("approve-grant", "cooldown", "revoke"):
         target = "open"

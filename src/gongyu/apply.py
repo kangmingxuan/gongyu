@@ -232,11 +232,11 @@ def plan_templates(plan, workers, ownership):
         path = directory / herdr.template_name(harness, model, effort)
         with plan.checking("herdr-template", path):
             identity = paths.identity(path, follow=False)
-            folded = path.name.casefold()
-            if identity in wanted or folded in wanted_names:
+            name_key = herdr.template_filename_key(path.name)
+            if identity in wanted or name_key in wanted_names:
                 raise ValueError("Worker identities map to the same Herdr filename. Remove one with gongyu config worker remove.")
             wanted[identity] = path.name
-            wanted_names.add(folded)
+            wanted_names.add(name_key)
             info, previous = herdr.managed_snapshot(path)
             check_template_owner(previous, ownership.get(owned.get(identity)))
             data = herdr.render_template(**worker)

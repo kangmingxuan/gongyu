@@ -42,9 +42,15 @@ class AssetTests(unittest.TestCase):
             self.assertIn("example-\u03a9", sink.getvalue().decode("utf-8"))
 
     def test_catalog_matches_source_bytes(self):
-        self.assertEqual(len(assets.CATALOG), 18)
+        self.assertEqual(len(assets.CATALOG), 19)
+        body = (ROOT / assets.HERDR_WORKER_BODY).read_bytes()
         for key in assets.CATALOG:
-            self.assertEqual(assets.read(key), (ROOT / key).read_bytes())
+            with self.subTest(asset=key):
+                source = (ROOT / key).read_bytes()
+                if key.startswith("herdr/templates/") and key.endswith(".md.template"):
+                    self.assertEqual(source.split(b"\n---\n", 1)[1], b"")
+                    source += body
+                self.assertEqual(assets.read(key), source)
 
     def test_capability_probe_sections_match_builtin_catalog(self):
         skill = assets.read("skills/capability-probe/SKILL.md").decode("utf-8")

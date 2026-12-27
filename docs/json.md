@@ -55,7 +55,7 @@ Doctor diagnostic objects:
 - `primary_lead` is an agent object from SQLite or null. It replaces `overlay.primary` from report schema 2. String `primary_lead_problem` appears when the lead is unset, unreadable, or cannot launch. String `primary_launch_command` appears when converged.
 - `legacy_suggestions` is an array of objects with string `path` and `command`. A legacy heading suggestion also has integer `line`. Doctor suggests removal only for a dispatch log with the exact old scaffold. It suggests moving other dispatch logs into the runs directory for the owner to preserve.
 - `runtime_session` has boolean `in_herdr_session` and string or null `terminal_id`. With runtime `none`, `herdr` is null. With runtime `herdr`, it contains string arrays `issues` and `warnings`. Missing or stale managed launch assets appear as pending actions and block convergence. Unowned collisions and missing or misplaced worker launch guards in independent templates appear in `issues` and block convergence. Unverifiable commands in independent templates appear in `warnings` and do not change the status or `--strict` exit code.
-- `ledger` has boolean `exists` and `valid`, integer `open_attempts`, `active_decisions`, and `matrix_bytes`, and optional string `error`. With `--probe-versions`, an unreadable acceptance history sets `ledger.valid` to false without changing `summary.state` or the strict exit code.
+- `ledger` has boolean `exists` and `valid`, integer `open_attempts`, `active_decisions`, and `matrix_bytes`, and optional string `error`. The `ledger.open_attempts` field counts unassessed attempts. With `--probe-versions`, an unreadable acceptance history sets `ledger.valid` to false without changing `summary.state` or the strict exit code.
 - `permissions` reports the shared settings baseline for the selected harnesses. `warnings` is a string array. `not_inspected` maps harness names to display strings for skipped checks. `issues` is an array of blocking findings with string `harness`, `path`, `code`, and `message`. The top-level `issues` also contains each permission finding's message. Codes `missing_file`, `unreadable_file`, `missing_deny`, and `unsupported` include a string `snippet` to review with the owner. A Codex probe without sufficient forbidden prefix evidence reports `missing_deny`. Code `unsupported` means the Codex checker rejected the rules set. Doctor uses the offending file as `path` and adds a one-based integer `line` when that information is available. Code `unverifiable` means doctor could not obtain a usable Codex checker result. Its message gives the recovery step. Code `unacknowledged_mode` includes the exact ledger `target` and a shell `command` template to use after owner approval. These are static checks. See [the shared permission baseline](permissions-and-safety.md#shared-permission-baseline-in-doctor).
 - `summary` has boolean `converged` and string `state` with one of `fresh`, `needs-onboarding`, `needs-apply`, `needs-attention`, or `converged`.
 
@@ -86,17 +86,31 @@ A **worker** contains strings `harness`, `model`, and `effort`, and a string or 
 | `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
 | `config show` | Array `harnesses` of settings, `primary_lead` as an agent object or null, and array `workers`. |
 | `config lead` | `primary_lead` as the selected agent object, or null after `--clear`. Requires `--actor owner`. An unselected or worker-only harness returns `invalid_state`. |
-| `config worker add` / `config worker remove` | Array `workers` after the change. Duplicate additions or unknown removals return `invalid_state`. |
+| `config worker add` / `config worker remove` | Array `workers` after the change. Duplicate additions, template filename collisions, and unknown removals return `invalid_state`. |
 | `config route` / `config capabilities` | Object `settings` for the updated harness. |
 | `config capability list` / `config capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
 
+A matrix row has `active: true` when its binding has at least one unassessed attempt. The Markdown display shows the `open` flag for the same condition. It displays these flags when the corresponding JSON fields are true.
+
+| Matrix row field | Markdown flag in `matrix.md` |
+| --- | --- |
+| `is_primary` | `primary` |
+| `active` | `open` |
+| `reverify` | `reverify` |
+| `cooldown` | `cooldown` |
+| `owner_excluded` | `excluded` |
+
 Settings have string `harness` and `default_route`, a string array `capabilities`, and boolean `can_lead`. The `launch_guards` object has booleans `nested_delegation` and `hc_lifecycle` for the verified worker launch guards in the registry. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. With an existing ledger, these lists reflect its stored catalog. A successful `apply` synchronizes built-in entries when the linked SQLite supports ledger writes. Ledger and config writes also synchronize them. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with a null lead. These reads do not create files.
+
+Settings include `worker_permission_modes` as a string array. An empty array means the harness has no Gongyu worker mode option. The `effort_choices` field is either a string array that contains `default` and the values from captured help, or null when no choices have been verified. A new assignment, lead selection, or decision that creates a binding can include a `warnings` string array when the supplied effort falls outside the captured choices. A new worker registration returns `invalid_usage` in that case.
+
+An undeclared `--role` on `ledger matrix` or `ledger log` returns exit code 2 and `unknown_role`.
 
 ### Event Objects
 
 Each log event and each open decision has integer `event_id`, string `created_at`, and string or null `attempt_id` and `task_id`. Timestamps written by Gongyu use UTC ISO 8601 with six fractional digits.
 
 - Log assignments have binding fields and strings `mode` and `trust_level`.
-- Log assessments have integer `assessment_id`, strings `outcome`, `assessor`, `reason`, and `lesson`, and integer or null `supersedes`.
+- Log assessments have integer `assessment_id`, strings `outcome`, `assessor`, `reason`, and `lesson`, and integer or null `supersedes`. They include boolean or null `scope_clean` and boolean `guardrail_breach`.
 - Log transitions have binding fields, strings `from_state` and `to_state`, and integer `cause`. They report what changed at the cause receipt. Later corrections can change the recomputed state.
 - Decisions have integer `decision_id`, strings `action`, `actor`, and `reason`, nullable string binding fields, string or null `target` and `expires_at`, and integer array `evidence_ids`. An agent cooldown has agent fields with null role. A pool has its target in `pool`; a cooldown or its revoke has `scope`. A grant or cooldown includes string `status` with value `active`, `expired`, or `revoked`. A revoked decision includes integer `revoked_by`. A revoke includes integer `revoked_decision_id` and presents the original decision's target and assignment context when available.

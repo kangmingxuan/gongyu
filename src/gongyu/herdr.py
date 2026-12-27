@@ -8,6 +8,7 @@ import tomllib
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from pathlib import Path
+from unicodedata import normalize
 
 from . import assets, harnesses
 from . import paths
@@ -308,6 +309,10 @@ def template_name(harness, model, effort):
     return f"{harness}-{model.replace('/', '-').replace(':', '-')}-{effort}.md"
 
 
+def template_filename_key(name):
+    return normalize("NFC", normalize("NFC", name).casefold())
+
+
 def render_template(harness, model, effort, permission_mode=None):
     source = assets.read(f"herdr/templates/{harness}.md.template").decode("utf-8").replace("\r\n", "\n")
     header, body = source.removeprefix("---\n").split("\n---\n", 1)
@@ -316,6 +321,8 @@ def render_template(harness, model, effort, permission_mode=None):
     for key, value in (("model", model), ("effort", effort), ("permission-mode", permission_mode or "manual"),
                        ("mode-desc", f"{permission_mode} mode" if permission_mode else "default mode")):
         description = description.replace(f"<{harness}-{key}>", value)
+    if harness == "kimi":
+        description += f" Expected effort: {effort}. Verify the displayed effort before scoring."
     argv = harnesses.worker_argv(harness, model, effort, permission_mode)
     values = {"name": Path(template_name(harness, model, effort)).stem, "description": description,
               "command": shlex.join(argv)}

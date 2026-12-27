@@ -34,6 +34,8 @@ Apply composes the baseline, the generated precedence rules, and the overlay in 
 
 Query database values during dispatch. Use `gongyu config show` for routes, applied capabilities, and the Primary Tech Lead. Use `gongyu ledger role list` for roles and `gongyu ledger matrix` for qualification. Use the database value when it disagrees with prose. Report the drift.
 
+`gongyu config show` also shows each harness's available worker permission modes and any effort choices from captured CLI help. The worker list shows each saved permission mode. Check the installed version and the selected model's effective effort before using the setting as routing evidence.
+
 ## Generated Role Outputs & Skill Links
 
 Run `gongyu apply` after prose edits or upstream upgrades. Database updates take effect without recompiling roles. `gongyu apply` renders read-only (`0400` on POSIX, `ReadOnly` on Windows) role files for selected harnesses:

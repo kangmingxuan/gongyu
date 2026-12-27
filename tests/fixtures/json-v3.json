@@ -184,6 +184,10 @@
       {
         "id": "herdr/templates/kimi.md.template",
         "description": "Kimi worker template."
+      },
+      {
+        "id": "herdr/templates/worker-body.md",
+        "description": "Shared instructions for Herdr worker templates."
       }
     ],
     "next": "gongyu show docs/setup.md"
@@ -373,7 +377,21 @@
         "launch_guards": {
           "nested_delegation": true,
           "hc_lifecycle": true
-        }
+        },
+        "worker_permission_modes": [
+          "manual",
+          "acceptEdits",
+          "auto",
+          "dontAsk"
+        ],
+        "effort_choices": [
+          "default",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "agy",
@@ -383,7 +401,20 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [
+          "accept-edits",
+          "auto"
+        ],
+        "effort_choices": [
+          "default",
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "codex",
@@ -393,7 +424,9 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": null
       },
       {
         "harness": "copilot",
@@ -403,7 +436,18 @@
         "launch_guards": {
           "nested_delegation": true,
           "hc_lifecycle": true
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": [
+          "default",
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "kimi",
@@ -413,7 +457,9 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": null
       }
     ],
     "subcommand": "show",
@@ -579,7 +625,21 @@
         "launch_guards": {
           "nested_delegation": true,
           "hc_lifecycle": true
-        }
+        },
+        "worker_permission_modes": [
+          "manual",
+          "acceptEdits",
+          "auto",
+          "dontAsk"
+        ],
+        "effort_choices": [
+          "default",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "agy",
@@ -589,7 +649,20 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [
+          "accept-edits",
+          "auto"
+        ],
+        "effort_choices": [
+          "default",
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "codex",
@@ -599,7 +672,9 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": null
       },
       {
         "harness": "copilot",
@@ -609,7 +684,18 @@
         "launch_guards": {
           "nested_delegation": true,
           "hc_lifecycle": true
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": [
+          "default",
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "harness": "kimi",
@@ -619,7 +705,9 @@
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        }
+        },
+        "worker_permission_modes": [],
+        "effort_choices": null
       }
     ],
     "subcommand": "show",
@@ -889,7 +977,9 @@
       "launch_guards": {
         "nested_delegation": false,
         "hc_lifecycle": false
-      }
+      },
+      "worker_permission_modes": [],
+      "effort_choices": null
     },
     "subcommand": "route",
     "next": "gongyu config show --home <home>"
@@ -909,7 +999,9 @@
       "launch_guards": {
         "nested_delegation": false,
         "hc_lifecycle": false
-      }
+      },
+      "worker_permission_modes": [],
+      "effort_choices": null
     },
     "subcommand": "capabilities",
     "next": "gongyu config show --home <home>"
@@ -948,7 +1040,7 @@
     "error": {
       "code": "unknown_role",
       "message": "Unknown role: 'implementatio'.",
-      "hint": "Did you mean 'implementation'? Run 'gongyu ledger role list'."
+      "hint": "Did you mean 'implementation'? Run gongyu ledger role list --home <home>."
     },
     "subcommand": "assign"
   },
@@ -1131,7 +1223,9 @@
         "assessor": "tech-lead",
         "supersedes": null,
         "reason": "",
-        "lesson": ""
+        "lesson": "",
+        "scope_clean": null,
+        "guardrail_breach": false
       }
     ],
     "transitions": [

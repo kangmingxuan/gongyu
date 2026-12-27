@@ -11,10 +11,10 @@ Gongyu separates upstream portable assets, owner-maintained prose, and dynamic l
 | `~/.agents/local/runs/` | **Cold** dynamic state | Raw run directories (`YYYY/MM/YYYY-MM-DD-<topic>/`) holding dispatch briefs, worker result files, and verification outputs. Never removed by `uninstall`. |
 | `~/.agents/local/dispatch-log.md` | Legacy notes | Doctor suggests optional manual cleanup. Apply and uninstall preserve any existing file. |
 | `~/.agents/skills/hc/SKILL.md` and `~/.agents/skills/herdr-app/SKILL.md` | Legacy Herdr skills | Owner-managed. Gongyu leaves both files and their links untouched, including during `apply --update-core` and `uninstall`. |
-| `~/.agents/gongyu.json` | Installation scope and ownership | Schema 2 stores `harnesses` and `runtime` with the schema and Gongyu versions. Schema 3 also stores generated template filenames with the SHA-256 of the last written bytes and owned launcher keys. Custom home paths resolve live on every invocation. |
+| `~/.agents/gongyu.json` | Installation scope and ownership | Schema 2 stores `harnesses` and `runtime` with the schema and Gongyu versions. Schema 3 adds generated template filenames with SHA-256 digests and the launcher key list. Schema 4 adds SHA-256 digests for verified launcher entries. Custom home paths resolve live on every invocation. |
 | `<herdr-core-dir>/templates/`, `<herdr-app-dir>/programs.json` | Herdr launch assets | Apply verifies the recorded digests before updating an owned launcher entry or updating or removing an owned template. It preserves the other keys and fields. |
 
-The installation receipt is unauthenticated. A template hash match checks that the file bytes match the bytes recorded when Gongyu wrote the template. The hash cannot verify who wrote the receipt.
+The installation receipt is unauthenticated. A digest match verifies the current template bytes or launcher entry against the corresponding digest in the receipt. Trust in the receipt depends on who can modify it.
 
 ## Prose Overlay
 

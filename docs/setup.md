@@ -40,13 +40,17 @@ Remove `--manuals` from saved commands. Run `gongyu doctor --json` and review an
 
 The next successful `gongyu apply` migrates `~/.agents/gongyu.json` from schema 1. It keeps the saved harnesses and runtime unless you override them. It writes schema 2 when there are no recorded Herdr launch assets. **Older Gongyu releases cannot read schema 2.** The installation receipt has a version separate from the [CLI JSON report contract](json.md).
 
-When apply records ownership of Herdr launch assets, it saves the receipt as schema 3. Earlier releases that support only schemas 1 and 2 cannot read it.
+For Herdr launch assets, receipt schema 3 holds template digests and a launcher key list. The first recorded launcher digest upgrades the receipt to schema 4. Gongyu reads receipt schemas 1 through 4. The CLI JSON report still uses schema 3.
 
 ## Downgrade an installation
 
-Check the target release's supported receipt formats and harnesses. A release that only supports the original schema-3 format cannot read a receipt with the optional `herdr_assets.program_digests` field. If the release can read the receipt but predates Kimi support, remove Kimi workers before removing Kimi from the selection with `gongyu apply --harnesses <lead-capable-harnesses>`. Pass the same home flags.
+Check the target release's supported receipt versions and harnesses. Releases through v0.17.0 cannot read a schema-4 receipt. If the release supports the receipt version but predates Kimi support, remove Kimi workers before removing Kimi from the selection with `gongyu apply --harnesses <lead-capable-harnesses>`. Pass the same home flags.
+
+If the older release manages launcher entries by name, back up the effective Herdr App `programs.json` separately before downgrading. Its apply can overwrite a same-name entry, and its uninstall can delete a recorded key by name.
 
 If the target release cannot read the receipt, use the current version to retire the installation. Preview `gongyu uninstall --dry-run` with the same home flags. Review the removal and skip actions, then run `gongyu uninstall` with those flags after approval. It removes launch assets that match their recorded digests and removes the receipt. It preserves edited launch assets, launcher entries without a digest, and all of `~/.agents/local/`, including the ledger and overlay. Back up the local state and check that the target release can read the ledger before reinstalling with it.
+
+Before running the older release, inspect all retained Tech Lead entries in `programs.json`, including entries the current uninstall preserved. With the owner's approval, move custom entries to unused names outside the [generated launcher keys](advanced.md#1-herdr-gui-integration-herdr-app--hc). Verify their saved launch commands before running the older release. Check the file again after applying.
 
 Gongyu does not install a lead role, skill links, or a lead launcher entry for Kimi. View the Kimi worker template source with `gongyu show herdr/templates/kimi.md.template`. Releases before 0.15.0 cannot read a receipt that selects Kimi.
 

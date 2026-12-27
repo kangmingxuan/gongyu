@@ -283,8 +283,11 @@ def ownership(record):
     return ownership
 
 
-def validate_ownership(saved):
-    if not isinstance(saved, dict) or set(saved) - {"program_digests"} != {"templates", "programs"}:
+def validate_ownership(saved, *, with_program_digests):
+    keys = {"templates", "programs"}
+    if with_program_digests:
+        keys.add("program_digests")
+    if not isinstance(saved, dict) or set(saved) != keys:
         raise ValueError("invalid Herdr ownership record")
     templates, programs = saved["templates"], saved["programs"]
     if not (templates or programs):
@@ -304,8 +307,10 @@ def validate_ownership(saved):
     if (not isinstance(programs, list) or not all(key in PROGRAM_KEYS.values() for key in programs)
             or len(programs) != len(set(programs))):
         raise ValueError("invalid Herdr launcher keys")
-    digests = saved.get("program_digests", {})
-    if not isinstance(digests, dict) or any(
+    if not with_program_digests:
+        return
+    digests = saved["program_digests"]
+    if not isinstance(digests, dict) or not digests or any(
         key not in programs or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
         for key, digest in digests.items()
     ):

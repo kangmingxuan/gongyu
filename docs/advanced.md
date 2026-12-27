@@ -33,7 +33,9 @@ Apply updates only the Primary Tech Lead's launcher key in `<herdr-app-dir>/prog
 
 The receipt records the launcher key and a SHA-256 digest of its JSON entry. Changes to indentation or object key order do not affect ownership. Apply adopts an unrecorded entry when it matches the generated entry. If a different unrecorded entry uses the same key, remove or rename it with the owner's approval, then rerun apply. Apply also blocks if a recorded entry with a digest has been edited, including entries retained after a lead switch. Restore the original entry or move the edited entry to a different key before applying.
 
-Older schema-3 receipts list launcher keys without digests. Apply adds a digest for the selected launcher when the existing entry matches the entry it would generate. If it differs, apply leaves it in place and reports a conflict. Uninstall warns and preserves launcher entries with no recorded digest.
+Schema-3 receipts list launcher keys without digests. When the selected launcher matches the entry apply would generate, apply adopts the entry and upgrades the receipt to schema 4 with its digest. Retained launcher keys can still lack a digest until apply adopts them. If the selected entry differs, apply leaves it in place and reports a conflict. Uninstall warns and preserves launcher entries with no recorded digest.
+
+Finish saving changes to `programs.json` and the worker template files before running apply or uninstall. Wait for the command to finish before editing these files again.
 
 Apply writes `<harness>-<model>-<effort>.md` for each registered worker in `<herdr-core-dir>/templates/`. It replaces `/` and `:` in the model with `-` and uses the file stem as the template name. Apply refreshes templates after an upgrade and deletes templates for removed workers when their bytes match the receipt. If a filename collides with an unowned template, move that file aside with the owner's approval or remove the colliding worker entry. If a generated template has been edited, preserve the edits separately or restore the original bytes before applying. The installation receipt records template filenames and digests. The source templates are available through `gongyu show herdr/templates/<harness>.md.template`.
 
@@ -41,7 +43,7 @@ Apply and doctor report registered workers whose harnesses are outside the selec
 
 `gongyu config worker add` and apply planning compare filenames in Unicode NFC with case folding. If an older worker list already contains a collision, remove one entry before applying.
 
-Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. Restore the ledger or the worker list from a backup if these checks fail.
+Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. If you removed the last worker from an otherwise empty ledger, apply keeps the template because the empty ledger can indicate lost state. Once you confirm the removal was deliberate and the ledger is intact, set the approved Primary Tech Lead in a selected harness and rerun apply. If ledger loss is possible, restore the ledger or worker list from a backup before applying.
 
 - Use `--effort default` for the harness default. The worker command omits the effort flag in this case. Check `gongyu config show` for captured effort choices. A new worker registration with an unlisted value fails when Gongyu has captured choices. Check the installed CLI and selected model for supported values.
 - Run `gongyu config worker add --help` or `gongyu config show` for supported worker permission modes. When you omit the option, the generated Claude command uses `manual` and the generated Antigravity command omits `--mode`.

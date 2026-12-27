@@ -35,12 +35,12 @@ def saved_record(path):
 def parse_record(raw):
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
     version = data.get("schema_version") if isinstance(data, dict) else None
-    if type(version) is not int or version not in (1, 2, 3):
+    if type(version) is not int or version not in (1, 2, 3, 4):
         raise ValueError("invalid installation record version")
     keys = {"schema_version", "gongyu_version", "harnesses", "runtime"}
     if version == 1:
         keys.add("manuals")
-    if version == 3:
+    if version >= 3:
         keys.add("herdr_assets")
     if set(data) != keys:
         raise ValueError("unexpected or missing installation record fields")
@@ -53,8 +53,8 @@ def parse_record(raw):
     if version == 1 and (data["manuals"] not in ("generate", "existing")
                          or (data["runtime"] == "none" and data["manuals"] != "existing")):
         raise ValueError("invalid installation record values")
-    if version == 3:
-        herdr.validate_ownership(data["herdr_assets"])
+    if version >= 3:
+        herdr.validate_ownership(data["herdr_assets"], with_program_digests=version == 4)
     return data
 
 
@@ -101,5 +101,5 @@ class Scope:
     def record(self, ownership):
         record = {"schema_version": 2, "gongyu_version": __version__, **self.logical()}
         if any(ownership.values()):
-            record.update(schema_version=3, herdr_assets=ownership)
+            record.update(schema_version=4 if ownership.get("program_digests") else 3, herdr_assets=ownership)
         return record

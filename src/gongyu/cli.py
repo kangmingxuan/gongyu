@@ -150,7 +150,8 @@ def ledger_parser(commands):
                      "ledger decide --attempt-id ATTEMPT --action retire --reason 'Repeated failures'",
                      summary="Record a routing decision, grant, or revocation.")
     matrix = command(subs, "matrix", "Show the routing matrix without writing by default.", "ledger matrix --role code-review")
-    opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns.", "ledger open -v",
+    opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns. "
+                     "Grants with more than 7 days remaining fold by default. Use -v to list every grant.", "ledger open -v",
                      summary="Show open attempts, grants, and cooldowns.")
     log = command(subs, "log", "Read recent assignments, assessments, decisions, and state transitions.", "ledger log --task-id docs-1")
     for sub in (assign, assess, decide, matrix, opened, log):
@@ -192,7 +193,8 @@ def ledger_parser(commands):
     decide.add_argument("--reason", required=True, help="Required reason for this decision.")
     decide.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead", help="Decision maker (grants require owner).")
     decide.add_argument("--target", help="Exact grant target (required for approve-grant).")
-    decide.add_argument("--decision-id", type=int, help="Active grant or cooldown ID from ledger open (required for revoke).")
+    decide.add_argument("--decision-id", type=int,
+                        help="Active grant or cooldown ID from ledger open -v or ledger open --json (required for revoke).")
     expiry = decide.add_mutually_exclusive_group()
     expiry.add_argument("--expires-at", help="Future ISO 8601 time for a grant or cooldown (default time zone: UTC).")
     expiry.add_argument("--expires-in", metavar="DURATION",

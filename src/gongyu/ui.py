@@ -6,7 +6,7 @@ import re
 import shutil
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from textwrap import wrap
 from unicodedata import east_asian_width
@@ -410,11 +410,14 @@ def duration(seconds):
     return f"{days}d {rem_h}h"
 
 
-def expiry_text(timestamp, verbose):
+def expiry_text(timestamp, verbose, now=None):
     expiry = display_time(timestamp)
     if verbose or expiry is None:
         return f"expires {timestamp or '-'}"
-    remaining = (expiry - datetime.now(timezone.utc)).total_seconds()
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    remaining = (expiry - current).total_seconds()
     if remaining <= 0:
         return "expired"
     relative = duration(int(remaining)).split()[0]
@@ -451,6 +454,9 @@ def worker_note_receipt(view, report):
 
 
 def open_work(view, args, report):
+    current = datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
     assignments, decisions = report["assignments"], report["decisions"]
     if not assignments and not decisions:
         view.line("0 unassessed assignments, 0 active grants or cooldowns")
@@ -458,33 +464,67 @@ def open_work(view, args, report):
         view.line(f"Unassessed Assignments ({len(assignments)})", "bold cyan")
         for row in assignments:
             view.line(f"  task {row['task_id']} | {row['role']} | {row['attempt_id']}", "bold")
-            age = elapsed(row.get("created_at"))
+            age = elapsed(row.get("created_at"), now=current)
             suffix = f" | elapsed {age}" if age is not None else ""
             view.line(f"    {binding(row['agent'])} | {row['mode']} | {row['trust_level']}{suffix}")
             note_lines(view, row["notes"], indent="    ")
             if args.verbose:
                 view.line(f"    Worktree: {row['worktree'] or '-'} | Terminal: {row['terminal_id'] or '-'} | Created: {row['created_at']}")
-    if decisions:
-        view.line(f"Active Grants & Cooldowns ({len(decisions)})", "bold yellow")
-        width = view.console.width if view.console else shutil.get_terminal_size().columns
-        for row in decisions:
-            expiry = expiry_text(row["expires_at"], args.verbose)
-            view.line(f"  #{row['decision_id']} {row['action']} | {row['actor']} | {expiry}", "bold")
-            if row["target"]:
-                for line in wrap(printable(row["target"]), width=max(width, 13), initial_indent="    Target: ",
-                                 subsequent_indent=" " * 12, drop_whitespace=False, break_long_words=False,
-                                 break_on_hyphens=False):
-                    view.line(line)
-            if row["role"]:
-                view.line(f"    {row['role']} | {binding(row)}")
-            elif row.get("scope") == "agent":
-                view.line("    Agent: " + binding(row))
-            elif row.get("scope") == "pool":
-                view.line("    Pool: " + pool_label(row["pool"]))
-            if row["attempt_id"]:
-                view.line("    Attempt: " + row["attempt_id"])
-            if args.verbose:
-                view.line(f"    Created: {row['created_at']} | Evidence: {', '.join(map(str, row['evidence_ids'])) or '-'} | Reason: {row['reason']}")
+
+    def decision_key(row):
+        expiry = display_time(row["expires_at"])
+        return expiry is not None, expiry or current, row["decision_id"]
+
+    cooldowns = sorted((row for row in decisions if row["action"] == "cooldown"), key=decision_key)
+    grants = sorted((row for row in decisions if row["action"] == "approve-grant"), key=decision_key)
+    width = view.console.width if view.console else shutil.get_terminal_size().columns
+
+    def show_decision(row):
+        expiry = expiry_text(row["expires_at"], args.verbose, now=current)
+        view.line(f"  #{row['decision_id']} {row['action']} | {row['actor']} | {expiry}", "bold")
+        if row["target"]:
+            for line in wrap(printable(row["target"]), width=max(width, 13), initial_indent="    Target: ",
+                             subsequent_indent=" " * 12, drop_whitespace=False, break_long_words=False,
+                             break_on_hyphens=False):
+                view.line(line)
+        if row["role"]:
+            view.line(f"    {row['role']} | {binding(row)}")
+        elif row.get("scope") == "agent":
+            view.line("    Agent: " + binding(row))
+        elif row.get("scope") == "pool":
+            view.line("    Pool: " + pool_label(row["pool"]))
+        if row["attempt_id"]:
+            view.line("    Attempt: " + row["attempt_id"])
+        if args.verbose:
+            view.line(f"    Created: {row['created_at']} | Evidence: {', '.join(map(str, row['evidence_ids'])) or '-'} | Reason: {row['reason']}")
+
+    if cooldowns:
+        view.line(f"Active Cooldowns ({len(cooldowns)})", "bold yellow")
+        for row in cooldowns:
+            show_decision(row)
+    if grants:
+        view.line(f"Active Grants ({len(grants)})", "bold yellow")
+        visible, folded = [], []
+        for row in grants:
+            expiry = display_time(row["expires_at"])
+            if not args.verbose and expiry is not None and expiry - current > timedelta(days=7):
+                folded.append((row, expiry))
+            else:
+                visible.append(row)
+        for row in visible:
+            show_decision(row)
+        if folded:
+            view.line(f"  Standing (>7d, {len(folded)} folded; rerun with -v to list):", "dim")
+            buckets = {}
+            for row, expiry in folded:
+                head, separator, _ = printable(row["target"]).partition(": ")
+                label = head.strip() if separator and 1 <= len(head.strip()) <= 48 else "unprefixed"
+                buckets.setdefault(label, []).append((row, expiry))
+            for label, rows in sorted(buckets.items(), key=lambda item: item[1][0][1]):
+                first = duration(int((rows[0][1] - current).total_seconds())).split()[0]
+                last = duration(int((rows[-1][1] - current).total_seconds())).split()[0]
+                remaining = first if first == last else f"{first}..{last}"
+                view.line(f"    {label} ({len(rows)}) | expires in {remaining}")
 
 
 def history(view, args, report):

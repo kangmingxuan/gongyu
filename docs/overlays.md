@@ -51,7 +51,7 @@ Gongyu links `dispatch-brief` and `capability-probe` from `~/.agents/skills/` in
 
 ## Safe Uninstall
 
-Pass the same custom `--home`, `--codex-home`, `--copilot-home`, `--herdr-core-home`, and `--herdr-app-home` flags on both `gongyu uninstall --dry-run` and `gongyu uninstall`. Uninstall checks generated role headers, ownership of core files, and exact link targets for `dispatch-brief` and `capability-probe`. It removes verified links without traversing them. It removes managed core files separately. It accepts receipt schemas 1, 2, and 3. It preserves personal global instructions, independent custom agents, and all of `~/.agents/local/`.
+Pass the same custom `--home`, `--codex-home`, `--copilot-home`, `--herdr-core-home`, and `--herdr-app-home` flags on both `gongyu uninstall --dry-run` and `gongyu uninstall`. Uninstall checks generated role headers, ownership of core files, and exact link targets for `dispatch-brief` and `capability-probe`. It removes verified links without traversing them. It removes managed core files separately. It accepts receipt schemas 1 through 4. It preserves personal global instructions, independent custom agents, and all of `~/.agents/local/`.
 
 Uninstall resolves the Herdr directories from the current invocation. It removes recorded templates and launcher entries only when their digests match the receipt. It warns and skips edited launch assets and launcher entries without a recorded digest. It preserves `programs.json`, other keys and fields, and the rest of the Herdr configuration.
 

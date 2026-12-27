@@ -360,6 +360,15 @@ def ledger_recovery_hint(args):
             f"After recovery, run {follow(args, 'ledger open')}.")
 
 
+def ledger_file_error(exc):
+    trace = exc.__traceback__
+    while trace is not None:
+        if trace.tb_frame.f_code is ledger.database_info.__code__:
+            return True
+        trace = trace.tb_next
+    return False
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     for stream in (sys.stdout, sys.stderr):
@@ -447,7 +456,8 @@ def main(argv=None):
             home = Path(args.home).expanduser() if args.home else Path.home()
             path = home / ".agents/local/ledger.db"
             ledger_files = {str(path) + suffix for suffix in ("", "-wal", "-shm", "-journal")}
-            if isinstance(exc, sqlite3.DatabaseError) or getattr(exc, "filename", None) in ledger_files:
+            if (isinstance(exc, sqlite3.DatabaseError) or getattr(exc, "filename", None) in ledger_files
+                    or isinstance(exc, ValueError) and ledger_file_error(exc)):
                 error_hint = ledger_recovery_hint(args)
         code, data = 1, {"error": message}
     if subcommand:

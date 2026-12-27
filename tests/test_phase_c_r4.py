@@ -1,0 +1,251 @@
+"""Regressions for terminal paths, commands, and preview readback."""
+
+import builtins
+import importlib.util
+import io
+import os
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+from unittest import skipUnless
+
+from gongyu.cli import main
+from tests import HostCase, OVERLAY, seed_permissions
+from tests.test_ui import SGR, Terminal
+
+
+class PhaseCFixTests(HostCase):
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / ('home with spaces ' + 'x' * 40)
+        self.home.mkdir()
+        seed_permissions(self.home / '.codex', 'codex')
+
+    def tty(self, argv, mode, *, code=0):
+        out, err = Terminal(), io.StringIO()
+        original = builtins.__import__
+        def without_rich(name, *args, **kwargs):
+            if name == 'rich' or name.startswith('rich.'):
+                raise ImportError('simulated missing Rich')
+            return original(name, *args, **kwargs)
+        with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR='1' if mode == 'plain' else ''), \
+                redirect_stdout(out), redirect_stderr(err):
+            options = [] if argv[0] == 'show' else ['--home', str(self.home)]
+            if mode == 'no-rich':
+                with patch('builtins.__import__', side_effect=without_rich):
+                    actual = main([*map(str, argv), *options, '--color=always'])
+            else:
+                actual = main([*map(str, argv), *options, '--color=always'])
+        self.assertEqual(actual, code, err.getvalue() + out.getvalue())
+        self.assertEqual(err.getvalue(), '')
+        return SGR.sub('', out.getvalue())
+
+    def test_doctor_commands_and_open_worktree_are_intact(self):
+        self.put('.codex/config.toml', 'approval_policy = "never"\napprovals_reviewer = "user"\n')
+        (self.home / '.codex/rules/default.rules').unlink()
+        self.put('.agents/local/tech-lead.md', '## Active Matrix\n')
+        self.put('.agents/local/dispatch-log.md', 'Historical notes.\n')
+        worktree = '/tmp/' + ('directory with spaces/' * 5) + 'file'
+        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+                  '--task-id', 'task', '--attempt-id', 'attempt-long-123', '--effort', 'default',
+                  '--trust-level', 'trusted', '--worktree', worktree)
+        doctor = self.call('doctor', '--harnesses', 'codex', '--runtime', 'none', code=1)
+        self.assertIn('missing_file', {x['code'] for x in doctor['permissions']['issues']})
+        command = next(x['command'] for x in doctor['permissions']['issues'] if x['code'] == 'unacknowledged_mode')
+        suggestions = [x['command'] for x in doctor['legacy_suggestions']]
+        for flags in ([], ['-v']):
+            for mode in ('plain', 'color', 'no-rich'):
+                with self.subTest(mode=mode, flags=flags):
+                    output = self.tty(['doctor', '--harnesses', 'codex', '--runtime', 'none', *flags], mode, code=1)
+                    self.assertIn(command, output.splitlines())
+                    for suggestion in suggestions:
+                        self.assertIn('Suggested command: ' + suggestion, output.splitlines())
+                    self.assertTrue(all(len(line) <= 80 for line in output.splitlines()
+                                        if command not in line and not any(s in line for s in suggestions)
+                                        and str(self.home) not in line and not line.startswith('Next: ')), output)
+                    if flags:
+                        for action in doctor['actions']:
+                            self.assertIn(action['path'], output.splitlines())
+                    opened = self.tty(['ledger', 'open', '-v'], mode)
+                    self.assertIn(worktree, opened.splitlines())
+
+    def test_action_paths_and_catalog_categories(self):
+        self.put('.agents/local/tech-lead.md', OVERLAY)
+        installed = self.call('apply', '--harnesses', 'codex', '--runtime', 'none')
+        self.assertEqual(installed['exit_code'], 0)
+        for command in (['apply', '--dry-run', '-v', '--harnesses', 'codex', '--runtime', 'none'],
+                        ['uninstall', '--dry-run', '-v']):
+            report = self.call(*command)
+            paths = [a['path'] for a in report['actions']]
+            self.assertTrue(paths)
+            for mode in ('plain', 'color', 'no-rich'):
+                with self.subTest(command=command[:2], mode=mode):
+                    output = self.tty(command, mode)
+                    for path in paths:
+                        self.assertTrue(any(path in line for line in output.splitlines()), path)
+                        if len(path) > 80:
+                            self.assertIn(path, output.splitlines())
+                    self.assertTrue(all(len(line) <= 80 for line in output.splitlines()
+                                        if not any(path in line for path in paths)
+                                        and str(self.home) not in line and not line.startswith('Next: ')), output)
+        for mode in ('plain', 'color', 'no-rich'):
+            output = self.tty(['show'], mode)
+            self.assertNotRegex(output, r'(?m)^\s*Category:\s*$')
+            pairs = [(line.strip(), output.splitlines()[index + 1].strip())
+                     for index, line in enumerate(output.splitlines()) if line.strip().startswith('Category:')]
+            self.assertTrue(pairs)
+            for category, asset in pairs:
+                expected = {'Category: Docs': 'Asset: docs/', 'Category: Roles': 'Asset: roles/',
+                            'Category: Skills': 'Asset: skills/', 'Category: Herdr Templates': 'Asset: herdr/'}
+                self.assertTrue(asset.startswith(expected[category]), (category, asset))
+
+    def test_config_compaction_and_scoped_next(self):
+        self.call('ledger', 'note', 'set', '--harness', 'codex', '--note', 'Review the diff')
+        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+                  '--task-id', 'task', '--attempt-id', 'long-attempt-id', '--effort', 'default', '--trust-level', 'trusted')
+        from gongyu.guidance import quote
+        for mode in ('plain', 'color', 'no-rich'):
+            show = self.tty(['config', 'show'], mode)
+            for detail in ('worker guards:', 'Worker permission modes:', 'Effort choices'):
+                self.assertNotIn(detail, show)
+            verbose = self.tty(['config', 'show', '-v'], mode)
+            self.assertIn('worker guards:', verbose)
+            note = self.tty(['ledger', 'note', 'list'], mode)
+            self.assertIn('Next: gongyu ledger open --home ' + quote(str(self.home)), note)
+            opened = self.tty(['ledger', 'open'], mode)
+            self.assertIn('Use -v to show full assignment details.', opened)
+            self.assertIn('Next: gongyu ledger open -v --home ' + quote(str(self.home)), opened)
+
+    def test_open_full_short_id_explains_verbose_details(self):
+        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+                  '--task-id', 'task', '--attempt-id', 'short', '--effort', 'default', '--trust-level', 'trusted')
+        output = self.tty(['ledger', 'open'], 'plain')
+        self.assertIn('short', output)
+        self.assertIn('Use -v to show full assignment details.', output)
+
+    def test_open_keeps_spaced_attempt_id_intact(self):
+        attempt = ('worker identifier with spaces ' * 4).strip()
+        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+                  '--task-id', 'task', '--attempt-id', attempt, '--effort', 'default', '--trust-level', 'trusted')
+        for mode in ('plain', 'color', 'no-rich'):
+            output = self.tty(['ledger', 'open', '-v'], mode)
+            self.assertIn(attempt, output.splitlines())
+
+    def test_stacked_grid_continuations_are_indented(self):
+        from gongyu.ui import Display
+        stream = Terminal()
+        with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
+            view = Display(stream, 'never')
+            block = view.table([], [('Routing history', 'valid ' + 'word ' * 30)], defer=True)
+            view.panel('Status', [block], '')
+        lines = stream.getvalue().splitlines()
+        self.assertTrue(lines[1].startswith('Routing history'))
+        self.assertTrue(all(line.startswith('  ') for line in lines[2:]), lines)
+
+    def test_direct_stacked_table_keeps_spaced_path_intact(self):
+        from gongyu.ui import Display
+        path = '/tmp/' + ('directory with spaces/' * 5) + 'file'
+        for mode in ('never', 'always'):
+            stream = Terminal()
+            with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
+                view = Display(stream, mode)
+                view.show(view.table(('Action', 'Kind', 'Path'), [('[create]', 'core', path)]))
+            lines = SGR.sub('', stream.getvalue()).splitlines()
+            self.assertIn(path, lines)
+            self.assertTrue(all(len(line) <= 80 for line in lines if line != path), lines)
+
+    def test_protected_path_does_not_split_a_longer_token(self):
+        from gongyu.ui import Display
+        stream = Terminal()
+        value = '/tmp/example-suffix'
+        with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
+            view = Display(stream, 'never')
+            view.paths.add('/tmp/example')
+            view.line('Message ' + 'word ' * 16 + value)
+        self.assertTrue(any(value in line for line in stream.getvalue().splitlines()))
+
+    def test_preview_includes_evidence_and_only_last_agent_note(self):
+        identity = ('--harness', 'codex', '--model', 'example', '--effort', 'default')
+        for attempt, route in (('first', 'default'), ('second', 'edge')):
+            self.call('ledger', 'assign', *identity, '--route', route, '--role', 'code-review',
+                      '--task-id', attempt, '--attempt-id', attempt, '--trust-level', 'trusted')
+            result = self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass')
+            if attempt == 'first':
+                score = result['assessment_id']
+        decision = self.call('ledger', 'decide', '--action', 'retire', '--attempt-id', 'first',
+                             '--reason', 'review', '--evidence-ids', str(score))['decision_id']
+        self.call('ledger', 'note', 'set', '--harness', 'codex', '--model', 'example', '--note', 'Exact note')
+        remove = ('ledger', 'remove-agent', *identity, '--actor', 'owner', '--reason', 'retired')
+        preview = self.call(*remove, '--route', 'default', '--dry-run')
+        self.assertEqual(preview['worker_notes'], [])
+        self.assertEqual([(r['decision_id'], r['assessment_id']) for r in preview['details']['decision_evidence']],
+                         [(decision, score)])
+        self.call(*remove, '--route', 'edge')
+        preview = self.call(*remove, '--route', 'default', '--dry-run')
+        self.assertEqual([row['note'] for row in preview['worker_notes']], ['Exact note'])
+        self.assertEqual([(r['decision_id'], r['assessment_id']) for r in preview['details']['decision_evidence']],
+                         [(decision, score)])
+
+    def test_invalid_ledger_file_shapes_have_recovery_guidance(self):
+        local = self.home / '.agents/local'
+        local.mkdir(parents=True)
+        path = local / 'ledger.db'
+        for kind in ('orphan-wal', 'directory', 'symlink'):
+            with self.subTest(kind=kind):
+                if kind == 'orphan-wal':
+                    path.with_name('ledger.db-wal').write_bytes(b'fixture')
+                elif kind == 'directory':
+                    path.mkdir()
+                else:
+                    try:
+                        path.symlink_to(local / 'missing-target')
+                    except (OSError, NotImplementedError):
+                        continue  # Symlink creation is not always available on Windows.
+                try:
+                    report = self.call('ledger', 'open', code=1)
+                    self.assertEqual(report['error']['code'], 'operation_failed')
+                    for value in (str(path), 'back up', 'Restore', '--home'):
+                        self.assertIn(value, report['error']['hint'])
+                finally:
+                    if kind == 'orphan-wal':
+                        path.with_name('ledger.db-wal').unlink()
+                    elif kind == 'directory':
+                        path.rmdir()
+                    else:
+                        path.unlink()
+
+    def test_removed_archive_path_stays_intact(self):
+        archive_dir = self.home / '.agents/local/archive'
+        for mode in ('plain', 'color', 'no-rich'):
+            attempt = 'archive-' + mode
+            self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--route', 'default',
+                      '--role', 'code-review', '--task-id', attempt, '--attempt-id', attempt,
+                      '--effort', 'default', '--trust-level', 'trusted')
+            self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass')
+            before = set(archive_dir.glob('*.db')) if archive_dir.exists() else set()
+            output = self.tty(['ledger', 'remove-agent', '--harness', 'codex', '--model', 'example',
+                               '--route', 'default', '--effort', 'default', '--actor', 'owner',
+                               '--reason', 'retired'], mode)
+            created, = set(archive_dir.glob('*.db')) - before
+            self.assertIn(str(created), output.splitlines())
+
+    def test_wide_assignment_id_uses_labeled_fields(self):
+        for index, mode in enumerate(('plain', 'color', 'no-rich')):
+            attempt = '\u4e2d' * 35 + str(index)
+            output = self.tty(['ledger', 'assign', '--harness', 'codex', '--model', 'example',
+                               '--role', 'code-review', '--task-id', 'task', '--attempt-id', attempt,
+                               '--effort', 'default', '--trust-level', 'trusted'], mode)
+            self.assertIn('Attempt:', output)
+            self.assertTrue(any(attempt in line for line in output.splitlines()))
+
+    @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
+    def test_stacked_records_keep_role_and_state_style(self):
+        from gongyu.ui import Display
+        stream = Terminal()
+        role = 'role-' + 'x' * 90
+        with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
+            view = Display(stream, 'always')
+            view.records(('Role', 'State'), [(role, view.text('trial', 'bold yellow'))], wrap_column='State')
+        raw = stream.getvalue()
+        self.assertIn(role, SGR.sub('', raw).splitlines())
+        state_line = next(line for line in raw.splitlines() if 'trial' in line)
+        self.assertIn('\x1b[', state_line)

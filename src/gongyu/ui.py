@@ -35,6 +35,17 @@ OVERLAY_LABELS = {
 }
 
 
+class DeferredTable:
+    def __init__(self, headers, rows):
+        self.headers = headers
+        self.rows = rows
+
+
+class CommandBlock:
+    def __init__(self, value):
+        self.value = value
+
+
 def color_enabled(stream, mode):
     if mode == "never" or os.environ.get("NO_COLOR"):
         return False
@@ -51,12 +62,18 @@ def write(stream, text):
         stream.write(text.encode(encoding, "backslashreplace").decode(encoding))
 
 
+def cell_width(value):
+    value = printable(value)
+    return len(value) + sum(east_asian_width(c) in ("F", "W") for c in value)
+
+
 class Display:
     """Use the same literal cells and report sections in both output formats."""
 
     def __init__(self, stream, mode="auto"):
         self.stream = stream
         self.console = None
+        self.paths = set()
         self.utf8 = codecs.lookup(getattr(stream, "encoding", None) or "utf-8").name == "utf-8"
         if color_enabled(stream, mode):
             try:
@@ -76,7 +93,13 @@ class Display:
         return value
 
     def show(self, block, *, line=False):
-        if not self.console:
+        if isinstance(block, DeferredTable):
+            if block.headers:
+                self.records(block.headers, block.rows, wrap_column=block.headers[-1])
+            else:
+                for label, value in block.rows:
+                    self.line(f"{label}  {value}", getattr(value, "style", "") or "", continuation="  ")
+        elif not self.console:
             write(self.stream, str(block) + "\n")
         elif self.utf8:
             self.console.print(block, soft_wrap=line)
@@ -86,13 +109,24 @@ class Display:
                 self.console.print(block, soft_wrap=line)
             write(self.stream, capture.get())
 
-    def line(self, value, style=""):
+    def line(self, value, style="", *, continuation=None):
         value = printable(value)
-        if self.stream.isatty() and not value.startswith("Next: "):
+        if self.stream.isatty():
             width = shutil.get_terminal_size((80, 24)).columns
+            if cell_width(value) > width:
+                for path in sorted(self.paths, key=len, reverse=True):
+                    match = re.search(r'''(?<![^\s"'(\[=:])''' + re.escape(path) + r'''(?=$|[\s"'.,;:)\]])''', value)
+                    if match:
+                        before, after = value[:match.start()], value[match.end():]
+                        if before.strip():
+                            self.line(before.rstrip(), style, continuation=continuation)
+                        self.field("", path, style=style)
+                        if after.strip():
+                            self.line(after.lstrip(), style, continuation=continuation)
+                        return
             if any(east_asian_width(c) in ("F", "W") for c in value):
                 width = max(1, width // 2)
-            indent = value[:len(value) - len(value.lstrip())]
+            indent = continuation if continuation is not None else value[:len(value) - len(value.lstrip())]
             for line in wrap(value, width=width, break_long_words=False, break_on_hyphens=False,
                              subsequent_indent=indent, replace_whitespace=False, drop_whitespace=True) or [""]:
                 self.show(self.text(line, style), line=True)
@@ -100,21 +134,27 @@ class Display:
             self.show(self.text(value, style), line=True)
 
     def next(self, value):
-        self.line("Next: " + value, "bold cyan")
+        self.command("Next: " + value, "bold cyan")
 
-    def field(self, label, value):
+    def command(self, value, style=""):
+        """Print a complete shell command without wrapping."""
+        self.show(self.text(value, style), line=True)
+
+    def field(self, label, value, style=""):
         """Keep an identifier or path intact, including any embedded spaces."""
         value = printable(value)
         width = shutil.get_terminal_size((80, 24)).columns
         combined = label + value
-        cells = len(combined) + sum(east_asian_width(c) in ("F", "W") for c in combined)
-        if self.stream.isatty() and cells > width:
-            self.line(label.rstrip())
-            self.show(self.text(value), line=True)
+        if self.stream.isatty() and cell_width(combined) > width:
+            if label.strip():
+                self.line(label.rstrip(), style)
+            self.show(self.text(value, style), line=True)
         else:
-            self.show(self.text(combined), line=True)
+            self.show(self.text(combined, style), line=True)
 
-    def table(self, headers, rows, *, rounded=False, fixed=None, padding=1):
+    def table(self, headers, rows, *, rounded=False, fixed=None, padding=1, defer=True):
+        if defer and self.stream.isatty():
+            return DeferredTable(headers, rows)
         if self.console:
             from rich import box
             from rich.table import Table
@@ -150,22 +190,20 @@ class Display:
     def records(self, headers, rows, *, wrap_column):
         if self.stream.isatty():
             width = shutil.get_terminal_size((80, 24)).columns
-            def cells(value):
-                value = printable(value)
-                return len(value) + sum(east_asian_width(c) in ("F", "W") for c in value)
-            widths = [max(cells(name), *(cells(row[i]) for row in rows)) for i, name in enumerate(headers)]
+            widths = [max(cell_width(name), *(cell_width(row[i]) for row in rows)) for i, name in enumerate(headers)]
             if sum(widths) + 3 * len(headers) + 1 > width:
                 for row in rows:
                     for name, value in zip(headers, row):
-                        if name in ("ID", "Harness", "Route", "Model", "Effort", "Mode", "Permission mode",
-                                    "Asset", "Evidence", "Actor", "Time"):
-                            self.field(f"  {name}: ", value)
+                        style = getattr(value, "style", "") or ""
+                        if name in ("ID", "Harness", "Route", "Role", "Model", "Effort", "Mode", "Permission mode",
+                                    "Asset", "Path", "Evidence", "Actor", "Time"):
+                            self.field(f"  {name}: ", value, style=style)
                         else:
-                            self.line(f"  {name}: {value}")
+                            self.line(f"  {name}: {value}", style)
                     self.line("")
                 return
         if not self.console:
-            self.show(self.table(headers, rows, rounded=True))
+            self.show(self.table(headers, rows, rounded=True, defer=False))
             return
         # Keep identifier cells whole. Give the remaining width to the prose or flags.
         fixed = {name: max(self.text(name).cell_len, max(self.text(row[i]).cell_len for row in rows))
@@ -174,13 +212,38 @@ class Display:
         if minimum > self.console.width:
             for row in rows:
                 for name, value in zip(headers, row):
-                    self.line(f"  {name}: {value}")
+                    self.field(f"  {name}: ", value, style=getattr(value, "style", "") or "")
                 self.line("")
             return
         padding = int(minimum + 2 * len(headers) <= self.console.width)
-        self.show(self.table(headers, rows, rounded=True, fixed=fixed, padding=padding))
+        self.show(self.table(headers, rows, rounded=True, fixed=fixed, padding=padding, defer=False))
 
     def panel(self, title, blocks, style, subtitle=""):
+        if self.stream.isatty():
+            width = shutil.get_terminal_size((80, 24)).columns
+            def needs_flat(block):
+                if isinstance(block, CommandBlock):
+                    return True
+                if isinstance(block, DeferredTable):
+                    columns = list(zip(*block.rows)) if block.rows else []
+                    widths = [max(cell_width(value) for value in column) for column in columns]
+                    return sum(widths) + 3 * len(widths) + 4 > width
+                value = str(block)
+                return cell_width(value) + 4 > width and any(path in value for path in self.paths)
+            if not self.console or any(needs_flat(block) for block in blocks):
+                self.line(title, "bold")
+                for block in blocks:
+                    if isinstance(block, CommandBlock):
+                        self.command(block.value)
+                    elif isinstance(block, DeferredTable):
+                        self.show(block)
+                    else:
+                        self.line(str(block), getattr(block, "style", "") or "")
+                if subtitle:
+                    self.line(subtitle)
+                return
+            blocks = [self.table(block.headers, block.rows, defer=False) if isinstance(block, DeferredTable) else block
+                      for block in blocks]
         if self.console:
             from rich import box
             from rich.console import Group
@@ -202,7 +265,7 @@ def overview(view):
     view.panel(f"gongyu v{__version__}", [view.table([], commands)], CYAN)
     view.line("Quick Start", "bold cyan")
     for step in ("gongyu doctor", "gongyu show docs/setup.md", "gongyu apply --dry-run", "gongyu apply"):
-        view.line("  " + step)
+        view.command("  " + step)
     view.line("Run 'gongyu <command> --help' for options.")
 
 
@@ -229,7 +292,7 @@ def custom_home(args):
 
 def display_path(value, args):
     path = Path(value)
-    if not args.verbose:
+    if not getattr(args, "verbose", False):
         home = home_path(args)
         if path.is_relative_to(home) and ".." not in path.parts:
             prefix = "<home>" if custom_home(args) else "~"
@@ -257,7 +320,7 @@ def action_table(view, args, actions, *, fold_creates=False):
         label = "[skipped]" if status == "skip" else f"[{status}]"
         rows.append((view.text(label, STYLES.get(status, "dim")),
                      action["group"], display_path(action["path"], args)))
-    return view.table(("Action", "Kind", "Path"), rows) if rows else None
+    return view.table(("Action", "Kind", "Path"), rows, defer=True) if rows else None
 
 
 def legacy_manuals(view, args, report):
@@ -361,7 +424,7 @@ def doctor(view, args, report):
         origins = ("runtime",)
         grid.extend((f"{name.capitalize()} origin", origin_label(selection["origin"][name])) for name in origins)
     blocks = [view.text("Issues", "bold red"), *issues(view, args, report)] if report["issues"] else []
-    blocks.extend((view.text(f"Status: {STATUS_LABELS[state]} ({state})", "bold " + STYLES[state]), view.table([], grid)))
+    blocks.extend((view.text(f"Status: {STATUS_LABELS[state]} ({state})", "bold " + STYLES[state]), view.table([], grid, defer=True)))
     if state == "fresh" and counts["create"] and not args.verbose:
         blocks.append(view.text("Use -v to list pending paths or run gongyu apply --dry-run to preview."))
     if overlay["problems"]:
@@ -388,7 +451,8 @@ def doctor(view, args, report):
         for item in report["legacy_suggestions"]:
             suffix = f":{item['line']}" if "line" in item else ""
             blocks.append(view.text(display_path(item["path"], args) + suffix))
-            blocks.append(view.text("Suggested command: " + item["command"]))
+            command = "Suggested command: " + item["command"]
+            blocks.append(CommandBlock(command) if view.stream.isatty() else view.text(command))
     view.panel(f"gongyu doctor v{__version__}", blocks, STYLES[state])
     for issue in permissions["issues"]:
         if "snippet" in issue:
@@ -402,11 +466,11 @@ def doctor(view, args, report):
             write(view.stream, issue["snippet"])
         if "command" in issue:
             view.line("If the owner approves keeping this setting, replace <dur> and <why> and record the grant.")
-            view.line(issue["command"])
+            view.command(issue["command"])
     if invalid_ledger:
         view.line("Warning: Routing history could not be verified.", "bold yellow")
     if "primary_launch_command" in report:
-        write(view.stream, "Launch: " + printable(report["primary_launch_command"]) + "\n")
+        view.command("Launch: " + report["primary_launch_command"])
 
 
 def matrix(view, args, report):
@@ -538,7 +602,12 @@ def open_work(view, args, report):
             view.line(f"    {binding(row['agent'])} | {row['mode']} | {row['trust_level']}{suffix}")
             note_lines(view, row["notes"], indent="    ")
             if args.verbose:
-                view.line(f"    Worktree: {row['worktree'] or '-'} | Terminal: {row['terminal_id'] or '-'} | Created: {row['created_at']}")
+                if view.stream.isatty():
+                    view.field("    Worktree: ", row['worktree'] or '-')
+                    view.field("    Terminal: ", row['terminal_id'] or '-')
+                    view.line(f"    Created: {row['created_at']}")
+                else:
+                    view.line(f"    Worktree: {row['worktree'] or '-'} | Terminal: {row['terminal_id'] or '-'} | Created: {row['created_at']}")
 
     def decision_key(row):
         expiry = display_time(row["expires_at"])
@@ -691,7 +760,7 @@ def receipt(view, args, report):
     if args.ledger_command == "assign":
         row = report["assignment"]
         heading = f"Assignment {row['attempt_id']} | task {row['task_id']}"
-        if view.stream.isatty() and len(heading) > shutil.get_terminal_size((80, 24)).columns:
+        if view.stream.isatty() and cell_width(heading) > shutil.get_terminal_size((80, 24)).columns:
             view.line("Assignment", "bold green")
             view.field("  Attempt: ", row["attempt_id"])
             view.field("  Task: ", row["task_id"])
@@ -769,7 +838,8 @@ def catalog(view, report):
         for asset in report["assets"]:
             if asset["id"].startswith(prefix + "/"):
                 rows.append((view.text(label, "bold cyan"), asset["id"], asset["description"]))
-                label = ""
+                if not view.stream.isatty():
+                    label = ""
     view.records(("Category", "Asset", "Description"), rows, wrap_column="Description")
 
 
@@ -784,7 +854,7 @@ def changes(view, args, report):
         title += " --check"
     blocks = issues(view, args, report)
     if applying:
-        blocks.append(view.table([], scope_rows(report["selection"])))
+        blocks.append(view.table([], scope_rows(report["selection"]), defer=True))
     table = action_table(view, args, actions)
     if table is not None:
         blocks.append(table)
@@ -830,7 +900,29 @@ def changes(view, args, report):
     if not applying and not failed:
         local = home_path(args) / ".agents/local"
         if local.is_dir():
-            view.line("Preserved: " + display_path(local, args).replace(os.sep, "/") + "/")
+            view.field("Preserved: ", display_path(local, args).replace(os.sep, "/") + "/")
+
+
+def protect_paths(view, args, report):
+    """Register paths and spaced identifiers so wrapping keeps them copyable."""
+    if not view.stream.isatty():
+        return
+    def visit(value, key=""):
+        if isinstance(value, dict):
+            for name, item in value.items():
+                visit(item, name)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                visit(item, key)
+        elif isinstance(value, str) and value and key in (
+                "path", "worktree", "archive", "archive_directory", "matrix", "legacy_manuals", "shadows"):
+            view.paths.add(printable(value))
+            if Path(value).is_absolute():
+                view.paths.add(printable(display_path(value, args)))
+        elif isinstance(value, str) and key in ("attempt_id", "task_id", "model", "role", "route", "terminal_id"):
+            if any(char.isspace() for char in value):
+                view.paths.add(printable(value))
+    visit(report)
 
 
 def render(args, report, stream):
@@ -854,6 +946,7 @@ def render(args, report, stream):
             return
         mode = "never"  # An explicit table in a pipe still carries no terminal controls.
     view = Display(stream, mode)
+    protect_paths(view, args, report)
     if args.command == "ledger" and args.ledger_command == "log":
         history(view, args, report)
         return
@@ -938,7 +1031,7 @@ def render(args, report, stream):
                 view.field("  Model: ", row["model"])
         else:
             view.line("Removed agent: " + binding(report["agent"]), "bold green")
-            view.line("Verified archive: " + report["archive"])
+            view.field("Verified archive: ", report["archive"])
     elif args.ledger_command == "matrix":
         matrix(view, args, report)
     elif args.ledger_command == "open":
@@ -956,6 +1049,7 @@ def render(args, report, stream):
         if args.ledger_command == "note" and args.note_command == "note_list":
             step = follow(args, "ledger open")
         elif args.ledger_command == "open" and report.get("assignments") and not args.verbose:
+            view.line("Use -v to show full assignment details.")
             step = follow(args, "ledger open -v")
     if "overlay" in report:
         path = report["overlay"]["path"]

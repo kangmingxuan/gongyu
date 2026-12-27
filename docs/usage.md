@@ -222,6 +222,8 @@ gongyu ledger note clear --harness codex --model "<model>"
 
 `decide` rebuilds `matrix.md` and defaults `--actor` to `tech-lead`. Pass `--actor tech-lead` explicitly on routine governance and require `--actor owner` for owner overrides (`approve-grant`, owner `retire` exclusions, owner-excluded `retest`, or promoting a non-`qualified` row). Each binding decision requires `--attempt-id <id>` or `--harness <harness> --model "<model>" --role <role>` (plus matching `--route` and `--effort` when set) and a non-empty `--reason`.
 
+The JSON decision receipt also includes `actor`, `target`, and `expires_at`. The target and expiry are null when they do not apply.
+
 Match an existing binding exactly. The CLI trims and lowercases harness, route, and effort. If you omit the route in a decision tuple, Gongyu looks for an existing binding on the harness default route from `gongyu config show`. If you omit effort, Gongyu looks for an existing binding with effort `default`. Check the current tuple and qualification with `gongyu ledger matrix`. Use `gongyu ledger role list` to check the role. Only an owner decision to retire or promote a primary can create a new binding. Provide both `--route` and `--effort` explicitly when creating the binding. Use `--effort default` to select the harness default. Check the receipt for the resolved binding and whether the CLI created it.
 
 When a decision selects an existing binding or agent, you can use its stored identifiers, including legacy values. New bindings and route selectors for pool cooldowns must follow the current identifier rules.
@@ -288,6 +290,8 @@ gongyu ledger matrix --capability browser --capability image-input
 ### Remove an Agent
 
 Use `gongyu ledger matrix` to identify the exact agent tuple and `gongyu ledger open` to check for unassessed attempts. Add `--dry-run` to preview the selected records and blockers without writing. The preview is a point-in-time read. Other writers can change the ledger before removal. Repeat the preview if the ledger changes. The owner can remove all of the agent's bindings. The CLI refuses removal when the agent has unassessed attempts, is selected in the ledger as Primary Tech Lead, or has history referenced by a surviving decision. After a verified database snapshot, Gongyu deletes the agent's history and rebuilds the matrix. Removing the last agent for a harness and model also deletes that model's note. Keep the archive path from the receipt.
+
+The JSON preview includes `dry_run`, `agent`, `bindings`, `events`, `details`, `worker_notes`, `archive_directory`, and `matrix`. The archive directory is a planned location, not a created archive.
 
 ```sh
 gongyu ledger remove-agent --harness codex --route default --model "<model>" --effort default \

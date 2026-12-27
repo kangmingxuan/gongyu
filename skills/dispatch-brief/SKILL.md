@@ -40,8 +40,8 @@ If the task needs a capability, name it and include “Report blocked at once if
 
 ## Naming & copyable skeletons
 
-- **Paths**: `~/.agents/local/runs/<YYYY>/<MM>/<YYYY-MM-DD>-<topic>/` (reuse lowercase kebab-case `<topic>` as `task_id` across retries); files `brief-<worker>-r<round>.md`, `result-<worker>-r<round>.md`, `contract.md`. For a shared `brief.md`, put each worker's `attempt_id`, result path, and literal `done`/`blocked` commands in its launch pointer and mark those fields `see launch pointer`.
-- **Branch & worktree**: `<type>/<short-topic>` unless repository conventions differ; `<branch-slug>` replaces `/` with `-` and sanitizes reserved names and characters for the host OS; create at `WORKTREE_ROOT/REPO/<branch-slug>` after checking collisions on the final path.
+- **Paths**: `~/.agents/local/runs/<YYYY>/<MM>/<YYYY-MM-DD>-<topic>/`; files `brief-<worker>-r<round>.md`, `result-<worker>-r<round>.md`, `contract.md`. Use lowercase kebab-case for the topic. Give distinct tasks distinct IDs. Keep the same task ID across retries. For a shared `brief.md`, put each worker's `attempt_id`, result path, and literal `done`/`blocked` commands in its launch pointer and mark those fields `see launch pointer`.
+- **Branch & worktree**: `<type>/<short-topic>` (lowercase kebab-case) unless repository conventions differ; `<branch-slug>` replaces `/` with `-` and sanitizes reserved names and characters for the host OS; create at `WORKTREE_ROOT/REPO/<branch-slug>` after checking collisions on the final path.
 - **Callback (one line, wakeup only)**: `hc send <parent-id> "<done|blocked|progress>: <task_id> [<round, worker, or milestone>] — <result file name>"` (interpolate `$HC_TERMINAL_ID`; put any milestone in `[...]` and keep the result filename suffix). The Tech Lead reads the result file in full and checks `git status --porcelain`.
 
 **Brief skeleton:**
@@ -63,7 +63,7 @@ If the task needs a capability, name it and include “Report blocked at once if
 - Target rev: <ref-or-sha> | Owned: <paths> | Out of scope: <paths>
 - Steps: 1. <step>
 - Checks — Required: `<cmd>` | Optional: `<cmd>`
-- Result: write `<result_file>` using the result skeleton. Writing without `hc send` does not count.
+- Result: write `<result_file>` with Verdict, Decision attribution, Findings or changes, Verification, and Gaps (append the result skeleton if helpful). Writing without `hc send` does not count.
 - Done: `hc send <parent-id> "done: <task_id> [<worker-or-round>] — result-<worker>-r<round>.md"`
 - Blocked: `hc send <parent-id> "blocked: <task_id> [<worker-or-round>] — result-<worker>-r<round>.md"`
 ```
@@ -88,7 +88,7 @@ If the task needs a capability, name it and include “Report blocked at once if
 
 ## Pre-submit & post-run check
 
-- Review the brief against this checklist and run `gongyu ledger assign` before launch. Apply notes from `assign` or `open` and verify each check before `assess`.
-- On long-running workers (harnesses with a cancellable timer), optionally arm a 5–8 minute check-in watchdog to catch stalls with `hc read`; keep it active across `progress:` heartbeats and unrelated messages, cancelling only on matching `done` or `blocked`.
-- On completion, read back the result file in full, calibrate finding severity by consequence, run `git status --porcelain` in the worker checkout (`--scope-clean true|false`), and for Kimi workers confirm the displayed thinking effort matches the assigned effort (Kimi effort records the expected config setting and does not change argv).
-- Record the outcome with `gongyu ledger assess` and post a brief stage update to the human before starting the next wave.
+- Review the brief against this checklist and run `gongyu ledger assign` before launch. After assignment, give the worker the returned attempt ID in the brief or launch pointer. Apply notes from `assign` or `open` and verify each check before `assess`.
+- On long-running workers (harnesses with a cancellable timer), optionally arm a 5–8 minute check-in watchdog to inspect stalls and pending prompts with `hc read` and surface them to the human; keep it active across `progress:` heartbeats and unrelated messages, cancelling only on matching `done` or `blocked`.
+- On completion, read back the result file in full and calibrate finding severity by consequence. Run `git status --porcelain` in the worker checkout. Verify a clean read-only checkout or compare writer changes with the allowed paths. For Kimi workers, confirm the displayed thinking effort matches the assigned effort before scoring (Kimi effort records the expected config setting and does not change argv).
+- Pass the result to `gongyu ledger assess --scope-clean true|false`, and post a brief stage update to the human before starting the next wave.

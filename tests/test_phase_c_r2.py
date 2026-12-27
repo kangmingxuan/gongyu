@@ -149,6 +149,44 @@ class PhaseCContinuationTests(HostCase):
         self.assertIn(path, stream.getvalue())
         self.assertTrue(all(len(line) <= 80 for line in stream.getvalue().splitlines()))
 
+    def test_overwide_path_is_intact_on_its_own_line(self):
+        import os
+        from gongyu.ui import Display
+        from tests.test_ui import SGR
+        path = '/tmp/' + 'x' * 90
+        for mode in ('never', 'always'):
+            with self.subTest(mode=mode), patch.dict(os.environ, {'COLUMNS': '80', 'NO_COLOR': '', 'TERM': 'xterm-256color'}):
+                stream = Terminal()
+                view = Display(stream, mode)
+                view.records(('Asset', 'Description'), [(path, 'A short description.')], wrap_column='Description')
+                lines = SGR.sub('', stream.getvalue()).splitlines()
+                self.assertEqual(lines.count(path), 1)
+                self.assertTrue(any('Asset:' in line for line in lines))
+                self.assertTrue(any('A short description.' in line for line in lines))
+                self.assertTrue(all(len(line) <= 80 for line in lines if line != path), lines)
+
+    def test_preview_overwide_paths_stay_on_their_own_lines(self):
+        import os
+        self.home = self.root / ('custom-' + 'x' * 75)
+        self.home.mkdir()
+        selector = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
+        self.call('ledger', 'assign', *selector, '--role', 'code-review', '--task-id', 'task',
+                  '--attempt-id', 'attempt', '--trust-level', 'trusted')
+        self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass')
+        command = ('ledger', 'remove-agent', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
+        report = self.call(*command)
+        self.assertGreater(len(report['archive_directory']), 80)
+        with patch.dict(os.environ, {'COLUMNS': '80', 'NO_COLOR': '1'}):
+            code, output, error = self.capture(command, tty=True)
+        self.assertEqual((code, error), (0, ''))
+        lines = output.splitlines()
+        for name in ('archive_directory', 'matrix'):
+            self.assertIn(report[name], lines)
+        for line in lines:
+            if line.startswith('Next: ') or line in (str(self.home), report['archive_directory'], report['matrix']):
+                continue
+            self.assertLessEqual(len(line), 80, line)
+
     def test_wide_text_fits_terminal_cells(self):
         import os
         from unicodedata import east_asian_width

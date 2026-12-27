@@ -96,7 +96,7 @@ For Herdr GUI worker templates, `programs.json`, optional shell shortcuts (`cltl
 
 ### Human output conventions
 
-Interactive catalog and matrix tables use labeled records when they do not fit. Color adds emphasis but does not change the meaning. Commands remain on one line so you can copy them. Follow-up commands preserve the home options available to the current command. Acceptance records show the evidence reference, actor, and time. Use `ledger open -v` for full attempt IDs and `config show -v` for launch guards and other harness details. Redirected output and `--raw` retain their existing formats. JSON reports include the complete structured data.
+Interactive catalog and matrix tables use labeled records when they do not fit. A single path or identifier wider than the terminal stays intact on its own line. Color adds emphasis but does not change the meaning. Commands remain on one line so you can copy them. Redirected `ledger log` no longer wraps long follow-up commands. Follow-up commands preserve the home options available to the current command. Acceptance records show the evidence reference, actor, and time. Use `ledger open -v` for full attempt IDs and `config show -v` for launch guards and other harness details. Other redirected output and `--raw` retain their existing formats. JSON reports include the complete structured data.
 
 ### Recover a damaged ledger
 

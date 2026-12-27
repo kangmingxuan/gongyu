@@ -456,7 +456,10 @@ def doctor(view, args, report):
         blocks.append(view.text("Legacy artifacts left untouched for owner review and optional cleanup.", "bold cyan"))
         for item in report["legacy_suggestions"]:
             suffix = f":{item['line']}" if "line" in item else ""
-            blocks.append(view.text(display_path(item["path"], args) + suffix))
+            reference = display_path(item["path"], args) + suffix
+            if view.stream.isatty() and suffix:
+                view.paths.add(printable(reference))
+            blocks.append(view.text(reference))
             command = "Suggested command: " + item["command"]
             blocks.append(CommandBlock(command) if view.stream.isatty() else view.text(command))
     view.panel(f"gongyu doctor v{__version__}", blocks, STYLES[state])

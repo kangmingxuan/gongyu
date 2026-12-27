@@ -88,6 +88,20 @@ class PhaseCFixTests(HostCase):
                         continue
                     self.assertLessEqual(len(line), 80, line)
 
+    def test_doctor_verbose_preserves_numbered_legacy_reference(self):
+        self.home = self.root / ('long home with spaces ' + 'x' * 75)
+        self.home.mkdir()
+        seed_permissions(self.home / '.codex', 'codex')
+        overlay = self.put('.agents/local/tech-lead.md', '## Active Matrix\n')
+        report = self.call('doctor', '--harnesses', 'codex', '--runtime', 'none', '-v')
+        suggestion = next(item for item in report['legacy_suggestions'] if item['path'] == str(overlay))
+        reference = f"{suggestion['path']}:{suggestion['line']}"
+        self.assertGreater(len(reference), 80)
+        for mode in ('plain', 'color', 'no-rich'):
+            with self.subTest(mode=mode):
+                output = self.tty(['doctor', '--harnesses', 'codex', '--runtime', 'none', '-v'], mode)
+                self.assertEqual(output.splitlines().count(reference), 1, output)
+
     def test_action_paths_and_catalog_categories(self):
         self.put('.agents/local/tech-lead.md', OVERLAY)
         installed = self.call('apply', '--harnesses', 'codex', '--runtime', 'none')

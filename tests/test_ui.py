@@ -442,9 +442,10 @@ assert 'rich' not in sys.modules
         self.assertIn("action: approve-grant (matrix.md updated)", receipt)
         for stream in (Terminal, io.StringIO):
             work = ledger("open", stream=stream())
-            for value in ("Unassessed Assignments", "Active Grants", "task t1 | code-review | " + attempt[:8],
+            for value in ("Unassessed Assignments", "Active Grants (1)", "task t1 | code-review | " + attempt[:8],
                           "| elapsed ", "Next:"):
                 self.assertIn(value, work)
+            self.assertNotIn("Active Cooldowns", work)
             self.assertNotIn(attempt, work)
             lines = work.splitlines()
             start = next(i for i, line in enumerate(lines) if line.startswith("    Target: "))
@@ -720,8 +721,10 @@ assert 'rich' not in sys.modules
         opened = help_for("ledger", "open")
         self.assertIn("more than 7 days remaining fold by default", opened)
         self.assertIn("-v", opened)
+        decide = help_for("ledger", "decide")
+        self.assertIn("Active grant or cooldown ID from ledger open -v or ledger open --json (required for revoke).", decide)
         for flag in ("--expires-in", "--decision-id", "revoke"):
-            self.assertIn(flag, help_for("ledger", "decide"))
+            self.assertIn(flag, decide)
         self.assertIn("--model example --effort default --trust-level trusted", assign)
         self.assertEqual(__version__, "0.16.0")
         self.assertIn('version = "0.16.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -920,6 +923,190 @@ assert 'rich' not in sys.modules
             self.assertNotIn("Target:", text)
             self.assertEqual(text.count("Next:"), 1)
             self.assertIn(f"Next: gongyu ledger matrix --home {quoted}\n", text)
+
+    def test_open_fold_hint_survives_legacy_stream_encoding(self):
+        home = self.root / "home \u6d4b\u8bd5"
+        home.mkdir()
+        now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
+        with patch("gongyu.ledger.now", return_value=now), patch("gongyu.ui.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            self.output("ledger", "decide", "--home", home, "--action", "approve-grant", "--actor", "owner",
+                        "--reason", "fixture", "--target", "example category: /work/repo", "--expires-at",
+                        (now + timedelta(days=8)).isoformat(), "--json")
+
+            def render(encoding):
+                buffer = io.BytesIO()
+                with io.TextIOWrapper(buffer, encoding=encoding, errors="strict", newline="\r\n") as stream:
+                    stream.isatty = lambda: True
+                    with redirect_stdout(stream), redirect_stderr(io.StringIO()):
+                        self.assertEqual(main(["ledger", "open", "--home", str(home), "--color=never"]), 0)
+                    stream.flush()
+                    return buffer.getvalue().decode(encoding)
+
+            fallback = render("cp1252")
+            header = next(line for line in fallback.splitlines() if "Standing" in line)
+            self.assertIn("Standing (>7d, 1 folded; rerun with -v and the same --home):", header)
+            self.assertNotIn("show all:", header)
+            self.assertNotIn(r"\u6d4b\u8bd5", header)
+            self.assertEqual(fallback.count("Next:"), 1)
+
+            preserved = render("cp936")
+            expected = guidance.follow(SimpleNamespace(home=str(home)), "ledger open -v")
+            self.assertIn(f"show all: {expected}", preserved)
+            command = preserved.split("show all: ", 1)[1].split("):", 1)[0]
+            argv = shlex.split(command)
+            self.assertEqual(argv[argv.index("--home") + 1], str(home))
+
+    def test_open_uses_one_clock_and_unfolds_at_seven_days(self):
+        now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
+        with patch("gongyu.ledger.now", return_value=now) as ledger_clock, patch("gongyu.ui.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            self.call("ledger", "assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
+                      "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
+            decision_id = self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason",
+                                    "fixture", "--target", "example category: /work/repo", "--expires-at",
+                                    (now + timedelta(days=8)).isoformat())["decision_id"]
+            flags = ("ledger", "open", "--home", self.home, "--color=never")
+            clock.now.reset_mock()
+            folded = self.output(*flags)
+            self.assertEqual(clock.now.call_count, 1)
+            self.assertIn("Standing (>7d, 1 folded", folded)
+            self.assertNotIn(f"  #{decision_id} ", folded)
+
+            later = now + timedelta(days=1)
+            clock.now.return_value = later
+            ledger_clock.return_value = later
+            clock.now.reset_mock()
+            expanded = self.output(*flags)
+            self.assertEqual(clock.now.call_count, 1)
+            self.assertIn(f"  #{decision_id} ", expanded)
+            self.assertIn("Target: example category: /work/repo", expanded)
+            self.assertNotIn("Standing", expanded)
+
+    def test_open_sorts_same_minute_expiries_and_numeric_ids(self):
+        now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
+
+        def row(decision_id, expiry, target):
+            return {"decision_id": decision_id, "action": "approve-grant", "actor": "owner",
+                    "expires_at": expiry.isoformat(), "target": target, "role": None, "attempt_id": None}
+
+        tied = now + timedelta(minutes=30)
+        rows = [
+            row(20, now + timedelta(hours=1, seconds=50), "later seconds"),
+            row(21, now + timedelta(hours=1, seconds=40), "earlier seconds"),
+            row(10, tied, "ID ten"),
+            row(9, tied, "ID nine"),
+        ]
+        stream = io.StringIO()
+        with patch("gongyu.ui.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            ui.open_work(ui.Display(stream, "never"), SimpleNamespace(verbose=False, home=None),
+                         {"assignments": [], "decisions": rows})
+        lines = stream.getvalue().splitlines()
+        rendered_ids = [int(re.match(r"  #(\d+) ", line)[1]) for line in lines if line.startswith("  #")]
+        self.assertEqual(rendered_ids, [9, 10, 21, 20])
+
+    def test_open_folded_bucket_label_edges(self):
+        now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
+
+        def row(decision_id, target):
+            return {"decision_id": decision_id, "action": "approve-grant", "actor": "owner",
+                    "expires_at": (now + timedelta(days=8)).isoformat(), "target": target,
+                    "role": None, "attempt_id": None}
+
+        prefix_48 = "a" * 48
+        prefix_49 = "b" * 49
+        rows = [
+            row(1, prefix_48 + ": target"),
+            row(2, prefix_49 + ": target"),
+            row(3, "   : target"),
+            row(4, "alpha: beta: gamma"),
+            row(5, "bad\x1b[31m\n\t: target"),
+        ]
+        stream = io.StringIO()
+        with patch("gongyu.ui.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            ui.open_work(ui.Display(stream, "never"), SimpleNamespace(verbose=False, home=None),
+                         {"assignments": [], "decisions": rows})
+        text = stream.getvalue()
+        self.assertIn("Standing (>7d, 5 folded", text)
+        self.assertIn(f"    {prefix_48} (1) | expires in 8d", text)
+        self.assertNotIn(prefix_49, text)
+        self.assertIn("    unprefixed (2) | expires in 8d", text)
+        self.assertIn("    alpha (1) | expires in 8d", text)
+        self.assertIn(r"    bad\x1b[31m\n\t (1) | expires in 8d", text)
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("beta: gamma", text)
+
+    @has_rich
+    def test_open_folded_label_is_literal_and_header_is_dim(self):
+        now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
+        row = {"decision_id": 1, "action": "approve-grant", "actor": "owner",
+               "expires_at": (now + timedelta(days=8)).isoformat(),
+               "target": "[bold red]markup[/bold red]: exact", "role": None, "attempt_id": None}
+        stream = Terminal()
+        with patch.dict(os.environ, COLUMNS="40"), patch("gongyu.ui.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            ui.open_work(ui.Display(stream, "always"), SimpleNamespace(verbose=False, home=None),
+                         {"assignments": [], "decisions": [row]})
+        raw = stream.getvalue()
+        text = SGR.sub("", raw)
+        self.assertIn("[bold red]markup[/bold red] (1) | expires in 8d", text)
+        header = next(line for line in raw.splitlines() if "Standing" in line)
+        self.assertIn("\x1b[2m", header)
+        self.assertNotIn("\x1b[31m", raw)
+
+    def test_open_distant_agent_and_pool_cooldowns_stay_visible(self):
+        now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
+        with patch("gongyu.ledger.now", return_value=now), patch("gongyu.ui.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            self.call("ledger", "assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
+                      "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
+            self.call("ledger", "assess", "--attempt-id", "attempt", "--outcome", "pass")
+            agent = self.call("ledger", "decide", "--action", "cooldown", "--scope", "agent", "--harness", "codex",
+                              "--model", "example", "--route", "default", "--effort", "default", "--reason", "fixture",
+                              "--expires-at", (now + timedelta(days=20)).isoformat())["decision_id"]
+            pool = self.call("ledger", "decide", "--action", "cooldown", "--scope", "pool", "--harness", "codex",
+                             "--route", "default", "--reason", "fixture",
+                             "--expires-at", (now + timedelta(days=40)).isoformat())["decision_id"]
+            text = self.output("ledger", "open", "--home", self.home, "--color=never")
+            self.assertIn("Active Cooldowns (2)", text)
+            self.assertNotIn("Active Grants", text)
+            self.assertNotIn("Unassessed Assignments", text)
+            self.assertNotIn("Standing", text)
+            self.assertEqual(text.count(f"  #{agent} "), 1)
+            self.assertEqual(text.count(f"  #{pool} "), 1)
+            self.assertIn("    Agent: codex / default / example / default", text)
+            self.assertIn("    Pool: codex / default", text)
+            self.assertLess(text.index(f"  #{agent} "), text.index(f"  #{pool} "))
+
+    def test_open_revoke_one_of_two_folded_grants(self):
+        now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
+        with patch("gongyu.ledger.now", return_value=now), patch("gongyu.ui.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            ids = []
+            for name, days in (("first", 8), ("second", 9)):
+                ids.append(self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason",
+                                     "fixture", "--target", f"example category: /work/{name}", "--expires-at",
+                                     (now + timedelta(days=days)).isoformat())["decision_id"])
+            flags = ("ledger", "open", "--home", self.home, "--color=never")
+            self.assertIn("Standing (>7d, 2 folded", self.output(*flags))
+            self.call("ledger", "decide", "--action", "revoke", "--decision-id", ids[0], "--reason", "done")
+            inactive = self.call("ledger", "decide", "--action", "revoke", "--decision-id", ids[0], "--reason",
+                                 "done", code=1)
+            self.assertIn("gongyu ledger open -v", inactive["error"]["hint"])
+
+            default = self.output(*flags)
+            self.assertIn("Standing (>7d, 1 folded", default)
+            self.assertNotIn("  #", default)
+            verbose = self.output(*flags, "-v")
+            self.assertNotIn(f"  #{ids[0]} ", verbose)
+            self.assertEqual(verbose.count(f"  #{ids[1]} "), 1)
+            self.assertIn("Target: example category: /work/second", verbose)
+            self.assertNotIn("/work/first", verbose)
+            report = self.call("ledger", "open")
+            self.assertEqual([row["decision_id"] for row in report["decisions"]], [ids[1]])
+            self.assertEqual([row["target"] for row in report["decisions"]], ["example category: /work/second"])
 
     def test_json_next_and_hint_match_human_guidance(self):
         def compare(command, *options, code=0):

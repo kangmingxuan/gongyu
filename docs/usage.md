@@ -209,7 +209,7 @@ Match an existing binding exactly. The CLI trims and lowercases harness, route, 
 
 For a binding cooldown, select an attempt or supply the binding tuple. For `--scope agent`, supply the full agent tuple. For `--scope pool`, supply the route. A pool on route `default` also requires the harness. A named pool matches all harnesses on that route, including agents created later. Use `gongyu ledger open` to check active cooldowns and `gongyu ledger matrix` to see affected bindings.
 
-For a cooldown or grant, specify one future ISO 8601 time with `--expires-at` (UTC by default) or a positive whole duration with `--expires-in` (for example, `30m`, `2h`, or `1d`). Grants with more than 7 days remaining fold by category in `gongyu ledger open`. Use `gongyu ledger open -v` to list every grant. Use a `<category>: <exact-target>` target for grants longer than 7 days.
+For a cooldown or grant, specify one future ISO 8601 time with `--expires-at` (UTC by default) or a positive whole duration with `--expires-in` (for example, `30m`, `2h`, or `1d`). Grants with more than 7 days remaining fold by category in `gongyu ledger open`. Use `gongyu ledger open -v` to list every active grant. Prefer a `<category>: <exact-target>` target for grants longer than 7 days.
 
 ```sh
 # Temporary cooldown for a rate limit

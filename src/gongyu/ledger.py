@@ -696,7 +696,7 @@ def decide(db, args, at):
             WHERE d.event_id=:id AND {ACTIVE_DECISIONS}""", {"id": args.decision_id, "at": at}).fetchone()
         if not original:
             raise LedgerError("inactive_decision", f"Decision {args.decision_id} is not an active grant or cooldown.",
-                              f"Run {follow(args, 'ledger open')}.")
+                              f"Run {follow(args, 'ledger open -v')}.")
         target["revokes"] = args.decision_id
     elif args.scope == "pool":
         target.update(pool_route=args.route, pool_harness=args.harness)

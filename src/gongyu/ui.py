@@ -516,7 +516,13 @@ def open_work(view, args, report):
             show_decision(row)
         if folded:
             command = follow(args, "ledger open -v")
-            view.line(f"  Standing (>7d, {len(folded)} folded; show all: {command}):", "dim")
+            encoded = printable(command)
+            try:
+                encoded.encode(getattr(view.stream, "encoding", None) or "utf-8")
+            except UnicodeEncodeError:
+                encoded = ""
+            detail = f"show all: {command}" if encoded == command else "rerun with -v and the same --home"
+            view.line(f"  Standing (>7d, {len(folded)} folded; {detail}):", "dim")
             buckets = {}
             for row, expiry in folded:
                 head, separator, _ = printable(row["target"]).partition(": ")

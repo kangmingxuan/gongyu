@@ -3,4 +3,4 @@
 import sys
 
 sys.dont_write_bytecode = True
-__version__ = "0.17.0"
+__version__ = "0.18.0"

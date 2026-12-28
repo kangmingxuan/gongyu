@@ -25,7 +25,7 @@
 
 Gongyu installs a Tech Lead role, the `dispatch-brief` and `capability-probe` skills, and local routing records. It supports Claude Code, Codex CLI, GitHub Copilot CLI, Antigravity, and Kimi (worker only). It installs roles for selected lead-capable harnesses. It does not change your global instruction files.
 
-You launch the Tech Lead in one of those tools. The Tech Lead plans the work and hands scoped tasks to workers. For changes that meet the review criteria, a reviewer from a different model family than the last substantive editor checks the result. You approve risky actions such as pushes, pull requests, and releases.
+You launch the Tech Lead in one of those tools. The Tech Lead plans the work and hands scoped tasks to workers. For changes that meet the review criteria, a reviewer from a different model family than the last substantive editor checks the result. You approve deliveries such as merges, releases, and changes to live systems. Task-branch pushes and PRs in your own repositories are in-scope work.
 
 Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch. With Herdr, the Tech Lead checks `hc --skill` and `herdr-app --skill` on demand under Gongyu's safety rules.
 
@@ -102,7 +102,7 @@ flowchart LR
     R -->|"Result file + hc send callback"| TL
     TL --> V["Read back results<br/>and verify scope"]
     V --> A["gongyu ledger assess"]
-    TL -->|"Before a gated action"| G["Human approval of the exact<br/>push, PR creation or merge, or release"]
+    TL -->|"Before a gated action"| G["Owner approval of the delivery<br/>and its binding"]
 ```
 
 ---

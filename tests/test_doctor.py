@@ -160,7 +160,7 @@ class DoctorTests(HostCase):
         commands = {"claude": ('claude --agent tech-lead --disallowedTools Agent --model "example"', ' --effort "high"'),
                     "agy": ('agy --agent tech-lead --model "example"', ' --effort "high"'),
                     "copilot": ('copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage'
-                                ' --model "example"', ' --reasoning-effort "high"'),
+                                " '--deny-tool=shell(hc exec:*)' '--deny-tool=shell(hc send --force:*)' --model \"example\"", ' --reasoning-effort "high"'),
                     "codex": ('codex --no-daemon -p tech-lead -m "example"', ' -c model_reasoning_effort="high"')}
         self.put(".agents/local/tech-lead.md", OVERLAY)
         for harness, (command, suffix) in commands.items():
@@ -206,7 +206,7 @@ class DoctorTests(HostCase):
                 launch = self.call("doctor", *flags, "--strict")["primary_launch_command"]
                 command = ('codex --no-daemon -p tech-lead -m "example"' if harness == "codex"
                            else 'copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage'
-                                ' --model "example"')
+                                " '--deny-tool=shell(hc exec:*)' '--deny-tool=shell(hc send --force:*)' --model \"example\"")
                 literal = "'" + str(custom).replace("'", "''") + "'"
                 prefix = f"$env:{harness.upper()}_HOME={literal}; " if os.name == "nt" else (
                     f"{harness.upper()}_HOME={shlex.quote(str(custom))} ")
@@ -226,7 +226,7 @@ class DoctorTests(HostCase):
             "codex": ("$env:CODEX_HOME='D:\\Home\\Owner''s config'; codex --no-daemon -p tech-lead -m \"example\"",
                       ' -c model_reasoning_effort="high"'),
             "copilot": ("$env:COPILOT_HOME='D:\\Home\\Owner''s config'; copilot --agent tech-lead "
-                        '--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --model "example"',
+                        "--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage '--deny-tool=shell(hc exec:*)' '--deny-tool=shell(hc send --force:*)' --model \"example\"",
                         ' --reasoning-effort "high"'),
         }
         for harness, (command, suffix) in commands.items():

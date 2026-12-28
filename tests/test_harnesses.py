@@ -17,8 +17,8 @@ COPILOT_AGENT_EXCLUSION = "--excluded-tools=task,run_dynamic_workflow,dynamic_wo
 
 
 class HarnessRegistryTests(unittest.TestCase):
-    def test_worker_templates_match_pre_deduplication_bytes(self):
-        # Strip the new guardrails to compare with the pre-deduplication capture.
+    def test_worker_templates_match_render_fixture(self):
+        # Strip shared guardrails to compare the rendered template fixture.
         def historical(data):
             for line in (b"- Never read, print, or write credentials.\n",
                          b"- Never change active configuration (settings, permissions, hooks, trust, rules, loaded instruction files such as `AGENTS.md` and `CLAUDE.md`, and repository or service security settings that a harness or service loads now; repository source files remain ordinary task work).\n",
@@ -47,7 +47,7 @@ class HarnessRegistryTests(unittest.TestCase):
         self.assertEqual(harnesses.LEAD_HARNESSES, HARNESSES[:-1])
 
     def test_verified_worker_guards(self):
-        commands = ("hc run", "hc exec", "hc kill", "hc rm", "hc send --force")
+        commands = ("hc exec", "hc send --force")
         expected = {
             "claude": (("--disallowedTools", "Agent", *(f"Bash({cmd} *)" for cmd in commands)), True, True),
             "agy": ((), False, False),
@@ -65,11 +65,11 @@ class HarnessRegistryTests(unittest.TestCase):
     def test_copilot_excludes_agent_launchers_before_model_selection(self):
         copilot = harnesses.REGISTRY["copilot"]
         model_index = copilot.lead.argv.index("--model")
-        self.assertEqual(copilot.lead.argv[model_index - 1], COPILOT_AGENT_EXCLUSION)
+        self.assertEqual(copilot.lead.argv[model_index - 3:model_index], copilot.worker_guard_argv)
         self.assertEqual(copilot.worker_guard_argv[0], COPILOT_AGENT_EXCLUSION)
 
     def test_worker_template_guard_parity(self):
-        lifecycle_ban = "Never run `hc run`, `hc exec`, `hc kill`, `hc rm`, or `hc send --force`."
+        lifecycle_ban = "Workers may use `hc run` to start helper programs, such as test runners and servers, as child terminals. Workers do not start agent templates. Workers do not use `--on`, `--parent`, `--no-parent`, or `--outlive-parent`. Workers use `hc kill` and `hc rm` only on their own helper terminals. Never use `hc exec` or `hc send --force`."
         config_ban = "Never change active configuration (settings, permissions, hooks, trust, rules, loaded instruction files such as `AGENTS.md` and `CLAUDE.md`, and repository or service security settings that a harness or service loads now; repository source files remain ordinary task work)."
         for name in harnesses.REGISTRY:
             with self.subTest(harness=name):

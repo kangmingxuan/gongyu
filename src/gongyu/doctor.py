@@ -139,6 +139,8 @@ def launch_command(binding, homes):
         prefix = (f"$env:{variable}={powershell_literal(value)}; " if os.name == "nt"
                   else f"{variable}={shlex.quote(value)} ")
     model_index = len(harnesses.REGISTRY[harness].lead.argv) + 1
+    argv = [(powershell_literal(arg) if os.name == "nt" else shlex.quote(arg))
+            if arg.startswith("--deny-tool=") else arg for arg in argv]
     argv[model_index] = quote(model)
     if effort != "default":
         setting, equals, value = argv[-1].rpartition("=")

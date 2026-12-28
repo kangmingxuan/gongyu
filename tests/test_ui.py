@@ -620,11 +620,11 @@ assert 'rich' not in sys.modules
     def test_config_show_reports_worker_launch_guards(self):
         output = self.output("config", "show", "--home", self.home, "--color=never", "-v")
         self.assertIn("claude | route default | capabilities - | lead and worker | "
-                      "worker guards: nested delegation launch, hc lifecycle launch", output)
+                      "worker guards: nested delegation launch, hc exec and force-send launch", output)
         self.assertIn("copilot | route default | capabilities - | lead and worker | "
-                      "worker guards: nested delegation launch, hc lifecycle launch", output)
+                      "worker guards: nested delegation launch, hc exec and force-send launch", output)
         self.assertIn("kimi | route default | capabilities - | worker only | "
-                      "worker guards: nested delegation prompt, hc lifecycle prompt", output)
+                      "worker guards: nested delegation prompt, hc exec and force-send prompt", output)
 
     def test_selected_probe_results_and_ledger_health(self):
         self.which.side_effect = lambda name: name if name in ("codex", "claude") else None

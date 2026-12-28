@@ -122,6 +122,22 @@ class HerdrTests(HostCase):
                 scalar = "'" + command.replace("'", "''") + "'"
                 self.assertIsNone(herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n"))
 
+    def test_legacy_five_command_guards_remain_accepted(self):
+        commands = ("hc run", "hc exec", "hc kill", "hc rm", "hc send --force")
+        claude = ("--disallowedTools", "Agent", *(f"Bash({cmd} *)" for cmd in commands))
+        copilot = (EXCLUSION, *(f"--deny-tool=shell({cmd}:*)" for cmd in commands))
+        for name, guards in (("claude", claude), ("copilot", copilot)):
+            with self.subTest(name=name):
+                self.assertIsNone(herdr.check_template(template(f"{name} {shlex.join(guards)} --model x")))
+        legacy_copilot = f"copilot {EXCLUSION} --model x --mode interactive {shlex.join(copilot[1:])}"
+        self.assertIsNone(herdr.check_template(template(legacy_copilot)))
+
+    def test_short_option_ends_claude_disallowed_tools(self):
+        for split in ("-m x", "-p", "--model x"):
+            with self.subTest(split=split):
+                command = f'claude --disallowedTools Agent {split} "Bash(hc exec *)" "Bash(hc send --force *)"'
+                self.assertIsNotNone(herdr.check_template(template(command)))
+
     def test_canonical_check_does_not_infer_other_option_arities(self):
         # Exact guard tokens can double as option values. Doctor cannot prove how a CLI binds them.
         for command in (f"copilot -i {COPILOT_GUARDS}", f"copilot {EXCLUSION} --model x -n {shlex.join(DENIES)}",
@@ -147,7 +163,7 @@ class HerdrTests(HostCase):
             (f"copilot --model first {COPILOT_GUARDS}", "before --model"),
             (f"copilot --model=first {COPILOT_GUARDS}", "before --model"),
             (f"copilot --prompt --model {COPILOT_GUARDS}", "before --model"),
-            ("copilot " + COPILOT_GUARDS.replace("hc run:*", "hc run *"), "shell(hc run:*)"),
+            ("copilot " + COPILOT_GUARDS.replace("hc exec:*", "hc exec *"), "shell(hc exec:*)"),
         ):
             with self.subTest(command=command):
                 with self.assertRaises(ValueError) as caught:

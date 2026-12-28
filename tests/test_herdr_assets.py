@@ -58,7 +58,7 @@ class HerdrAssetTests(HostCase):
             "claude": ["--agent", "tech-lead", "--disallowedTools", "Agent", "--model"],
             "agy": ["--agent", "tech-lead", "--model"],
             "codex": ["--no-daemon", "-p", "tech-lead", "-m"],
-            "copilot": ["--agent", "tech-lead", exclusion, "--model"],
+            "copilot": ["--agent", "tech-lead", exclusion, *denies, "--model"],
         }
         model = "vendor/example:preview build"
         for key, (base, flags, tail) in workers.items():
@@ -69,6 +69,37 @@ class HerdrAssetTests(HostCase):
                         self.assertEqual(harnesses.lead_argv(key, model, effort), [key, *leads[key], model, *expected])
         with self.assertRaisesRegex(ValueError, "worker-only"):
             harnesses.lead_argv("kimi", model, "default")
+
+    def test_legacy_owned_guards_and_lead_need_apply_not_error(self):
+        from dataclasses import replace
+
+        self.enterContext(patch.dict(os.environ, COPILOT_HOME=str(self.home / ".copilot")))
+        old_commands = ("hc run", "hc exec", "hc kill", "hc rm", "hc send --force")
+        registry = harnesses.REGISTRY.copy()
+        for name in ("claude", "copilot"):
+            descriptor = registry[name]
+            if name == "claude":
+                guards = ("--disallowedTools", "Agent", *(f"Bash({cmd} *)" for cmd in old_commands))
+                registry[name] = replace(descriptor, worker_guard_argv=guards)
+            else:
+                guards = (harnesses.COPILOT_AGENT_EXCLUSION,
+                          *(f"--deny-tool=shell({cmd}:*)" for cmd in old_commands))
+                lead = replace(descriptor.lead, argv=("--agent", "tech-lead", guards[0], "--model"))
+                registry[name] = replace(descriptor, worker_guard_argv=guards, lead=lead)
+        with patch.object(harnesses, "REGISTRY", registry):
+            self.call("apply", "--runtime", "herdr", *self.flags)
+            self.set_lead("copilot")
+            self.worker("add", "claude")
+            self.worker("add", "copilot")
+            self.call("apply", *self.flags)
+        report = self.call("doctor", *self.flags)
+        self.assertEqual(report["summary"]["state"], "needs-apply")
+        self.assertEqual(report["herdr"]["issues"], [])
+        self.assertEqual(report["herdr"]["warnings"], [])
+        self.assertTrue(any(item["group"] == "herdr-programs" and item["status"] == "update"
+                            for item in report["actions"]))
+        self.call("apply", *self.flags)
+        self.call("doctor", "--strict", *self.flags)
 
     def test_worker_list_and_captured_permission_modes(self):
         self.assertEqual(self.call("config", "show")["workers"], [])

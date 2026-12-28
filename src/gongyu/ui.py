@@ -863,7 +863,7 @@ def harness_rows(view, rows, *, compact=False):
             view.line(f"{row['harness']} | route {row['default_route']} | capabilities {capabilities}")
             continue
         view.line(f"{row['harness']} | route {row['default_route']} | capabilities {capabilities} | "
-                  f"{role} | worker guards: nested delegation {nested}, hc lifecycle {lifecycle}")
+                  f"{role} | worker guards: nested delegation {nested}, hc exec and force-send {lifecycle}")
         modes = row["worker_permission_modes"]
         if modes:
             view.line("  Worker permission modes: " + ", ".join(modes))

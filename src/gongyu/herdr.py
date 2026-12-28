@@ -192,8 +192,17 @@ def check_worker_guards(harness, args, command):
     """Recognize starter tokens without interpreting unrelated harness options."""
     required = harness.worker_guard_argv
     if harness.key == "claude":
-        if any(args[i:i + len(required)] == required for i in range(len(args))):
-            return
+        for i, arg in enumerate(args):
+            if arg != required[0]:
+                continue
+            sequence = []
+            for item in args[i + 1:]:
+                if item.startswith("--"):
+                    break
+                sequence.append(item)
+            sequence_iter = iter(sequence)
+            if all(any(item == wanted for item in sequence_iter) for wanted in required[1:]):
+                return
         flags = (required[0], "--disallowed-tools")
         items = required[1:]
     elif harness.key == "copilot":

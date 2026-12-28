@@ -65,7 +65,7 @@ cltl() { claude --agent tech-lead --disallowedTools Agent --model "<claude-lead-
 atl()  { agy --agent tech-lead --model "<agy-lead-model>" "$@"; }
 
 # Copilot CLI Tech Lead (explicit --model avoids org default drift; omit --reasoning-effort if unset on the approved row)
-ctl()  { copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --model "<copilot-lead-model>" --reasoning-effort "<effort>" "$@"; }
+ctl()  { copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --deny-tool="shell(hc exec:*)" --deny-tool="shell(hc send --force:*)" --model "<copilot-lead-model>" --reasoning-effort "<effort>" "$@"; }
 
 # Codex CLI Tech Lead (Profile V2 reads <effective Codex home>/tech-lead.config.toml; omit -c model_reasoning_effort if unset on the approved row)
 cxtl() { codex --no-daemon -p tech-lead -m "<codex-primary-model>" -c model_reasoning_effort="<effort>" "$@"; }
@@ -77,7 +77,7 @@ cxtl() { codex --no-daemon -p tech-lead -m "<codex-primary-model>" -c model_reas
 # Verify effective harness permission settings per docs/permissions-and-safety.md; match each row's verified effort flag (omit if unset).
 function cltl { claude --agent tech-lead --disallowedTools Agent --model '<claude-lead-model>' @args }
 function atl  { agy --agent tech-lead --model '<agy-lead-model>' @args }
-function ctl  { copilot --agent tech-lead '--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage' --model '<copilot-lead-model>' --reasoning-effort '<effort>' @args }
+function ctl  { copilot --agent tech-lead '--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage' '--deny-tool=shell(hc exec:*)' '--deny-tool=shell(hc send --force:*)' --model '<copilot-lead-model>' --reasoning-effort '<effort>' @args }
 function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c model_reasoning_effort='<effort>' @args }
 ```
 

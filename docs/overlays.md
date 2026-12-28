@@ -30,7 +30,7 @@ Use third-level and deeper headings freely. Doctor ignores headings inside fence
 
 When upgrading an overlay, restate `Delegation override: DISABLED` or narrower delegation bounds as explicit sentences under Herdr Templates & Delegation. For example, write “Ask the owner before approving any worker prompt.” Preserve routing restrictions and exclusions in Dispatch Preferences. Move every dated widening into Owner-Approved Deviations and include the owner decision date and scope.
 
-Apply composes the baseline, the generated precedence rules, and the overlay in that order. The baseline governs. The overlay binds local practice and may narrow the baseline. Only dated and scoped entries under Owner-Approved Deviations may widen it. Hard Deny rules, untrusted-external containment, one-way authority, owner exclusion, owner-only Tier-2 grants, and the cross-family floor always apply.
+Apply composes the baseline, the generated precedence rules, and the overlay in that order. The baseline governs. The overlay binds local practice and may narrow the baseline. Only dated and scoped entries under Owner-Approved Deviations may widen it. Step 1 role limits, the closed delivery list, owner-only delivery authorization, owner exclusion, and the cross-family floor always apply.
 
 Query database values during dispatch. Use `gongyu config show` for routes, applied capabilities, and the Primary Tech Lead. Use `gongyu ledger role list` for roles and `gongyu ledger matrix` for qualification. Use the database value when it disagrees with prose. Report the drift.
 

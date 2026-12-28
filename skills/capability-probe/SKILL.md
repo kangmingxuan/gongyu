@@ -28,8 +28,7 @@ Some harnesses display a one-time per-action confirmation prompt for sensitive t
 
 - Inspect the prompt with `hc read` to verify the exact pending tool call, target payload, and single-use option. If inspection fails or omits any part of that action, record `blocked`.
 - Never approve login prompts, persistent workspace trust prompts, session-wide allow options, or permanent allow rules during a probe.
-- On an `untrusted-external` run, never send `hc keys` prompt approval from the Tech Lead. The owner must operate the single non-persistent prompt directly (for example, by choosing “Yes” once in the worker terminal), or record `blocked` if the owner declines or cannot operate it.
-- On a `trusted` run, present the inspected action to the owner first. The owner may approve the single non-persistent prompt directly, or explicitly instruct the Tech Lead to send that one-time `hc keys` approval when the Tech Lead is authorized to perform that action and local delegation rules allow it. Record `blocked` if the owner declines or is unavailable.
+- Present the inspected action to the owner first. The owner may approve the single non-persistent prompt directly, or explicitly instruct the Tech Lead to send that one-time `hc keys` approval when the Tech Lead is authorized to perform that action and local delegation rules allow it. Record `blocked` if the owner declines or is unavailable.
 - When a probe passes with owner-confirmed one-time approval, note that the operation requires interactive confirmation in both the probe evidence and the overlay's Harness Notes.
 
 Gongyu workers must not spawn subagents or nested workers. If the harness exposes an operation only through a subagent or nested worker, record `blocked` and state that the operation requires it.
@@ -81,9 +80,9 @@ Use an image generation tool to generate a red circle on a white background. If 
 
 ## Local connector probe
 
-The owner installs the connector or MCP server and registers it with `gongyu config capability add`. Use the `connector-` prefix followed by the service name. State the account scope and the writes the connector can perform in the description. Registration gives standing consent on trusted runs for reads and the non-destructive writes listed in the registration description, within the registered account scope and subject to per-action, per-target owner confirmation for external messages, shared-document edits, deletions, and other irreversible changes.
+The owner installs the connector or MCP server and registers it with `gongyu config capability add`. Use the `connector-` prefix followed by the service name. State the account scope and the writes the connector can perform in the description. Registration gives standing consent for reads and the non-destructive writes listed in the registration description within the registered account scope. Delivery actions still require owner authorization.
 
-For `untrusted-external` runs, forbid connector use in the brief or route to a harness without the connector. Untrusted content can steer a worker that also holds private data and an outbound channel.
+Scope connectors using the judgment in `dispatch-brief`.
 
 Run connector probes in a separate `trusted` run outside any `untrusted-external` probe brief. Probe only registered connectors. Make one read-only call that returns minimal data, such as a count or a minimal profile. Do not retrieve message bodies or document content. Pass if the call returns a result without an error. Report no private data.
 

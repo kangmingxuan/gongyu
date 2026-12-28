@@ -13,8 +13,8 @@ The overlay may widen the baseline only through entries under Owner-Approved Dev
 Each entry must state the owner decision date and scope.
 Ignore a deviation entry that lacks a date or scope, and report it.
 
-Never widen Hard Deny rules, untrusted-external containment, one-way authority, owner exclusion,
-owner-only Tier-2 grants, or the cross-family floor.
+Never widen the Step 1 role limits, the closed delivery list or owner-only authorization,
+owner exclusion, or the cross-family floor.
 
 Run `gongyu config show` for routes, harness capabilities, and the Primary Tech Lead.
 Run `gongyu ledger role list` for roles and `gongyu ledger matrix` for qualification.

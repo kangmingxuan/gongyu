@@ -22,7 +22,7 @@ Kimi is worker-only. For Kimi, `--effort` records the expected `[thinking] effor
 
 Under `--runtime herdr`, apply writes the Primary Tech Lead launcher and worker templates. Run `gongyu config worker add` or `gongyu config worker remove` with `--harness`, `--model`, and `--effort` to update the worker list. Read it back with `gongyu config show`. Run `gongyu apply` after changes to the lead or worker list, then verify with `gongyu doctor --strict`. [Herdr launch assets](advanced.md#1-herdr-gui-integration-herdr-app--hc)
 
-For terminal commands, waits, recovery, or window layout, the Tech Lead consults `hc --skill` or `herdr-app --skill` on demand. Gongyu's [safety rules](permissions-and-safety.md) and Tier-1 Hard Denies still apply. No global Herdr skill installation is required.
+For terminal commands, waits, recovery, or window layout, the Tech Lead consults `hc --skill` or `herdr-app --skill` on demand. Gongyu's [safety rules](permissions-and-safety.md) still apply. No global Herdr skill installation is required.
 
 ## 2. Two-Step Smoke Test (~1 Minute, Workspace-Read-Only)
 
@@ -248,13 +248,13 @@ gongyu ledger decide --action retest --actor tech-lead \
   --harness copilot --model "<copilot-model>" --role code-review --effort high \
   --reason "Re-open trial after CLI update"
 
-# Owner exclusion & already-confirmed human Red-Line grant (--actor owner required)
+# Owner exclusion & already-confirmed delivery grant (--actor owner required)
 gongyu ledger decide --action retire --actor owner \
   --harness copilot --model "<copilot-model>" --role implementation --effort high \
   --reason "Owner excluded model from code writes"
 gongyu ledger decide --action approve-grant --actor owner \
-  --target "git push origin feat/retry-fix" \
-  --expires-in 30m --reason "Owner confirmed branch push after review"
+  --target "merge PR 42 within approved scope" \
+  --expires-in 30m --reason "Owner approved PR merge within the plan"
 ```
 
 Use `--evidence-ids` to cite assessment IDs from `gongyu ledger log` in order. Confirm the active decision ID in `gongyu ledger open -v` or `gongyu ledger open --json`. Either actor can end an active cooldown or grant early. Use the same `--home`. Check revocation with `gongyu ledger open -v` or `gongyu ledger open --json` by decision ID because a folded row is not visible in the default view. The ledger preserves the original decision and appends the revocation.
@@ -273,9 +273,9 @@ Run `gongyu config capability list` for the capability vocabulary. Run `gongyu c
 
 Follow the [capability-probe skill](../skills/capability-probe/SKILL.md) before recording or changing tags. View it with `gongyu show capability-probe`. With supported SQLite, `gongyu apply` synchronizes the built-in catalog in an existing valid ledger. The preview and check report the sync as a note. A stale catalog alone does not fail `--check`. `gongyu ledger matrix --refresh` also synchronizes the catalog.
 
-The owner registers an installed connector or MCP server with `gongyu config capability add`. Use the `connector-` prefix followed by the service name. State the account scope and the writes the connector can perform in the description. Registration gives standing consent on trusted runs for reads and the non-destructive writes listed in the registration description, within the registered account scope and subject to per-action, per-target owner confirmation for external messages, shared-document edits, deletions, and other irreversible changes. Probe only registered connectors.
+The owner registers an installed connector or MCP server with `gongyu config capability add`. Use the `connector-` prefix followed by the service name. State the account scope and the writes the connector can perform in the description. Registration gives standing consent for reads and the non-destructive writes listed in the registration description within the registered account scope. Delivery actions still require owner authorization. Probe only registered connectors.
 
-For `untrusted-external` runs, forbid connector use in the brief or route to a harness without the connector. Untrusted content can steer a worker that also holds private data and an outbound channel. See the [Tier 2 rules](permissions-and-safety.md#2-two-tier-red-lines--session-scope).
+Scope connectors with the task. When a task combines outside content, private data, and outward action, split it or state the combination in the plan for owner approval. See the [lifecycle](permissions-and-safety.md#lifecycle).
 
 ```sh
 gongyu ledger role add accessibility-audit --definition "Inspect accessibility" --verification "Check against the acceptance criteria"

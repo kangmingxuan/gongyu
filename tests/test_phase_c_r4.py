@@ -188,6 +188,89 @@ class PhaseCFixTests(HostCase):
             self.assertIn(path, lines)
             self.assertTrue(all(len(line) <= 80 for line in lines if line != path), lines)
 
+    def test_only_paths_that_can_split_are_isolated(self):
+        from gongyu.ui import Display
+        for path, isolated in (('/tmp/short', False), ('/tmp/has spaces', True),
+                               ('/tmp/' + 'x' * 80, True), ('/tmp/' + '\u4e2d' * 38, True)):
+            for mode in ('never', 'always'):
+                with self.subTest(path=path, mode=mode), patch.dict(
+                        os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
+                    stream = Terminal()
+                    view = Display(stream, mode)
+                    view.paths.add(path)
+                    view.line('Message ' + 'word ' * 16 + path + ' more text', continuation='  ')
+                    lines = SGR.sub('', stream.getvalue()).splitlines()
+                    self.assertEqual(path in lines, isolated, lines)
+                    self.assertEqual(sum(path in line for line in lines), 1, lines)
+
+    @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
+    def test_panel_keeps_spaced_or_overwide_grid_path_intact(self):
+        from gongyu.ui import Display
+        for path in ('/tmp/has spaces', '/tmp/' + 'x' * 70, '/tmp/' + '\u4e2d' * 28):
+            with self.subTest(path=path), patch.dict(
+                    os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
+                stream = Terminal()
+                view = Display(stream, 'always')
+                view.paths.add(path)
+                view.panel('Status', [view.table([], [('Routing history', 'valid ' + path + ' word ' * 12)])], '')
+                lines = SGR.sub('', stream.getvalue()).splitlines()
+                self.assertNotIn('╭', lines[0])
+                self.assertEqual(sum(path in line for line in lines), 1, lines)
+
+    def test_continuation_indent_keeps_boundary_width_paths_intact(self):
+        from gongyu.ui import Display, cell_width
+        for size in (79, 80):
+            path = '/tmp/' + 'x' * (size - 5)
+            for value, continuation in (('Label ' + path, '  '), ('    Label ' + path, None)):
+                with self.subTest(size=size, continuation=continuation), patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
+                    stream = Terminal()
+                    view = Display(stream, 'never')
+                    view.paths.add(path)
+                    view.line(value, continuation=continuation)
+                    lines = stream.getvalue().splitlines()
+                    self.assertIn(path, lines)
+                    self.assertTrue(all(cell_width(line) <= 80 for line in lines), lines)
+
+    def test_quoted_boundary_path_in_continuation(self):
+        from gongyu.ui import Display
+        path = '/tmp/' + 'x' * 74
+        token = "'" + path + "'"
+        with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
+            stream = Terminal()
+            view = Display(stream, 'never')
+            view.paths.add(path)
+            view.line('Label ' + token, continuation='  ')
+        self.assertIn(token, stream.getvalue().splitlines())
+
+    @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
+    def test_panel_protects_quoted_boundary_paths(self):
+        from gongyu.ui import Display
+        for grid in (False, True):
+            path = '/tmp/' + 'x' * ((57 if grid else 76) - 5)
+            for prefix, suffix in (("'", "'"), ('"', '"'), ('[', ']'), ('(', ')'), ('=', ':')):
+                token = prefix + path + suffix
+                with self.subTest(grid=grid, token=token), patch.dict(
+                        os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
+                    stream = Terminal()
+                    view = Display(stream, 'always')
+                    view.paths.add(path)
+                    block = view.table([], [('Routing history  ', 'valid ' + token)]) if grid else view.text('Message ' + token)
+                    view.panel('Status', [block], '')
+                    lines = SGR.sub('', stream.getvalue()).splitlines()
+                    self.assertNotIn('╭', lines[0])
+                    self.assertEqual(sum(token in line for line in lines), 1, lines)
+
+    @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
+    def test_panel_does_not_protect_prefix_of_unrelated_token(self):
+        from gongyu.ui import Display
+        path = '/tmp/' + 'x' * 65
+        with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
+            stream = Terminal()
+            view = Display(stream, 'always')
+            view.paths.add(path)
+            view.panel('Status', [view.text('Message ' + path + '-unrelated')], '')
+        self.assertIn('╭', SGR.sub('', stream.getvalue()).splitlines()[0])
+
     def test_protected_path_does_not_split_a_longer_token(self):
         from gongyu.ui import Display
         stream = Terminal()

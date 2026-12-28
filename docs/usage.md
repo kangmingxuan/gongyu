@@ -253,8 +253,8 @@ gongyu ledger decide --action retire --actor owner \
   --harness copilot --model "<copilot-model>" --role implementation --effort high \
   --reason "Owner excluded model from code writes"
 gongyu ledger decide --action approve-grant --actor owner \
-  --target "merge PR 42 within approved scope" \
-  --expires-in 30m --reason "Owner approved PR merge within the plan"
+  --target "merge OWNER/REPO#NN" \
+  --expires-in 30m --reason "Owner approved scope and conditions in <run-dir>/plan.md"
 ```
 
 Use `--evidence-ids` to cite assessment IDs from `gongyu ledger log` in order. Confirm the active decision ID in `gongyu ledger open -v` or `gongyu ledger open --json`. Either actor can end an active cooldown or grant early. Use the same `--home`. Check revocation with `gongyu ledger open -v` or `gongyu ledger open --json` by decision ID because a folded row is not visible in the default view. The ledger preserves the original decision and appends the revocation.

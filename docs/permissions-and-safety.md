@@ -134,7 +134,7 @@ Verify the active sandbox and approval policy separately. For human review, set 
 
 ### GitHub Copilot CLI
 
-If the shared settings file is missing, the minimal JSON object is `{}`. Verify the effective human-prompt permission mode at launch. For both Tech Lead and worker launches, pass the exclusion and the two denies before `--model`:
+If the shared settings file is missing, the minimal JSON object is `{}`. Verify the effective human-prompt permission mode at launch. For Tech Lead launches, pass the exclusion and the two denies before `--model`. Worker launches pass the exclusion before `--model` and the two denies as separate `--deny-tool=...` arguments:
 
 ```sh
 copilot --agent tech-lead \

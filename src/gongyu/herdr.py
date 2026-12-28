@@ -197,7 +197,7 @@ def check_worker_guards(harness, args, command):
                 continue
             sequence = []
             for item in args[i + 1:]:
-                if item.startswith("--"):
+                if item.startswith("-"):
                     break
                 sequence.append(item)
             sequence_iter = iter(sequence)

@@ -129,6 +129,14 @@ class HerdrTests(HostCase):
         for name, guards in (("claude", claude), ("copilot", copilot)):
             with self.subTest(name=name):
                 self.assertIsNone(herdr.check_template(template(f"{name} {shlex.join(guards)} --model x")))
+        legacy_copilot = f"copilot {EXCLUSION} --model x --mode interactive {shlex.join(copilot[1:])}"
+        self.assertIsNone(herdr.check_template(template(legacy_copilot)))
+
+    def test_short_option_ends_claude_disallowed_tools(self):
+        for split in ("-m x", "-p", "--model x"):
+            with self.subTest(split=split):
+                command = f'claude --disallowedTools Agent {split} "Bash(hc exec *)" "Bash(hc send --force *)"'
+                self.assertIsNotNone(herdr.check_template(template(command)))
 
     def test_canonical_check_does_not_infer_other_option_arities(self):
         # Exact guard tokens can double as option values. Doctor cannot prove how a CLI binds them.

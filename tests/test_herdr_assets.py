@@ -232,6 +232,17 @@ class HerdrAssetTests(HostCase):
                                      if a["group"] in ("herdr-programs", "scope")))
                 self.assertEqual((self.programs.read_bytes(), self.receipt.read_bytes()), before)
 
+    def test_registered_worker_permits_pruning_after_last_agent_removal(self):
+        self.install(worker=True)
+        self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")
+        self.call("ledger", "remove-agent", "--harness", "codex", "--route", "default", "--model", "example",
+                  "--effort", "default", "--actor", "owner", "--reason", "retire lead")
+        report = self.call("apply", *self.flags)
+        self.assertEqual([a["status"] for a in report["actions"] if a["group"] == "herdr-programs"], ["update"])
+        self.assertNotIn("codex-tech-lead", json.loads(self.programs.read_bytes())["programs"])
+        self.assertNotIn("program_digests", parse_record(self.receipt.read_bytes())["herdr_assets"])
+        self.call("doctor", *self.flags)
+
     def test_unavailable_ledger_still_checks_owned_launchers_and_program_entries(self):
         self.install(lead="agy")
         receipt = self.receipt.read_bytes()

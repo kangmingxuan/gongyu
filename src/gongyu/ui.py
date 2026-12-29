@@ -881,7 +881,7 @@ def agent_card(view, card):
         view.line("Expected launcher: " + card["launcher_key"])
     worker = card["worker"]
     if worker:
-        view.line("Worker (shared across routes) | permission mode: " + (worker["permission_mode"] or "default"))
+        view.line("Worker (shared across routes) | permission mode: " + (worker["permission_mode"] or "—"))
         view.line("Expected template: " + worker["template_name"])
     else:
         view.line("Worker: not registered")

@@ -1130,7 +1130,8 @@ def workers(db, *, ownership=None):
     else:
         rows = [dict(row) for row in db.execute("SELECT harness, model, effort, permission_mode FROM workers "
                                                 "ORDER BY harness, model, effort")]
-    if (launchers or (templates and not rows)) and (db is None or not db.execute(
+    # A registered worker is evidence that the ledger was not lost.
+    if (launchers or templates) and not rows and (db is None or not db.execute(
             "SELECT 1 FROM agents UNION ALL SELECT 1 FROM events UNION ALL SELECT 1 FROM acceptances LIMIT 1"
     ).fetchone()):
         raise LedgerError("invalid_ledger", "The receipt records Herdr assets but the ledger has no recorded history. "

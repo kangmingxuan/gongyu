@@ -178,6 +178,100 @@ class HerdrAssetTests(HostCase):
             self.assertEqual({path: path.read_bytes() for path in before}, before)
             self.assertFalse(self.template.exists())
 
+    def test_batch_launchers_conflict_adoption_and_pruning(self):
+        self.call("apply", "--runtime", "herdr", *self.flags)
+        self.set_lead("agy")
+        self.set_lead("codex")
+        data = {"programs": {"codex-tech-lead": {"run": ["custom"]}, "owner": {"run": ["keep"]}}}
+        self.put(self.programs, json.dumps(data))
+        paths = (self.programs, self.receipt, self.database)
+        before = [p.read_bytes() for p in paths]
+        report = self.call("apply", *self.flags, code=1)
+        self.assertEqual([p.read_bytes() for p in paths], before)
+        self.assertEqual([a["status"] for a in report["actions"] if a["group"] == "scope"], ["ok"])
+        data["programs"]["codex-tech-lead"] = herdr.lead_program("codex", "example", "default")
+        self.put(self.programs, json.dumps(data))
+        report = self.call("apply", *self.flags)
+        self.assertEqual([a["status"] for a in report["actions"] if a["group"] == "herdr-programs"], ["update"])
+        data["programs"]["antigravity-tech-lead"] = herdr.lead_program("agy", "example", "default")
+        self.assertEqual(json.loads(self.programs.read_bytes()), data)
+        self.assertEqual(len(parse_record(self.receipt.read_bytes())["herdr_assets"]["program_digests"]), 2)
+        self.worker("add")
+        for harness in ("codex", "agy"):
+            self.call("config", "lead", "remove", "--harness", harness, "--actor", "owner")
+            report = self.call("apply", *self.flags)
+            self.assertEqual([a["status"] for a in report["actions"] if a["group"] == "herdr-programs"], ["update"])
+            del data["programs"][herdr.PROGRAM_KEYS[harness]]
+            self.assertEqual(json.loads(self.programs.read_bytes()), data)
+        self.assertNotIn("program_digests", parse_record(self.receipt.read_bytes())["herdr_assets"])
+        self.call("apply", "--check", *self.flags)
+
+    def test_scope_change_preserves_registered_launcher_and_removed_key_is_forgotten(self):
+        self.install()
+        before = self.programs.read_bytes()
+        self.call("apply", *self.flags, "--harnesses", "agy")
+        self.assertEqual(self.programs.read_bytes(), before)
+        self.assertIn("codex-tech-lead", parse_record(self.receipt.read_bytes())["herdr_assets"]["program_digests"])
+        self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")
+        self.programs.unlink()
+        self.call("apply", *self.flags)
+        self.assertFalse(self.programs.exists())
+        self.assertNotIn("herdr_assets", parse_record(self.receipt.read_bytes()))
+
+    def test_owned_launcher_alone_blocks_lost_or_empty_ledger(self):
+        self.install()
+        before = self.programs.read_bytes(), self.receipt.read_bytes()
+        self.database.unlink()
+        for empty in (False, True):
+            if empty:
+                self.database.write_bytes(ledger.initial_database())
+            for command in ("doctor", "apply"):
+                report = self.call(command, *self.flags, code=1)
+                self.assertTrue(report["issues"])
+                self.assertFalse(any(a["status"] in ("update", "remove") for a in report["actions"]
+                                     if a["group"] in ("herdr-programs", "scope")))
+                self.assertEqual((self.programs.read_bytes(), self.receipt.read_bytes()), before)
+
+    def test_registered_worker_permits_pruning_after_last_agent_removal(self):
+        self.install(worker=True)
+        self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")
+        self.call("ledger", "remove-agent", "--harness", "codex", "--route", "default", "--model", "example",
+                  "--effort", "default", "--actor", "owner", "--reason", "retire lead")
+        report = self.call("apply", *self.flags)
+        self.assertEqual([a["status"] for a in report["actions"] if a["group"] == "herdr-programs"], ["update"])
+        self.assertNotIn("codex-tech-lead", json.loads(self.programs.read_bytes())["programs"])
+        self.assertNotIn("program_digests", parse_record(self.receipt.read_bytes())["herdr_assets"])
+        self.call("doctor", *self.flags)
+
+    def test_unavailable_ledger_still_checks_owned_launchers_and_program_entries(self):
+        self.install(lead="agy")
+        receipt = self.receipt.read_bytes()
+        edited = json.loads(self.programs.read_bytes())
+        edited["programs"]["antigravity-tech-lead"]["run"] = ["custom"]
+        unsafe = json.loads(self.programs.read_bytes())
+        unsafe["programs"]["other"] = {"run": ["claude", "--allow-tool", "shell(hc send:*)"]}
+        cases = (
+            (b"corrupt ledger", json.dumps(edited).encode(), "antigravity-tech-lead was edited"),
+            (None, json.dumps(unsafe).encode(), "wildcard"),
+            (None, b"{", "Expecting property name"),
+        )
+        for database, original, expected in cases:
+            if database is None:
+                self.database.unlink(missing_ok=True)
+            else:
+                self.database.write_bytes(database)
+            self.programs.write_bytes(original)
+            for command in ("doctor", "apply"):
+                with self.subTest(command=command, problem=expected):
+                    report = self.call(command, *self.flags, code=1)
+                    sections = (report, report["herdr"]) if command == "doctor" else (report,)
+                    for section in sections:
+                        issues = section["issues"]
+                        self.assertTrue(any("ledger.db" in issue for issue in issues), issues)
+                        self.assertTrue(any("programs.json" in issue and expected in issue for issue in issues), issues)
+                    self.assertEqual(self.programs.read_bytes(), original)
+                    self.assertEqual(self.receipt.read_bytes(), receipt)
+
     def test_unrecorded_equal_launcher_is_adopted_without_rewriting(self):
         self.call("apply", "--runtime", "herdr", *self.flags)
         self.set_lead()
@@ -188,7 +282,7 @@ class HerdrAssetTests(HostCase):
         self.assertIn({"group": "herdr-programs", "path": str(self.programs), "status": "ok"}, report["actions"])
         self.assertEqual(self.programs.read_bytes(), before)
         receipt = json.loads(self.receipt.read_bytes())
-        self.assertEqual((receipt["schema_version"], report["schema_version"]), (4, 3))
+        self.assertEqual((receipt["schema_version"], report["schema_version"]), (4, 4))
         self.assertRegex(receipt["herdr_assets"]["program_digests"]["codex-tech-lead"], r"^[0-9a-f]{64}$")
         self.call("apply", "--check", *self.flags)
         self.call("uninstall", *self.flags)
@@ -221,7 +315,7 @@ class HerdrAssetTests(HostCase):
         receipt = self.receipt.read_bytes()
         for lead in ("codex", "claude", None):
             if lead is None:
-                self.call("config", "lead", "--clear", "--actor", "owner")
+                self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")
             else:
                 self.set_lead(lead, model="another example")
             for command in ("apply", "doctor"):
@@ -239,6 +333,7 @@ class HerdrAssetTests(HostCase):
         self.set_lead()
         self.call("apply", *self.flags)
         receipt = json.loads(self.receipt.read_bytes())
+        self.call("config", "lead", "remove", "--harness", "claude", "--actor", "owner")
         receipt["schema_version"] = 3
         keys = ["claude-tech-lead", "codex-tech-lead"]
         receipt["herdr_assets"] = {"templates": {}, "programs": keys}
@@ -657,21 +752,21 @@ class HerdrAssetTests(HostCase):
     def test_doctor_uses_the_same_lead_snapshot_for_plan_and_launch(self):
         self.install()
         build = apply.build
-        primary_lead, workers = ledger.primary_lead, ledger.workers
+        leads, workers = ledger.leads, ledger.workers
 
         def change_after_planning(*args, **kwargs):
             plan = build(*args, **kwargs)
-            with patch.object(ledger, "primary_lead", primary_lead), patch.object(ledger, "workers", workers):
+            with patch.object(ledger, "leads", leads), patch.object(ledger, "workers", workers):
                 self.set_lead(model="replacement")
                 self.worker("add")
             return plan
 
         with (patch.object(apply, "build", side_effect=change_after_planning),
-              patch.object(ledger, "primary_lead", wraps=primary_lead) as read_lead,
+              patch.object(ledger, "leads", wraps=leads) as read_lead,
               patch.object(ledger, "workers", wraps=workers) as read_workers):
             report = self.call("doctor", "--strict", *self.flags)
             self.assertEqual((read_lead.call_count, read_workers.call_count), (1, 1))
-        self.assertEqual(report["primary_lead"]["model"], "example")
+        self.assertEqual(report["leads"][0]["model"], "example")
         self.assertEqual(self.call("doctor", "--strict", *self.flags, code=1)["summary"]["state"], "needs-apply")
 
     def test_herdr_home_boundaries_apply_only_to_herdr_runtime(self):
@@ -871,6 +966,7 @@ class HerdrAssetTests(HostCase):
     def test_program_creation_and_update_rollback(self):
         self.call("apply", "--runtime", "herdr", *self.flags)
         self.set_lead()
+        self.set_lead("agy")
         for update in (False, True):
             with self.subTest(update=update):
                 before = self.programs.read_bytes() if update else None
@@ -889,7 +985,7 @@ class HerdrAssetTests(HostCase):
                         self.programs.chmod(0o640)
                     self.set_lead(model="replacement")
 
-    def test_uninstall_after_primary_switch_removes_both_owned_keys(self):
+    def test_uninstall_with_two_leads_removes_both_owned_keys(self):
         self.install()
         before = json.loads(self.programs.read_bytes())
         before["programs"]["owner"] = {"run": ["owner"]}
@@ -925,10 +1021,10 @@ class HerdrAssetTests(HostCase):
         self.install(worker=True)
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE workers SET model=?", (b"example",))
-        report = self.call("config", "lead", "--actor", "owner", "--clear", code=1)
+        report = self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner", code=1)
         self.assertEqual(report["error"]["code"], "invalid_ledger")
         with ledger.read_database(self.database) as db:
-            self.assertEqual(ledger.primary_lead(db)["model"], "example")
+            self.assertEqual(ledger.leads(db)[0]["model"], "example")
 
     def test_render_normalizes_crlf_source(self):
         expected = herdr.render_template("codex", "example", "high")

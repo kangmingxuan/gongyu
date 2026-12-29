@@ -23,22 +23,22 @@ class DoctorTests(HostCase):
         self.put(".agents/local/tech-lead.md", "## Harness Notes\n")
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
         missing = self.call("doctor", "--strict", code=1)
-        self.assertIsNone(missing["primary_lead"])
-        self.assertIn("gongyu config lead", missing["next"])
+        self.assertEqual(missing["leads"], [])
+        self.assertIn("gongyu config lead add", missing["next"])
         self.set_lead(route="edge", effort="high")
         ready = self.call("doctor", "--strict")
-        self.assertEqual(ready["primary_lead"], dict(harness="codex", route="edge", model="example", effort="high"))
-        self.assertIn('model_reasoning_effort="high"', ready["primary_launch_command"])
+        self.assertEqual(ready["leads"][0], dict(harness="codex", route="edge", model="example", effort="high"))
+        self.assertIn('model_reasoning_effort="high"', ready["launch_commands"]["codex"])
         self.call("apply", "--harnesses", "agy")
         unselected = self.call("doctor", "--strict", code=1)
-        self.assertIn("gongyu config lead", unselected["next"])
-        self.assertNotIn("primary_launch_command", unselected)
+        self.assertIn("gongyu config lead remove", unselected["next"])
+        self.assertNotIn("launch_commands", unselected)
         self.call("apply", "--harnesses", "codex")
         self.which.side_effect = lambda name: None
         unavailable = self.call("doctor", "--strict", code=1)
         self.assertIn("gongyu config lead", unavailable["next"])
-        self.assertEqual(unavailable["primary_lead_problem"], "Primary Tech Lead CLI codex is missing from PATH.")
-        self.assertNotIn("primary_launch_command", unavailable)
+        self.assertEqual(unavailable["lead_problems"], [{"harness": "codex", "message": "Tech Lead CLI codex is missing from PATH."}])
+        self.assertNotIn("launch_commands", unavailable)
 
     def test_doctor_joins_overlay_and_lead_guidance_as_sentences(self):
         self.put(".agents/local/tech-lead.md", "## Active Matrix\n")
@@ -169,7 +169,9 @@ class DoctorTests(HostCase):
                 with self.subTest(harness=harness, effort=effort):
                     self.set_lead(harness, effort=effort)
                     report = self.call("doctor", "--strict")
-                    self.assertEqual(report["primary_launch_command"], command + (suffix if effort == "high" else ""))
+                    self.assertEqual(report["launch_commands"][harness], command + (suffix if effort == "high" else ""))
+
+            self.call("config", "lead", "remove", "--harness", harness, "--actor", "owner")
 
     def test_config_lead_accepts_safe_identifiers_and_rejects_shell_metacharacters(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
@@ -177,22 +179,22 @@ class DoctorTests(HostCase):
         for token in ('"', "'", "&", ";", "$", "|", "%", "!", "^"):
             for model, effort in ((f"model{token}name", "default"), ("example", f"effort{token}name")):
                 with self.subTest(model=model, effort=effort):
-                    self.call("config", "lead", "--actor", "owner", "--harness", "codex", "--route", "default",
+                    self.call("config", "lead", "add", "--actor", "owner", "--harness", "codex", "--route", "default",
                               "--model", model, "--effort", effort, code=2)
         for route in ("route&name", "line\nbreak", "-leading"):
             with self.subTest(route=route):
-                report = self.call("config", "lead", "--actor", "owner", "--harness", "codex", f"--route={route}",
+                report = self.call("config", "lead", "add", "--actor", "owner", "--harness", "codex", f"--route={route}",
                                    "--model", "example", "--effort", "default", code=2)
                 self.assertIn("--route", report["error"]["message"])
-        self.assertIsNone(self.call("config", "show")["primary_lead"])
+        self.assertEqual(self.call("config", "show")["leads"], [])
         report = self.set_lead(route="Proxy/private-1.0:tag@a+b preview",
                                model="vendor/model-1.0:tag@a+b preview", effort="EXTRA_HIGH")
-        self.assertEqual(report["primary_lead"]["route"], "proxy/private-1.0:tag@a+b preview")
-        self.assertEqual(self.call("doctor")["primary_launch_command"],
+        self.assertEqual(report["leads"][0]["route"], "proxy/private-1.0:tag@a+b preview")
+        self.assertEqual(self.call("doctor")["launch_commands"]["codex"],
                          'codex --no-daemon -p tech-lead -m "vendor/model-1.0:tag@a+b preview"'
                          ' -c model_reasoning_effort="extra_high"')
 
-    def test_custom_primary_homes_are_quoted_and_launch_requires_convergence(self):
+    def test_custom_lead_homes_are_quoted_and_launch_requires_convergence(self):
         self.which.side_effect = lambda name: name
         for harness in ("codex", "copilot"):
             with self.subTest(harness=harness):
@@ -200,10 +202,10 @@ class DoctorTests(HostCase):
                 custom = self.home / f"{harness} owner's config"
                 seed_permissions(custom, harness)
                 flags = ("--harnesses", harness, "--runtime", "none", f"--{harness}-home", str(custom))
-                self.assertNotIn("primary_launch_command", self.call("doctor", *flags))
+                self.assertNotIn("launch_commands", self.call("doctor", *flags))
                 self.call("apply", *flags)
                 self.set_lead(harness)
-                launch = self.call("doctor", *flags, "--strict")["primary_launch_command"]
+                launch = self.call("doctor", *flags, "--strict")["launch_commands"][harness]
                 command = ('codex --no-daemon -p tech-lead -m "example"' if harness == "codex"
                            else 'copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage'
                                 " '--deny-tool=shell(hc exec:*)' '--deny-tool=shell(hc send --force:*)' --model \"example\"")
@@ -215,6 +217,8 @@ class DoctorTests(HostCase):
                 with redirect_stdout(out):
                     self.assertEqual(main(["doctor", "--home", str(self.home), *flags, "--color=never"]), 0)
                 self.assertIn("Launch: " + launch, out.getvalue())
+
+                self.call("config", "lead", "remove", "--harness", harness, "--actor", "owner")
 
     def test_windows_custom_launch_escapes_powershell_single_quotes(self):
         home = PureWindowsPath("D:/Home")
@@ -298,7 +302,7 @@ class DoctorTests(HostCase):
         self.assertEqual({a["group"] for a in result["actions"] if a["status"] == "update"}, {"core", "role", "scope"})
         self.assertEqual(result["ledger"], dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0,
                                                active_decisions=0))
-        self.assertNotIn("primary_launch_command", result)
+        self.assertNotIn("launch_commands", result)
         self.assertIn("gongyu show roles/tech-lead.md", result["next"])
         self.assertIn("gongyu show skills/dispatch-brief/SKILL.md", result["next"])
         self.assertNotIn("gongyu show skills/capability-probe/SKILL.md", result["next"])

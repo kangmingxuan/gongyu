@@ -58,7 +58,7 @@ def doctor_next(args, report):
         step = "Resolve the reported issues, then run " + follow(args, "doctor")
     elif state == "needs-onboarding" and overlay["status"] not in ("ok", "missing"):
         step = overlay_next(args, overlay)
-    elif state == "needs-onboarding" and report.get("primary_lead_problem") and overlay["status"] == "ok":
+    elif state == "needs-onboarding" and report.get("lead_problems") and overlay["status"] == "ok":
         step = ""
     elif state != "converged" or not ledger["exists"] and not ledger.get("error"):
         drift = [Path(a["path"]) for a in report["actions"] if a["group"] == "core" and a["status"] == "update"]
@@ -79,16 +79,20 @@ def doctor_next(args, report):
         step = "Verify permissions and follow the role-load check in gongyu show docs/usage.md."
     if ledger.get("error"):
         step = ("Inspect the invalid ledger before recording new work. " + step).rstrip()
-    elif report.get("primary_lead_problem") and (args.strict or state != "fresh"):
+    elif report.get("lead_problems") and (args.strict or state != "fresh"):
         selected = report["selection"]["harnesses"]
         if selected and not any(key in LEAD_HARNESSES for key in selected):
             expanded = copy(args)
             expanded.harnesses = [*selected, "<lead-capable-harness>"]
-            lead_step = ("Add a lead-capable harness before setting the Primary Tech Lead. "
+            lead_step = ("Add a lead-capable harness before registering a Tech Lead. "
                          "Replace <lead-capable-harness> with its name and preview with "
                          + follow(expanded, "apply --dry-run"))
+        elif any(p["harness"] not in selected or p["harness"] not in LEAD_HARNESSES
+                 for p in report["lead_problems"] if p["harness"]):
+            lead_step = ("Review the harness selection with the owner. For obsolete registrations, run "
+                         + follow(args, "config lead remove --help"))
         else:
-            lead_step = "To set a lead for an installed harness, run " + follow(args, "config lead --help")
+            lead_step = "To set a lead for an installed harness, run " + follow(args, "config lead add --help")
         step = (step + ". " if step else "") + lead_step
     return step
 
@@ -117,6 +121,9 @@ def changes_next(args, report):
 
 def ledger_next(args, report):
     command = args.ledger_command
+    if command == "agent":
+        return ("For live launch checks and acceptance verification, run "
+                + follow(args, "doctor --probe-versions") + " with the installation's home flags.")
     if command == "acceptance_record":
         return follow(args, "ledger acceptance list --harness " + args.harness)
     if command == "acceptance_list":
@@ -160,6 +167,8 @@ def guidance(args, report, command):
     if "error" in report:
         if command == "show" and report["error"].startswith("Unknown asset ID:"):
             return {"hint": "Run 'gongyu show' to list assets."}
+        if command == "config" and report.get("subcommand") == "lead":
+            return {"hint": "Use 'gongyu config lead add' or 'gongyu config lead remove'."}
         topic = ["gongyu"] + ([command] if command else [])
         if "subcommand" in report:
             topic.append(report["subcommand"])

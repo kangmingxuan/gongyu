@@ -14,7 +14,7 @@ from tests import HostCase
 class LedgerV2Tests(HostCase):
     def test_kimi_ledger_worker_lifecycle(self):
         selector = ("--harness", "kimi", "--route", "default", "--model", "worker", "--effort", "default")
-        rejected = self.call("config", "lead", "--harness", "kimi", code=1)
+        rejected = self.call("config", "lead", "add", *selector, "--actor", "owner", code=1)
         self.assertEqual(rejected["error"]["code"], "invalid_state")
         self.assertIn("Kimi is worker-only", rejected["error"]["message"])
         self.assertEqual(list(self.home.iterdir()), [])
@@ -48,36 +48,37 @@ class LedgerV2Tests(HostCase):
             row["can_lead"], row["launch_guards"]["nested_delegation"], row["launch_guards"]["hc_lifecycle"]
         ) for row in rows}, expected)
 
-    def test_config_lead_requires_owner_explicit_tuple_and_receipt(self):
+    def test_config_lead_requires_owner_harness_model_effort_and_receipt(self):
         lead = ("--harness", "codex", "--route", "private-route", "--model", "example", "--effort", "high")
-        self.assertIsNone(self.call("config", "show")["primary_lead"])
+        self.assertEqual(self.call("config", "show")["leads"], [])
         for flags in (lead, (*lead, "--actor", "worker"), ("--clear",), ("--actor", "owner"),
-                      (*lead[:-2], "--actor", "owner"), (*lead[:2], *lead[4:], "--actor", "owner"),
+                      (*lead[:-2], "--actor", "owner"),
                       (*lead, "--actor", "owner", "--clear")):
             with self.subTest(flags=flags):
-                report = self.call("config", "lead", *flags, code=2)
+                report = self.call("config", "lead", "add", *flags, code=2)
                 self.assertEqual(report["error"]["code"], "invalid_usage")
-        self.assertEqual(self.call("config", "lead", *lead, "--actor", "owner", code=1)["error"]["code"],
+        self.assertEqual(self.call("config", "lead", "add", *lead, "--actor", "owner", code=1)["error"]["code"],
                          "invalid_state")
-        self.assertIsNone(self.call("config", "lead", "--clear", "--actor", "owner")["primary_lead"])
+        self.assertEqual(self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner",
+                                   code=1)["error"]["code"], "invalid_state")
         self.assertEqual(list(self.home.iterdir()), [])
         self.call("apply")
-        self.call("config", "lead", *lead, "--actor", "owner", "--harness", "agy", code=1)
+        self.call("config", "lead", "add", *lead, "--actor", "owner", "--harness", "agy", code=1)
         expected = dict(harness="codex", route="private-route", model="example", effort="high")
-        self.assertEqual(self.call("config", "lead", *lead, "--actor", "owner")["primary_lead"], expected)
+        self.assertEqual(self.call("config", "lead", "add", *lead, "--actor", "owner")["leads"], [expected])
         self.set_lead(route="private-route", effort="high")
         with ledger.read_database(self.db_path) as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM primary_lead").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM leads").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM bindings").fetchone()[0], 0)
-        self.assertEqual(self.call("config", "show")["primary_lead"], expected)
+        self.assertEqual(self.call("config", "show")["leads"], [expected])
         removed = self.remove("--actor", "owner", "--model", "example", "--route", "private-route",
                               "--effort", "high", code=1)
         self.assertEqual(removed["error"]["code"], "removal_blocked")
-        replacement = self.set_lead(model="replacement")["primary_lead"]
-        self.assertEqual(self.call("config", "show")["primary_lead"], replacement)
-        self.assertIsNone(self.call("config", "lead", "--clear", "--actor", "owner")["primary_lead"])
-        self.assertIsNone(self.call("config", "show")["primary_lead"])
+        replacement = self.set_lead(model="replacement")["leads"]
+        self.assertEqual(self.call("config", "show")["leads"], replacement)
+        self.assertEqual(self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")["leads"], [])
+        self.assertEqual(self.call("config", "show")["leads"], [])
         with ledger.read_database(self.db_path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 2)
 
@@ -244,7 +245,8 @@ class LedgerV2Tests(HostCase):
         self.assertEqual(self.call("ledger", "note", "list")["notes"], [])
         self.assertFalse(self.call("ledger", "note", "clear", "--harness", "codex")["removed"])
         self.assertEqual(list(self.home.iterdir()), [])
-        self.assign("before-upgrade")
+        with patch.object(ledger, "migrate_leads"):
+            self.assign("before-upgrade")
         self.seed_permission_baseline("codex")
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("DROP TABLE IF EXISTS worker_notes")
@@ -268,22 +270,23 @@ class LedgerV2Tests(HostCase):
 
         self.call("config", "route", "--harness", "codex", "--route", "edge")
         with ledger.read_database(self.db_path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM worker_notes").fetchone()[0], 0)
         note = self.call("ledger", "note", "set", "--harness", "codex", "--note", "Check test output")["note"]
         self.assertEqual(self.call("ledger", "open")["assignments"][0]["notes"], [note])
 
     def test_apply_upgrades_worker_notes_on_existing_v2_database(self):
         scope = ("--harnesses", "codex", "--runtime", "none")
-        self.call("apply", *scope)
-        self.assign("before-upgrade")
+        with patch.object(ledger, "migrate_leads"):
+            self.call("apply", *scope)
+            self.assign("before-upgrade")
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("DROP TABLE worker_notes")
 
         self.call("apply", *scope)
 
         with ledger.read_database(self.db_path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM worker_notes").fetchone()[0], 0)
         opened = self.call("ledger", "open")["assignments"]
         self.assertEqual([(row["attempt_id"], row["notes"]) for row in opened], [("before-upgrade", [])])
@@ -315,7 +318,7 @@ class LedgerV2Tests(HostCase):
 
     def test_schema_guard_including_apply_with_existing_matrix(self):
         matrix = self.put(".agents/local/matrix.md", "keep the existing matrix\n")
-        for application, version in ((0x474F4E47, 1), (42, 2), (0x474F4E47, 3)):
+        for application, version in ((0x474F4E47, 1), (42, 2), (0x474F4E47, 4)):
             with self.subTest(application=application, version=version):
                 with closing(sqlite3.connect(self.db_path)) as db:
                     db.executescript(f"PRAGMA application_id={application}; PRAGMA user_version={version};")
@@ -480,10 +483,10 @@ class LedgerV2Tests(HostCase):
         self.remove("--actor", "owner", code=1)
         score = self.assess("one")["assessment_id"]
         with closing(sqlite3.connect(self.db_path)) as db, db:
-            db.execute("INSERT INTO primary_lead VALUES (1,1,'now')")
+            db.execute("INSERT INTO leads VALUES ('codex',1,'now')")
         self.remove("--actor", "owner", code=1)
         with closing(sqlite3.connect(self.db_path)) as db, db:
-            db.execute("DELETE FROM primary_lead")
+            db.execute("DELETE FROM leads")
         self.decide("promote-primary", "--attempt-id", "one", "--actor", "owner")
         before = max(row["event_id"] for row in self.call("ledger", "log")["transitions"])
         archived = self.remove("--actor", "owner")

@@ -35,8 +35,8 @@ class ApplyTests(HostCase):
                 if flags:
                     self.assertIn("--runtime herdr", step)
                     self.assertIn(f"--codex-home {quote(custom_codex)}", step)
-                self.assertNotIn("primary_launch_command", diagnosed)
-        rejected = self.call("config", "lead", "--actor", "owner", "--harness", "kimi",
+                self.assertNotIn("launch_commands", diagnosed)
+        rejected = self.call("config", "lead", "add", "--actor", "owner", "--harness", "kimi",
                              "--route", "default", "--model", "example", "--effort", "default", code=1)
         self.assertEqual(rejected["error"]["code"], "invalid_state")
         self.assertIn("Kimi is worker-only", rejected["error"]["message"])

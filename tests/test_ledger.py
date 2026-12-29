@@ -51,7 +51,7 @@ class LedgerTests(HostCase):
                         "--reason", "review", "--route", "default", "--effort", "default"),
              ("--model=bad;model", "--effort=very high", "--route=bad|route")),
             ("config", ("route", "--harness", "codex"), ("--route=bad|route",)),
-            ("config", ("lead", "--actor", "owner", "--harness", "codex", "--route", "default",
+            ("config", ("lead", "add", "--actor", "owner", "--harness", "codex", "--route", "default",
                         "--model", "example", "--effort", "default"),
              ("--model=bad;model", "--effort=very high", "--route=bad|route")),
             ("config", ("worker", "add", "--harness", "codex", "--model", "example", "--effort", "default"),
@@ -434,7 +434,7 @@ class LedgerTests(HostCase):
         self.clock.return_value += timedelta(days=1)
         self.call(*revoke, stale, code=1)
         with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
             actions = [r[0] for r in db.execute("SELECT action FROM decisions ORDER BY event_id")]
             self.assertEqual(actions, ["cooldown", "approve-grant", "revoke", "revoke", "cooldown"])
 

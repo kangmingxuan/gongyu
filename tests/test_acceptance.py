@@ -123,7 +123,7 @@ class AcceptanceTests(HostCase):
         with patch.object(harnesses, "probe_version", side_effect=harnesses.VersionProbeError("probe failed")):
             probed = self.call("doctor", "--strict", "--probe-versions")
         self.assertEqual(probed["summary"], baseline["summary"])
-        self.assertEqual(probed["primary_lead"], baseline["primary_lead"])
+        self.assertEqual(probed["leads"], baseline["leads"])
         self.assertFalse(probed["ledger"]["valid"])
         self.assertEqual(probed["clis"]["codex"]["acceptances"], [])
 

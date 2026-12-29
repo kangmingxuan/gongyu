@@ -7,7 +7,7 @@ Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with dire
 - Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, `ledger open`, `ledger log`, or `ledger matrix` for more detail, such as full paths and records.
 - Each command that accepts `--json` also accepts `--color auto|always|never`.
 - `--json` writes ASCII-escaped JSON so non-ASCII paths survive shell piping across Windows code pages.
-- On Windows, printed `Next:` and `Launch:` commands (and commands in JSON `next` and `primary_launch_command`) use PowerShell quoting. Replace any `<...>` placeholders and run those commands in PowerShell, not `cmd.exe`. If a legacy code-page terminal escapes characters in a path, read the command from parsed JSON (for example, `--json | ConvertFrom-Json`).
+- On Windows, printed `Next:` and `Launch:` commands (and commands in JSON `next` and `launch_commands`) use PowerShell quoting. Replace any `<...>` placeholders and run those commands in PowerShell, not `cmd.exe`. If a legacy code-page terminal escapes characters in a path, read the command from parsed JSON (for example, `--json | ConvertFrom-Json`).
 - A nonempty `NO_COLOR` selects plain output.
 - Redirect `show ASSET` or use `show ASSET --raw` on a terminal to read the original file.
 - Redirect `ledger matrix` to render Markdown from the ledger without changing `matrix.md`. Use `ledger matrix --refresh` to write the full snapshot.
@@ -24,16 +24,18 @@ Gongyu targets the **Herdr GUI** app (`herdr-app` together with its bundled `hc`
 
 1. Read `gongyu show herdr/config.toml`. Copy the setting (`restore_screen = true`) into `<herdr-core-dir>/config.toml` (only if not already present or after owner-approved merge).
 2. In `<herdr-app-dir>/settings.json`, leave `worktrees.directory` unset (defaults to `~/.herdr/worktrees`) or set a machine-appropriate absolute path.
-3. Complete the initial apply from the [installation checklist](setup.md#installation-checklist). Include the lead and worker harnesses in the approved scope. Set the Primary Tech Lead with `gongyu config lead`. Read back the owner-approved launch identity with `gongyu config show`.
+3. Complete the initial apply from the [installation checklist](setup.md#installation-checklist). Include the lead and worker harnesses in the approved scope. Register each Tech Lead with `gongyu config lead add`. Read back the owner-approved launch identities with `gongyu config show`.
 4. Register the Herdr workers with `gongyu config worker add --harness <harness> --model "<model>" --effort <effort>`. To retire an entry, use `gongyu config worker remove` with the same harness, model, and effort. Read back the worker list with `gongyu config show`.
 5. Preview and run `gongyu apply --runtime herdr` with the approved home flags. Supply `--herdr-core-home` or `--herdr-app-home` on apply, doctor, and uninstall when overriding the directories above.
-6. Verify the launcher and worker templates with `gongyu doctor --runtime herdr --strict`. Before using any launcher entry, check its `run` array against the owner-approved launch identity and verify [effective permissions](permissions-and-safety.md#pre-launch-effective-permission-gate). Check each retained entry you use after a primary switch.
+6. Verify the launchers and worker templates with `gongyu doctor --runtime herdr --strict`. Before using any launcher entry, check its `run` array against the owner-approved launch identity and verify [effective permissions](permissions-and-safety.md#pre-launch-effective-permission-gate).
 
-Apply updates only the Primary Tech Lead's launcher key in `<herdr-app-dir>/programs.json`. The key is `<harness>-tech-lead`. Antigravity uses `antigravity-tech-lead`. Apply preserves the other keys and top-level fields. It builds the `run` array from the configured model and effort. It uses `--effort` for Claude and Antigravity, `--reasoning-effort` for Copilot, and `-c model_reasoning_effort=<value>` for Codex. It omits the effort flag and value for `default`. Read the launcher metadata with `gongyu show herdr/programs.json.template`.
+Apply plans one update for all selected, launchable Tech Leads in `<herdr-app-dir>/programs.json`. The key is `<harness>-tech-lead`. Antigravity uses `antigravity-tech-lead`. Apply preserves the other keys and top-level fields. It builds the `run` array from the configured model and effort. It uses `--effort` for Claude and Antigravity, `--reasoning-effort` for Copilot, and `-c model_reasoning_effort=<value>` for Codex. It omits the effort flag and value for `default`. Read the launcher metadata with `gongyu show herdr/programs.json.template`.
 
-The receipt records the launcher key and a SHA-256 digest of its JSON entry. Changes to indentation or object key order do not affect ownership. Apply adopts an unrecorded entry when it matches the generated entry. If a different unrecorded entry uses the same key, remove or rename it with the owner's approval, then rerun apply. Apply also blocks if a recorded entry with a digest has been edited, including entries retained after a lead switch. Restore the original entry or move the edited entry to a different key before applying.
+The receipt records each launcher key and a SHA-256 digest of its JSON entry. Changes to indentation or object key order do not affect ownership. Apply adopts an unrecorded entry when it matches the generated entry. If a different unrecorded entry uses the same key, remove or rename it with the owner's approval, then rerun apply. Apply also blocks if a recorded entry with a digest has been edited, even if the lead was removed. Restore the original entry or move the edited entry to a different key before applying.
 
-Schema-3 receipts list launcher keys without digests. When the selected launcher matches the entry apply would generate, apply adopts the entry and upgrades the receipt to schema 4 with its digest. Retained launcher keys can still lack a digest until apply adopts them. If the selected entry differs, apply leaves it in place and reports a conflict. Uninstall warns and preserves launcher entries with no recorded digest.
+To retire a lead, run `gongyu config lead remove --harness <harness> --actor owner`. Verify the remaining leads with `gongyu config show`. Preview and run apply. Apply removes a recorded launcher only when its harness has no registered lead and its digest matches. It preserves the file, unrelated entries, and keys without a digest. Narrowing the installation scope alone does not unregister a lead. If the receipt contains launcher digests, apply requires agent, routing, or acceptance history. Restore a missing or empty ledger before applying.
+
+Schema-3 receipts list launcher keys without digests. Apply compares each managed lead's existing launcher with the entry it would generate. If any entry differs, apply reports a conflict and makes no changes. Otherwise, apply adopts the matching entries and records their digests in a schema-4 receipt. Other launcher keys can still lack a digest until apply adopts them. Uninstall warns and preserves launcher entries with no recorded digest.
 
 Finish saving changes to `programs.json` and the worker template files before running apply or uninstall. Wait for the command to finish before editing these files again.
 
@@ -43,7 +45,7 @@ Apply and doctor report registered workers whose harnesses are outside the selec
 
 `gongyu config worker add` and apply planning compare filenames in Unicode NFC with case folding. If an older worker list already contains a collision, remove one entry before applying.
 
-Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. If you removed the last worker from an otherwise empty ledger, apply keeps the template because the empty ledger can indicate lost state. Once you confirm the removal was deliberate and the ledger is intact, set the approved Primary Tech Lead in a selected harness and rerun apply. If ledger loss is possible, restore the ledger or worker list from a backup before applying.
+Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. If you removed the last worker from an otherwise empty ledger, apply keeps the template because the empty ledger can indicate lost state. Once you confirm the removal was deliberate and the ledger is intact, register an approved Tech Lead in a selected harness and rerun apply. If ledger loss is possible, restore the ledger or worker list from a backup before applying.
 
 - Use `--effort default` for the harness default. The worker command omits the effort flag in this case. Check `gongyu config show` for captured effort choices. A new worker registration with an unlisted value fails when Gongyu has captured choices. Check the installed CLI and selected model for supported values.
 - Run `gongyu config worker add --help` or `gongyu config show` for supported worker permission modes. When you omit the option, the generated Claude command uses `manual` and the generated Antigravity command omits `--mode`.
@@ -68,7 +70,7 @@ atl()  { agy --agent tech-lead --model "<agy-lead-model>" "$@"; }
 ctl()  { copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --deny-tool="shell(hc exec:*)" --deny-tool="shell(hc send --force:*)" --model "<copilot-lead-model>" --reasoning-effort "<effort>" "$@"; }
 
 # Codex CLI Tech Lead (Profile V2 reads <effective Codex home>/tech-lead.config.toml; omit -c model_reasoning_effort if unset on the approved row)
-cxtl() { codex --no-daemon -p tech-lead -m "<codex-primary-model>" -c model_reasoning_effort="<effort>" "$@"; }
+cxtl() { codex --no-daemon -p tech-lead -m "<codex-lead-model>" -c model_reasoning_effort="<effort>" "$@"; }
 ```
 
 **Windows PowerShell 7 (`$PROFILE`):**
@@ -78,7 +80,7 @@ cxtl() { codex --no-daemon -p tech-lead -m "<codex-primary-model>" -c model_reas
 function cltl { claude --agent tech-lead --disallowedTools Agent --model '<claude-lead-model>' @args }
 function atl  { agy --agent tech-lead --model '<agy-lead-model>' @args }
 function ctl  { copilot --agent tech-lead '--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage' '--deny-tool=shell(hc exec:*)' '--deny-tool=shell(hc send --force:*)' --model '<copilot-lead-model>' --reasoning-effort '<effort>' @args }
-function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c model_reasoning_effort='<effort>' @args }
+function cxtl { codex --no-daemon -p tech-lead -m '<codex-lead-model>' -c model_reasoning_effort='<effort>' @args }
 ```
 
 ## 3. Custom `CODEX_HOME` and `COPILOT_HOME`
@@ -86,7 +88,7 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-primary-model>' -c mod
 - `CODEX_HOME` and `COPILOT_HOME` must be absolute paths outside `~/.agents/`. `COPILOT_HOME` must not contain a literal `~` (Copilot CLI does not expand `~`).
 - `--home` ignores ambient harness homes. Supply custom paths with `--codex-home` or `--copilot-home` on each `gongyu` invocation (`doctor`, `apply`, and `uninstall`), because `~/.agents/gongyu.json` does not save harness home overrides.
 - Before launch, verify that the launch terminal uses the intended harness home. Doctor adds the environment assignment, in POSIX shell or Windows PowerShell form, only when the selected home differs from the one that doctor's own environment resolves.
-- Run the command after the converged doctor's `Launch:` to start the primary Codex or Copilot harness. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
+- After convergence, use the `Launch:` command for the chosen Codex or Copilot lead. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
 - Set the matching `CODEX_HOME` or `COPILOT_HOME` in the Herdr app and Gongyu environments. If the resolved home differs, apply blocks the launcher update because the `run` array cannot set the variable.
 - Verify that the custom-home role loaded. [Role Load Check](usage.md#step-1-role-load-check)
 - Setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. To load both bundled skills, link or copy the `dispatch-brief` and `capability-probe` directories from `~/.agents/skills/` into `<COPILOT_HOME>/skills/`.

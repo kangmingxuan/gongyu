@@ -146,7 +146,7 @@ class PermissionDoctorTests(HostCase):
                     CompletedProcess([], 0, output, b""),
                 ]
                 blocked = self.call("doctor", "--strict", code=1)
-                self.assertNotIn("primary_launch_command", blocked)
+                self.assertNotIn("launch_commands", blocked)
                 issue, = blocked["permissions"]["issues"]
                 self.assertEqual(issue["code"], "missing_deny")
                 self.assertEqual(issue["snippet"], permissions.deny_snippet("codex", ("hc send --force",)))
@@ -167,7 +167,7 @@ class PermissionDoctorTests(HostCase):
                 issue, = report["permissions"]["issues"]
                 self.assertEqual(issue["code"], "missing_deny")
                 self.assertEqual(issue["snippet"], permissions.deny_snippet("codex", permissions.DENIES))
-                self.assertNotIn("primary_launch_command", report)
+                self.assertNotIn("launch_commands", report)
                 self.assertEqual(self.policy_check.call_count, 2)
 
     def test_codex_parse_error_reports_diagnostic_and_location_without_excerpt(self):
@@ -239,7 +239,7 @@ class PermissionDoctorTests(HostCase):
                 issue, = report["permissions"]["issues"]
                 self.assertEqual(issue["code"], "unverifiable")
                 self.assertIn("relative entries from PATH", issue["message"])
-                self.assertNotIn("primary_launch_command", report)
+                self.assertNotIn("launch_commands", report)
                 stream = io.StringIO()
                 with redirect_stdout(stream):
                     self.assertEqual(main(["doctor", "--strict", "--color=never", "--home", str(self.home)]), 1)
@@ -289,7 +289,7 @@ class PermissionDoctorTests(HostCase):
                 issue, = report["permissions"]["issues"]
                 self.assertEqual(issue["code"], "unverifiable")
                 self.assertIn(detail, issue["message"])
-                self.assertNotIn("primary_launch_command", report)
+                self.assertNotIn("launch_commands", report)
                 self.policy_check.assert_called_once()
 
     def test_changing_codex_rules_or_directory_membership_are_unverifiable(self):
@@ -413,7 +413,7 @@ class PermissionDoctorTests(HostCase):
                     if expected:
                         issue, = issues
                         self.assertIn(issue["code"], expected)
-                        self.assertNotIn("primary_launch_command", report)
+                        self.assertNotIn("launch_commands", report)
                     else:
                         self.assertEqual(issues, [])
                     self.assertEqual(rules.read_bytes(), content)
@@ -485,7 +485,7 @@ class PermissionDoctorTests(HostCase):
                 ledger.record_decision(db, None, created, "approve-grant", "owner", "Fixture",
                                        grant_target=self.approval_target, expires_at=expiry)
             self.assertEqual(db.execute("PRAGMA quick_check").fetchone(), ("ok",))
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
         at = datetime(2026, 12, 27, tzinfo=timezone.utc)
         with patch.object(ledger, "now", return_value=at):
             blocked = self.call("doctor", "--strict", code=1)
@@ -615,8 +615,8 @@ class PermissionDoctorTests(HostCase):
 
         blocked = self.call("doctor", "--strict", *flags, code=1)
         self.assertEqual(blocked["summary"]["state"], "needs-attention")
-        self.assertEqual(blocked["schema_version"], 3)
-        self.assertNotIn("primary_launch_command", blocked)
+        self.assertEqual(blocked["schema_version"], 4)
+        self.assertNotIn("launch_commands", blocked)
         issue, = blocked["permissions"]["issues"]
         rules = codex / "rules/default.rules"
         self.policy_check.assert_not_called()

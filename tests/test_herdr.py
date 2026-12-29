@@ -233,7 +233,7 @@ class HerdrTests(HostCase):
             report = self.call("doctor", "--strict")
             self.call("apply", "--check")
             self.assertEqual(report["summary"]["state"], "converged")
-            self.assertEqual(report["schema_version"], 3)
+            self.assertEqual(report["schema_version"], 4)
             self.assertEqual(report["herdr"]["issues"], [])
             warnings = report["herdr"]["warnings"]
             self.assertEqual(len(warnings), len(commands) + 1)

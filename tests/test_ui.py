@@ -89,12 +89,56 @@ class UITests(HostCase):
         self.assertRegex(show, r"(?m)^agy +example +default +auto *$")
 
         warning = "Warning: agy effort 'unlisted' is absent from captured help."
-        lead = self.output("config", "lead", *home, "--actor", "owner", "--harness", "agy",
+        lead = self.output("config", "lead", "add", *home, "--actor", "owner", "--harness", "agy",
                            "--route", "default", "--model", "example", "--effort", "unlisted")
         self.assertIn(warning, lead)
         assign = self.output("ledger", "assign", *home, "--role", "code-review", "--harness", "agy",
                              "--task-id", "task", "--model", "example", "--effort", "unlisted", "--trust-level", "trusted")
         self.assertIn(warning, assign)
+
+    def test_multiple_launch_lines_and_read_only_card(self):
+        self.which.side_effect = lambda name: name
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "agy,claude", "--runtime", "none")
+        self.set_lead("agy")
+        self.set_lead("claude")
+        home = ("--home", self.home, "--color=never")
+        ready = self.output("doctor", "--strict", *home)
+        self.assertEqual(ready.count("Launch: "), 2)
+        for harness in ("agy", "claude"):
+            self.assertIn("Launch: " + harness, ready)
+        card = self.output("ledger", "agent", "--harness", "agy", "--model", "example", *home)
+        for value in ("agy / default / example / default", "Tech Lead: yes", "antigravity-tech-lead",
+                      "Worker: not registered", "doctor --probe-versions"):
+            self.assertIn(value, card)
+
+    def test_populated_agent_card_in_terminal_and_pipe(self):
+        self.call("apply", "--harnesses", "agy", "--runtime", "none")
+        selector = ("--harness", "agy", "--model", "example", "--effort", "high")
+        self.call("config", "worker", "add", *selector, "--permission-mode", "auto")
+        self.call("ledger", "note", "set", "--harness", "agy", "--model", "example", "--note", "Check output")
+        attempt = ("--attempt-id", "trial-01")
+        self.call("ledger", "assign", *selector, *attempt, "--task-id", "review", "--role", "code-review",
+                  "--trust-level", "trusted")
+        score = self.call("ledger", "assess", *attempt, "--outcome", "pass")
+        self.call("ledger", "acceptance", "record", "--harness", "agy", "--launch-mode", "worker",
+                  "--result", "pass", "--report", "drill.md")
+        decision = ("ledger", "decide", "--reason", "fixture", "--expires-in", "1h")
+        grant = self.call(*decision, "--action", "approve-grant", *attempt, "--actor", "owner", "--target", "review")
+        cooldown = self.call(*decision, "--action", "cooldown", "--scope", "pool", "--harness", "agy",
+                             "--route", "default")
+        for stream in (Terminal(), io.StringIO()):
+            with self.subTest(tty=stream.isatty()), patch.dict(os.environ, COLUMNS="80"):
+                text = self.output("ledger", "agent", *attempt, "--home", self.home, stream=stream)
+                card = " ".join(SGR.sub("", text).split())
+                for value in ("Worker (shared across routes) | permission mode: auto",
+                              "Expected template: agy-example-high.md", "Note (agy / example): Check output",
+                              "Role: code-review | trial | last verified:", "cooldown",
+                              f"Assessment #{score['assessment_id']} | trial-01 | pass",
+                              "Recorded acceptance: worker | pass | 0.177.4",
+                              f"Active approve-grant #{grant['decision_id']} | review | code-review",
+                              f"Active cooldown #{cooldown['decision_id']} | pool agy / default"):
+                    self.assertIn(value, card)
 
     def test_worker_permission_mode_help_matches_registry(self):
         with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exit_status:
@@ -196,7 +240,7 @@ class UITests(HostCase):
         self.call("apply")
         ready = doctor("converged")
         self.assertIn('codex --no-daemon -p tech-lead -m "example"\n', ready)
-        self.assertIn("Primary Tech Lead", ready)
+        self.assertIn("Tech Lead", ready)
         self.assertIn("codex / default / example / default", ready)
         self.assertNotIn("matrix.md", ready)
         self.assertNotIn(".config.toml", ready)
@@ -236,7 +280,7 @@ class UITests(HostCase):
         source = "- <local-launch-or-permission-note>"
         line = lines.index(source) + 1
         self.assertIn(f"line {line}: <local-launch-or-permission-note>", diagnosed)
-        self.assertIn("Primary Tech Lead is unset.", diagnosed)
+        self.assertIn("No Tech Lead is registered.", diagnosed)
         self.assertNotIn(source, diagnosed)
         self.assertEqual(self.output("doctor", *args, "-v").count(source), 1)
         report = self.call("doctor")
@@ -303,7 +347,7 @@ class UITests(HostCase):
         self.assertNotIn("Manuals origin", result)
         self.assertEqual(self.call("doctor")["selection"]["origin"]["runtime"], "persisted")
 
-    def test_launch_uses_custom_home_and_displays_resolved_primary(self):
+    def test_launch_uses_custom_home_and_displays_resolved_lead(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply")
         self.set_lead(effort="high")
@@ -321,7 +365,7 @@ class UITests(HostCase):
                 report = self.call("doctor", "--strict")
                 self.assertIn("Launch: " + prefix + "codex", result)
                 self.assertIn("codex / default / example / high", result)
-        self.assertEqual(report["primary_lead"], {"harness": "codex", "route": "default", "model": "example", "effort": "high"})
+        self.assertEqual(report["leads"][0], {"harness": "codex", "route": "default", "model": "example", "effort": "high"})
         with patch.dict(os.environ, CODEX_HOME=str(effective)):
             self.assertIn("Launch: codex", self.output("doctor", "--home", self.home, "--strict"))
 
@@ -1146,7 +1190,7 @@ assert 'rich' not in sys.modules
                 command, options[0], "--color=never", *map(str, options[1:])]
             human = self.output(*argv, stream=io.StringIO(), code=code)
             report = json.loads(self.output(*argv, "--json", stream=io.StringIO(), code=code))
-            self.assertEqual(report["schema_version"], 3)
+            self.assertEqual(report["schema_version"], 4)
             step = report["next"]
             if report.get("overlay"):
                 path = report["overlay"]["path"]

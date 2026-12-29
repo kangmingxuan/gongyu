@@ -505,7 +505,7 @@ class UninstallTests(HostCase):
                             (("--copilot-home", "~/home"), 2), (("--codex-home", ""), 2), (("--unknown",), 2)):
             with self.subTest(flags=flags):
                 report = self.call("uninstall", "--dry-run", *flags, code=code)
-                self.assertEqual((report["schema_version"], report["version"]), (3, __version__))
+                self.assertEqual((report["schema_version"], report["version"]), (4, __version__))
                 self.assertEqual(report["summary"], {"mode": "dry-run", "planned_removals": 0})
                 self.assertEqual(report["actions"], [])
                 self.assertTrue(report["issues"])

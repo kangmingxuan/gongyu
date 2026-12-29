@@ -1,6 +1,6 @@
 # Machine-Local Tech Lead Overlay
 
-Run `gongyu config show` for routes, harness capabilities, and the Primary Tech Lead.
+Run `gongyu config show` for routes, harness capabilities, and registered Tech Leads.
 Run `gongyu ledger role list` for roles and `gongyu ledger matrix` for qualification.
 
 ## Harness Notes

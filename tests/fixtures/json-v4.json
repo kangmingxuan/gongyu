@@ -1,6 +1,6 @@
 {
   "doctor": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 0,
@@ -23,14 +23,24 @@
       "deviations": [],
       "path": "<home>/.agents/local/tech-lead.md"
     },
-    "primary_lead": null,
-    "primary_lead_problem": "Primary Tech Lead is unset.",
+    "leads": [],
+    "lead_problems": [
+      {
+        "harness": null,
+        "message": "No Tech Lead is registered."
+      }
+    ],
     "ledger": {
       "exists": false,
       "valid": false,
       "open_attempts": 0,
       "matrix_bytes": 0,
       "active_decisions": 0
+    },
+    "permissions": {
+      "issues": [],
+      "warnings": [],
+      "not_inspected": {}
     },
     "shadows": [],
     "herdr": null,
@@ -41,7 +51,7 @@
     }
   },
   "doctor strict": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 1,
@@ -64,14 +74,24 @@
       "deviations": [],
       "path": "<home>/.agents/local/tech-lead.md"
     },
-    "primary_lead": null,
-    "primary_lead_problem": "Primary Tech Lead is unset.",
+    "leads": [],
+    "lead_problems": [
+      {
+        "harness": null,
+        "message": "No Tech Lead is registered."
+      }
+    ],
     "ledger": {
       "exists": false,
       "valid": false,
       "open_attempts": 0,
       "matrix_bytes": 0,
       "active_decisions": 0
+    },
+    "permissions": {
+      "issues": [],
+      "warnings": [],
+      "not_inspected": {}
     },
     "shadows": [],
     "herdr": null,
@@ -82,7 +102,7 @@
     }
   },
   "apply check": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "apply",
     "version": "<release>",
     "exit_code": 1,
@@ -108,7 +128,7 @@
     }
   },
   "show list": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "show",
     "version": "<release>",
     "exit_code": 0,
@@ -193,14 +213,14 @@
     "next": "gongyu show docs/setup.md"
   },
   "show asset": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "show",
     "version": "<release>",
     "exit_code": 0,
     "id": "docs/json.md"
   },
   "show error": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "show",
     "version": "<release>",
     "exit_code": 2,
@@ -211,7 +231,7 @@
     }
   },
   "uninstall": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "uninstall",
     "version": "<release>",
     "exit_code": 0,
@@ -222,7 +242,7 @@
     }
   },
   "uninstall error": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "uninstall",
     "version": "<release>",
     "exit_code": 2,
@@ -241,7 +261,7 @@
     }
   },
   "ledger open missing": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -252,7 +272,7 @@
     "next": "No ledger exists yet. Run gongyu ledger assign --help --home <home>"
   },
   "ledger log missing": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -265,7 +285,7 @@
     "next": "No ledger exists yet. Run gongyu ledger assign --help --home <home>"
   },
   "ledger role list": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -323,7 +343,7 @@
     "next": "gongyu ledger matrix --home <home>"
   },
   "config capability list": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
@@ -363,21 +383,18 @@
     "next": "gongyu config show --home <home>"
   },
   "config show": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
-    "primary_lead": null,
+    "leads": [],
+    "workers": [],
     "harnesses": [
       {
         "harness": "claude",
         "default_route": "default",
         "capabilities": [],
         "can_lead": true,
-        "launch_guards": {
-          "nested_delegation": true,
-          "hc_lifecycle": true
-        },
         "worker_permission_modes": [
           "manual",
           "acceptEdits",
@@ -391,17 +408,17 @@
           "high",
           "xhigh",
           "max"
-        ]
+        ],
+        "launch_guards": {
+          "nested_delegation": true,
+          "hc_lifecycle": true
+        }
       },
       {
         "harness": "agy",
         "default_route": "default",
         "capabilities": [],
         "can_lead": true,
-        "launch_guards": {
-          "nested_delegation": false,
-          "hc_lifecycle": false
-        },
         "worker_permission_modes": [
           "accept-edits",
           "auto"
@@ -414,29 +431,29 @@
           "high",
           "xhigh",
           "max"
-        ]
+        ],
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": false
+        }
       },
       {
         "harness": "codex",
         "default_route": "default",
         "capabilities": [],
         "can_lead": true,
+        "worker_permission_modes": [],
+        "effort_choices": null,
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        },
-        "worker_permission_modes": [],
-        "effort_choices": null
+        }
       },
       {
         "harness": "copilot",
         "default_route": "default",
         "capabilities": [],
         "can_lead": true,
-        "launch_guards": {
-          "nested_delegation": true,
-          "hc_lifecycle": true
-        },
         "worker_permission_modes": [],
         "effort_choices": [
           "default",
@@ -447,27 +464,30 @@
           "high",
           "xhigh",
           "max"
-        ]
+        ],
+        "launch_guards": {
+          "nested_delegation": true,
+          "hc_lifecycle": true
+        }
       },
       {
         "harness": "kimi",
         "default_route": "default",
         "capabilities": [],
         "can_lead": false,
+        "worker_permission_modes": [],
+        "effort_choices": null,
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        },
-        "worker_permission_modes": [],
-        "effort_choices": null
+        }
       }
     ],
     "subcommand": "show",
-    "next": "gongyu config show --home <home>",
-    "workers": []
+    "next": "gongyu config show --home <home>"
   },
   "apply": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -493,7 +513,7 @@
     }
   },
   "apply dry-run existing ledger": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -522,7 +542,7 @@
     }
   },
   "apply check existing ledger": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -551,7 +571,7 @@
     }
   },
   "apply existing ledger old sqlite": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -580,52 +600,53 @@
     }
   },
   "config lead refusal": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 2,
     "error": {
       "code": "invalid_usage",
       "message": "config lead requires --actor owner",
-      "hint": "Run 'gongyu config lead --help'."
+      "hint": "Run 'gongyu config lead add --help'."
     },
-    "subcommand": "lead"
+    "subcommand": "lead add"
   },
-  "config lead set": {
-    "schema_version": 3,
+  "config lead add": {
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
-    "primary_lead": {
-      "harness": "codex",
-      "route": "default",
-      "model": "example",
-      "effort": "high"
-    },
-    "subcommand": "lead",
+    "leads": [
+      {
+        "harness": "codex",
+        "route": "default",
+        "model": "example",
+        "effort": "high"
+      }
+    ],
+    "subcommand": "lead add",
     "next": "gongyu config show --home <home>"
   },
   "config show with lead": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
-    "primary_lead": {
-      "harness": "codex",
-      "route": "default",
-      "model": "example",
-      "effort": "high"
-    },
+    "leads": [
+      {
+        "harness": "codex",
+        "route": "default",
+        "model": "example",
+        "effort": "high"
+      }
+    ],
+    "workers": [],
     "harnesses": [
       {
         "harness": "claude",
         "default_route": "default",
         "capabilities": [],
         "can_lead": true,
-        "launch_guards": {
-          "nested_delegation": true,
-          "hc_lifecycle": true
-        },
         "worker_permission_modes": [
           "manual",
           "acceptEdits",
@@ -639,17 +660,17 @@
           "high",
           "xhigh",
           "max"
-        ]
+        ],
+        "launch_guards": {
+          "nested_delegation": true,
+          "hc_lifecycle": true
+        }
       },
       {
         "harness": "agy",
         "default_route": "default",
         "capabilities": [],
         "can_lead": true,
-        "launch_guards": {
-          "nested_delegation": false,
-          "hc_lifecycle": false
-        },
         "worker_permission_modes": [
           "accept-edits",
           "auto"
@@ -662,29 +683,29 @@
           "high",
           "xhigh",
           "max"
-        ]
+        ],
+        "launch_guards": {
+          "nested_delegation": false,
+          "hc_lifecycle": false
+        }
       },
       {
         "harness": "codex",
         "default_route": "default",
         "capabilities": [],
         "can_lead": true,
+        "worker_permission_modes": [],
+        "effort_choices": null,
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        },
-        "worker_permission_modes": [],
-        "effort_choices": null
+        }
       },
       {
         "harness": "copilot",
         "default_route": "default",
         "capabilities": [],
         "can_lead": true,
-        "launch_guards": {
-          "nested_delegation": true,
-          "hc_lifecycle": true
-        },
         "worker_permission_modes": [],
         "effort_choices": [
           "default",
@@ -695,27 +716,67 @@
           "high",
           "xhigh",
           "max"
-        ]
+        ],
+        "launch_guards": {
+          "nested_delegation": true,
+          "hc_lifecycle": true
+        }
       },
       {
         "harness": "kimi",
         "default_route": "default",
         "capabilities": [],
         "can_lead": false,
+        "worker_permission_modes": [],
+        "effort_choices": null,
         "launch_guards": {
           "nested_delegation": false,
           "hc_lifecycle": false
-        },
-        "worker_permission_modes": [],
-        "effort_choices": null
+        }
       }
     ],
     "subcommand": "show",
-    "next": "gongyu config show --home <home>",
-    "workers": []
+    "next": "gongyu config show --home <home>"
+  },
+  "ledger agent": {
+    "schema_version": 4,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "cards": [
+      {
+        "identity": {
+          "harness": "codex",
+          "route": "default",
+          "model": "example",
+          "effort": "high"
+        },
+        "is_lead": true,
+        "worker": null,
+        "bindings": [],
+        "notes": [],
+        "settings": {
+          "harness": "codex",
+          "default_route": "default",
+          "capabilities": [],
+          "can_lead": true,
+          "worker_permission_modes": [],
+          "effort_choices": null,
+          "launch_guards": {
+            "nested_delegation": false,
+            "hc_lifecycle": false
+          }
+        },
+        "acceptances": [],
+        "decisions": [],
+        "launcher_key": "codex-tech-lead"
+      }
+    ],
+    "subcommand": "agent",
+    "next": "For live launch checks and acceptance verification, run gongyu doctor --probe-versions --home <home> with the installation's home flags."
   },
   "doctor strict legacy overlay": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 1,
@@ -734,7 +795,7 @@
       {
         "path": "<home>/.agents/local/tech-lead.md",
         "line": 1,
-        "command": "gongyu config lead --help"
+        "command": "gongyu config lead add --help"
       }
     ],
     "overlay": {
@@ -743,26 +804,34 @@
         {
           "line": 1,
           "text": "## Active Matrix",
-          "reason": "Legacy H2 section 'Active Matrix'. Set the Primary Tech Lead with gongyu config lead. Query qualification with gongyu ledger matrix. Keep narrowing prose. Move widenings into Owner-Approved Deviations.",
-          "migration_command": "gongyu config lead --help"
+          "reason": "Legacy H2 section 'Active Matrix'. Register Tech Leads with gongyu config lead add. Query qualification with gongyu ledger matrix. Keep narrowing prose. Move widenings into Owner-Approved Deviations.",
+          "migration_command": "gongyu config lead add --help"
         }
       ],
       "warnings": [],
       "deviations": [],
       "path": "<home>/.agents/local/tech-lead.md"
     },
-    "primary_lead": {
-      "harness": "codex",
-      "route": "default",
-      "model": "example",
-      "effort": "high"
-    },
+    "leads": [
+      {
+        "harness": "codex",
+        "route": "default",
+        "model": "example",
+        "effort": "high"
+      }
+    ],
+    "lead_problems": [],
     "ledger": {
       "exists": true,
       "valid": true,
       "open_attempts": 0,
       "matrix_bytes": 108,
       "active_decisions": 0
+    },
+    "permissions": {
+      "issues": [],
+      "warnings": [],
+      "not_inspected": {}
     },
     "shadows": [],
     "herdr": null,
@@ -773,7 +842,7 @@
     }
   },
   "doctor strict ready": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 0,
@@ -805,18 +874,26 @@
       ],
       "path": "<home>/.agents/local/tech-lead.md"
     },
-    "primary_lead": {
-      "harness": "codex",
-      "route": "default",
-      "model": "example",
-      "effort": "high"
-    },
+    "leads": [
+      {
+        "harness": "codex",
+        "route": "default",
+        "model": "example",
+        "effort": "high"
+      }
+    ],
+    "lead_problems": [],
     "ledger": {
       "exists": true,
       "valid": true,
       "open_attempts": 0,
       "matrix_bytes": 108,
       "active_decisions": 0
+    },
+    "permissions": {
+      "issues": [],
+      "warnings": [],
+      "not_inspected": {}
     },
     "shadows": [],
     "herdr": null,
@@ -826,8 +903,79 @@
       "converged": true
     }
   },
+  "ledger acceptance record": {
+    "schema_version": 4,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "acceptance": {
+      "harness": "codex",
+      "harness_version": "0.177.4",
+      "route": "default",
+      "launch_mode": "worker",
+      "result": "pass",
+      "report": "drill.md",
+      "actor": "tech-lead",
+      "created_at": "2026-01-01T00:00:00.000000Z",
+      "id": 1
+    },
+    "subcommand": "acceptance record",
+    "next": "gongyu ledger acceptance list --harness codex --home <home>"
+  },
+  "ledger acceptance list": {
+    "schema_version": 4,
+    "command": "ledger",
+    "version": "<release>",
+    "exit_code": 0,
+    "acceptances": [
+      {
+        "id": 1,
+        "harness": "codex",
+        "harness_version": "0.177.4",
+        "route": "default",
+        "launch_mode": "worker",
+        "result": "pass",
+        "report": "drill.md",
+        "actor": "tech-lead",
+        "created_at": "2026-01-01T00:00:00.000000Z"
+      }
+    ],
+    "subcommand": "acceptance list",
+    "next": "gongyu ledger open --home <home>"
+  },
+  "doctor probed acceptances": {
+    "clis": {
+      "claude": {
+        "acceptances": []
+      },
+      "agy": {
+        "acceptances": []
+      },
+      "codex": {
+        "acceptances": [
+          {
+            "id": 1,
+            "route": "default",
+            "launch_mode": "worker",
+            "result": "pass",
+            "harness_version": "0.177.4",
+            "created_at": "2026-01-01T00:00:00.000000Z",
+            "verified": true
+          }
+        ]
+      },
+      "copilot": {
+        "acceptances": []
+      },
+      "kimi": {
+        "acceptances": []
+      }
+    },
+    "version": "<release>",
+    "schema_version": 4
+  },
   "doctor strict overlay warnings": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 0,
@@ -858,18 +1006,26 @@
       ],
       "path": "<home>/.agents/local/tech-lead.md"
     },
-    "primary_lead": {
-      "harness": "codex",
-      "route": "default",
-      "model": "example",
-      "effort": "high"
-    },
+    "leads": [
+      {
+        "harness": "codex",
+        "route": "default",
+        "model": "example",
+        "effort": "high"
+      }
+    ],
+    "lead_problems": [],
     "ledger": {
       "exists": true,
       "valid": true,
       "open_attempts": 0,
       "matrix_bytes": 108,
       "active_decisions": 0
+    },
+    "permissions": {
+      "issues": [],
+      "warnings": [],
+      "not_inspected": {}
     },
     "shadows": [],
     "herdr": null,
@@ -879,17 +1035,17 @@
       "converged": true
     }
   },
-  "config lead clear": {
-    "schema_version": 3,
+  "config lead remove": {
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
-    "primary_lead": null,
-    "subcommand": "lead",
+    "leads": [],
+    "subcommand": "lead remove",
     "next": "gongyu config show --home <home>"
   },
   "doctor strict unset lead": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 1,
@@ -920,14 +1076,24 @@
       ],
       "path": "<home>/.agents/local/tech-lead.md"
     },
-    "primary_lead": null,
-    "primary_lead_problem": "Primary Tech Lead is unset.",
+    "leads": [],
+    "lead_problems": [
+      {
+        "harness": null,
+        "message": "No Tech Lead is registered."
+      }
+    ],
     "ledger": {
       "exists": true,
       "valid": true,
       "open_attempts": 0,
       "matrix_bytes": 108,
       "active_decisions": 0
+    },
+    "permissions": {
+      "issues": [],
+      "warnings": [],
+      "not_inspected": {}
     },
     "shadows": [],
     "herdr": null,
@@ -938,7 +1104,7 @@
     }
   },
   "ledger role add": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -952,7 +1118,7 @@
     "next": "gongyu ledger role list --home <home>"
   },
   "config capability add": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
@@ -965,7 +1131,7 @@
     "next": "gongyu config capability list --home <home>"
   },
   "config route": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
@@ -974,18 +1140,18 @@
       "default_route": "edge",
       "capabilities": [],
       "can_lead": true,
+      "worker_permission_modes": [],
+      "effort_choices": null,
       "launch_guards": {
         "nested_delegation": false,
         "hc_lifecycle": false
-      },
-      "worker_permission_modes": [],
-      "effort_choices": null
+      }
     },
     "subcommand": "route",
     "next": "gongyu config show --home <home>"
   },
   "config capabilities": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
@@ -996,18 +1162,18 @@
         "evidence"
       ],
       "can_lead": true,
+      "worker_permission_modes": [],
+      "effort_choices": null,
       "launch_guards": {
         "nested_delegation": false,
         "hc_lifecycle": false
-      },
-      "worker_permission_modes": [],
-      "effort_choices": null
+      }
     },
     "subcommand": "capabilities",
     "next": "gongyu config show --home <home>"
   },
   "ledger assign": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1033,7 +1199,7 @@
     "next": "gongyu ledger assess --attempt-id attempt --outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home <home>"
   },
   "ledger assign error": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 2,
@@ -1045,7 +1211,7 @@
     "subcommand": "assign"
   },
   "ledger note set": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1061,7 +1227,7 @@
     "next": "gongyu ledger note list --harness codex --home <home>"
   },
   "ledger note list": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1077,7 +1243,7 @@
     "next": "gongyu ledger matrix --home <home>"
   },
   "ledger open": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1112,7 +1278,7 @@
     "next": "gongyu ledger assess --help --home <home>"
   },
   "ledger note clear": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1125,7 +1291,7 @@
     "next": "gongyu ledger note list --harness codex --home <home>"
   },
   "ledger remove-agent error": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 1,
@@ -1137,7 +1303,7 @@
     "subcommand": "remove-agent"
   },
   "ledger assess": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1148,7 +1314,7 @@
     "next": "gongyu ledger matrix --home <home>"
   },
   "ledger decide": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1157,6 +1323,9 @@
     "attempt_id": null,
     "binding": null,
     "binding_created": false,
+    "actor": "tech-lead",
+    "target": null,
+    "expires_at": "2026-01-01T01:00:00.000000Z",
     "scope": "agent",
     "agent": {
       "harness": "codex",
@@ -1168,7 +1337,7 @@
     "next": "gongyu ledger open --home <home>"
   },
   "ledger matrix": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1193,7 +1362,7 @@
     "next": "gongyu ledger open --home <home>"
   },
   "ledger log": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1270,7 +1439,7 @@
     "next": "gongyu ledger open --home <home>"
   },
   "ledger remove-agent": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "ledger",
     "version": "<release>",
     "exit_code": 0,
@@ -1287,7 +1456,7 @@
     "next": "gongyu ledger matrix --home <home>"
   },
   "config nested error": {
-    "schema_version": 3,
+    "schema_version": 4,
     "command": "config",
     "version": "<release>",
     "exit_code": 2,
@@ -1297,76 +1466,5 @@
       "hint": "Run 'gongyu config capability add --help'."
     },
     "subcommand": "capability add"
-  },
-  "ledger acceptance record": {
-    "schema_version": 3,
-    "command": "ledger",
-    "version": "<release>",
-    "exit_code": 0,
-    "acceptance": {
-      "harness": "codex",
-      "harness_version": "0.177.4",
-      "route": "default",
-      "launch_mode": "worker",
-      "result": "pass",
-      "report": "drill.md",
-      "actor": "tech-lead",
-      "created_at": "2026-01-01T00:00:00.000000Z",
-      "id": 1
-    },
-    "subcommand": "acceptance record",
-    "next": "gongyu ledger acceptance list --harness codex --home <home>"
-  },
-  "ledger acceptance list": {
-    "schema_version": 3,
-    "command": "ledger",
-    "version": "<release>",
-    "exit_code": 0,
-    "acceptances": [
-      {
-        "id": 1,
-        "harness": "codex",
-        "harness_version": "0.177.4",
-        "route": "default",
-        "launch_mode": "worker",
-        "result": "pass",
-        "report": "drill.md",
-        "actor": "tech-lead",
-        "created_at": "2026-01-01T00:00:00.000000Z"
-      }
-    ],
-    "subcommand": "acceptance list",
-    "next": "gongyu ledger open --home <home>"
-  },
-  "doctor probed acceptances": {
-    "clis": {
-      "claude": {
-        "acceptances": []
-      },
-      "agy": {
-        "acceptances": []
-      },
-      "codex": {
-        "acceptances": [
-          {
-            "id": 1,
-            "route": "default",
-            "launch_mode": "worker",
-            "result": "pass",
-            "harness_version": "0.177.4",
-            "created_at": "2026-01-01T00:00:00.000000Z",
-            "verified": true
-          }
-        ]
-      },
-      "copilot": {
-        "acceptances": []
-      },
-      "kimi": {
-        "acceptances": []
-      }
-    },
-    "version": "<release>",
-    "schema_version": 3
   }
 }

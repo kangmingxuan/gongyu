@@ -52,8 +52,8 @@ class AssetTests(unittest.TestCase):
                     source += body
                 self.assertEqual(assets.read(key), source)
 
-    def test_capability_probe_sections_match_builtin_catalog(self):
-        skill = assets.read("skills/capability-probe/SKILL.md").decode("utf-8")
+    def test_harness_probe_sections_match_builtin_catalog(self):
+        skill = assets.read("skills/harness-probe/SKILL.md").decode("utf-8")
         headings = re.findall(r"^### (.+)$", skill, flags=re.MULTILINE)
         self.assertCountEqual([heading.strip("`") for heading in headings], ledger.BUILTIN_CAPABILITIES)
 

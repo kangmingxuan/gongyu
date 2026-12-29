@@ -188,9 +188,12 @@ class MultiLeadTests(HostCase):
 
     def test_card_matches_shared_pool_and_worker_but_only_the_exact_lead(self):
         self.call("apply", "--runtime", "none")
+        for harness in ("codex", "agy"):
+            self.call("config", "route", "--harness", harness, "--route", "edge")
         self.set_lead(route="edge", effort="high")
         self.set_lead("agy", route="edge", effort="high")
         self.call("config", "worker", "add", *self.selector, "--effort", "high")
+        self.call("config", "route", "--harness", "codex", "--route", "default")
         self.call("ledger", "assign", *self.selector, "--role", "implementation", "--task-id", "default-route",
                   "--effort", "high", "--trust-level", "trusted")
         decision = self.call("ledger", "decide", "--action", "cooldown", "--reason", "fixture",
@@ -216,7 +219,8 @@ class MultiLeadTests(HostCase):
         self.call("config", "capabilities", "--harness", "codex", "--set", "browser")
         for flags in (self.selector[:2], self.selector):
             self.call("ledger", "note", "set", *flags, "--note", "Check the output")
-        for route in ("default", "edge"):
+        for route in ("edge", "default"):
+            self.call("config", "route", "--harness", "codex", "--route", route)
             self.call("ledger", "acceptance", "record", "--harness", "codex", "--route", route,
                       "--launch-mode", "worker", "--result", "pass", "--report", "test.md")
         for i in range(7):

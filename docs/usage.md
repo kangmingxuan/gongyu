@@ -9,7 +9,7 @@
 5. Verify that the launch terminal uses the intended harness home. Doctor adds a `CODEX_HOME` or `COPILOT_HOME` assignment only when the selected home differs from the one that doctor's own environment resolves.
 6. Have the owner choose a registered Tech Lead. Run the command for that harness in `launch_commands` (one `Launch:` line per lead). There is no default. On Windows, run printed commands in PowerShell, not `cmd.exe`; see [docs/advanced.md](advanced.md#cli-output-modes-and-redirection) for placeholders and escaped paths.
 
-Run `gongyu config show` to list registered Tech Leads. Launch arguments depend on the chosen harness, model, and effort. Doctor omits the effort flag when the configured effort is `default`. The route identifies the agent in SQLite. Configure and verify the corresponding access path in the harness.
+Run `gongyu config show` to list registered Tech Leads. Launch arguments depend on the chosen harness, model, and effort. Doctor omits the effort flag when the configured effort is `default`.
 
 New ledger and config identities use the same identifier rules. Models and routes allow word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`, with single spaces between words. Effort allows ASCII letters, digits, underscores, dots, and hyphens. Each value must start with a character other than a hyphen. Gongyu trims and lowercases routes and efforts. Model IDs preserve case and must have no outer whitespace. Malformed new values return `invalid_usage`.
 
@@ -20,7 +20,7 @@ New ledger and config identities use the same identifier rules. Models and route
 
 Kimi is worker-only. For Kimi, `--effort` records the expected `[thinking] effort` value for the Kimi config. Gongyu does not change the Kimi config. The worker launch argv stays the same for a given model. The Tech Lead confirms the displayed effort matches the assigned effort before scoring. Read the template with `gongyu show herdr/templates/kimi.md.template`.
 
-Use `gongyu config lead add --harness <harness> --model "<model>" --effort <effort> --actor owner` to register or replace one lead. Add `--route <route>` to override the configured route. Use `gongyu config lead remove --harness <harness> --actor owner` to unregister a lead without deleting the agent. Confirm the list with `gongyu config show`.
+Use `gongyu config lead add --harness <harness> --model "<model>" --effort <effort> --actor owner` to register or replace one lead. Omit `--route` or supply the configured route. Use `gongyu config lead remove --harness <harness> --actor owner` to unregister a lead without deleting the agent. Confirm the list with `gongyu config show`.
 
 Under `--runtime herdr`, apply writes Tech Lead launchers and worker templates. Run `gongyu config worker add` or `gongyu config worker remove` with `--harness`, `--model`, and `--effort` to update the worker list. Read it back with `gongyu config show`. Run `gongyu apply` after changes to the lead or worker list, then verify with `gongyu doctor --strict`. [Herdr launch assets](advanced.md#1-herdr-gui-integration-herdr-app--hc)
 
@@ -131,11 +131,19 @@ gongyu ledger matrix --role code-review
 gongyu ledger matrix --refresh
 ```
 
+### Harness routes
+
+A route names the channel a harness uses on this machine, such as a third-party provider, gateway, or local proxy. Each harness has exactly one route per machine. Gongyu does not support two simultaneous channels for one harness. The owner sets up the channel in the harness's own configuration, login, or launch environment.
+
+Record the name with `gongyu config route --harness codex --route gateway`. The initial name is `default`. Check the result with `gongyu config show`. Gongyu stores the name in SQLite. It does not change launch arguments or switch channels.
+
+After a change, register any affected Tech Lead again with `gongyu config lead add`. Run [harness-probe](../skills/harness-probe/SKILL.md) before using the route. Repeat the probe after a login change or harness update. Gongyu retains capability tags and acceptance history. Use only tags verified on the current route in the same probe.
+
 ### Harness acceptance
 
-Use `gongyu doctor --probe-versions` to check worker acceptance for the intended route. Doctor shows `fail` for a recorded failure and `unverified` for a recorded pass when the installed version is unavailable. If acceptance is missing or stale, use the next dispatch to that harness as the supervised drill. Confirm startup and trust handling, read back model and effort, verify the literal parent callback and the launch guards from `gongyu config show`, and check that the worker stayed in scope.
+Use `gongyu doctor --probe-versions` to check acceptance for the current route in each supported launch mode. Doctor shows `fail` for a recorded failure and `unverified` for a recorded pass when the installed version is unavailable. If worker acceptance is missing or stale, start a supervised drill. Follow `harness-probe` to verify the channel in a fresh session before any task input. Confirm startup and trust handling, read back model and effort, verify the literal parent callback and the launch guards from `gongyu config show`, and check that the worker stayed in scope.
 
-Record the outcome with a path or reference to the drill evidence. The route defaults to the configured harness route. The actor defaults to `tech-lead`. Use `--actor owner` when the owner records the result.
+Record the outcome with a path or reference to the drill evidence. Omit `--route` or supply the current harness route. The actor defaults to `tech-lead`. Use `--actor owner` when the owner records the result.
 
 ```sh
 gongyu ledger acceptance record --harness codex --launch-mode worker --result pass --report drills/worker.md
@@ -143,7 +151,7 @@ gongyu ledger acceptance record --harness codex --launch-mode worker --result pa
 
 Gongyu probes the installed version when you omit `--harness-version`. A pass requires a successful probe, including when you supply a version. The supplied version must match the installed version. For a failed drill, you can supply the tested version even after the CLI changes.
 
-List the records newest first. Omit `--harness` to include all harnesses. Append a record to correct an earlier result.
+List the records newest first. Omit `--harness` to include all harnesses. Append a record to correct an earlier result on the current route. Historical routes remain readable.
 
 ```sh
 gongyu ledger acceptance list --harness codex
@@ -164,8 +172,8 @@ The card reads the ledger and harness registry. It shows recorded acceptance and
 
 ## Upgrade from 0.13
 
-1. Use `gongyu config lead add` to register each owner-approved Tech Lead. Use the exact harness, route, model, and effort. Pass `--actor owner` and the existing `--home` if specified.
-2. Move structured values into SQLite with `gongyu config route` and `gongyu config capabilities`. Read back the result with `gongyu config show`. Use `gongyu ledger role list` for roles and `gongyu ledger matrix` for current qualification.
+1. Record the [harness routes](#harness-routes). Use `gongyu config lead add` to register each owner-approved Tech Lead. Use the exact harness, route, model, and effort. Pass `--actor owner` and the existing `--home` if specified.
+2. Use `gongyu config capabilities` for verified tags. Read back the result with `gongyu config show`. Use `gongyu ledger role list` for roles and `gongyu ledger matrix` for current qualification.
 3. Rewrite the overlay using only Harness Notes, Dispatch Preferences, Herdr Templates & Delegation, Pending Upstream, and Owner-Approved Deviations. See [overlay rules](overlays.md#prose-overlay).
    - Restate `Delegation override: DISABLED` and any narrower delegation bounds as explicit sentences under Herdr Templates & Delegation. For example, write “Ask the owner before approving any worker prompt.”
    - Move every dated widening into Owner-Approved Deviations. Give each entry the owner decision date and scope.
@@ -196,7 +204,7 @@ To start a fresh ledger on 0.13:
 
 ### Assignment and Assessment
 
-Run `gongyu ledger role list` to choose a declared role. Run `gongyu config show` to check the harness's default route and captured effort choices. For a new attempt, provide `--effort` and `--trust-level`. Use `default` for the harness default. If a value falls outside the harness's captured choices, a new assignment warns and records the supplied effort. Verify the effective value in the harness. When you omit `--route`, the CLI uses the configured default.
+Run `gongyu ledger role list` to choose a declared role. Run `gongyu config show` to check the harness's default route and captured effort choices. For a new attempt, provide `--effort` and `--trust-level`. Use `default` for the harness default. If a value falls outside the harness's captured choices, a new assignment warns and records the supplied effort. Verify the effective value in the harness. New attempts use the configured route. An explicit `--route` must match it.
 
 Use the same task ID across retries, including the exact ID of a legacy task. New task IDs and new attempt IDs must have no outer whitespace or control characters. Replay a stored assignment with its exact ID. Omitted identity fields such as route and effort keep the recorded values. A conflicting value fails.
 
@@ -237,7 +245,7 @@ gongyu ledger note clear --harness codex --model "<model>"
 
 The JSON decision receipt also includes `actor`, `target`, and `expires_at`. The target and expiry are null when they do not apply.
 
-Match an existing binding exactly. The CLI trims and lowercases harness, route, and effort. If you omit the route in a decision tuple, Gongyu looks for an existing binding on the harness default route from `gongyu config show`. If you omit effort, Gongyu looks for an existing binding with effort `default`. Check the current tuple and qualification with `gongyu ledger matrix`. Use `gongyu ledger role list` to check the role. Only an owner decision to retire or promote a primary can create a new binding. Provide both `--route` and `--effort` explicitly when creating the binding. Use `--effort default` to select the harness default. Check the receipt for the resolved binding and whether the CLI created it.
+Match an existing binding exactly. The CLI trims and lowercases harness, route, and effort. If you omit the route in a decision tuple, Gongyu looks for an existing binding on the harness default route from `gongyu config show`. If you omit effort, Gongyu looks for an existing binding with effort `default`. Check the current tuple and qualification with `gongyu ledger matrix`. Use `gongyu ledger role list` to check the role. Only an owner decision to retire or promote a primary can create a new binding. Supply the current route and effort explicitly with `--route` and `--effort` when creating the binding. Use `--effort default` to select the harness default. Check the receipt for the resolved binding and whether the CLI created it.
 
 When a decision selects an existing binding or agent, you can use its stored identifiers, including legacy values. New bindings and route selectors for pool cooldowns must follow the current identifier rules.
 
@@ -282,9 +290,9 @@ gongyu ledger open -v
 
 Run `gongyu ledger role list` for current role definitions and verification methods. Use `gongyu ledger role add` to declare a local role. Gongyu maintains its built-in definitions. If a packaged name collides with a local name, the catalog lists the collision and preserves the local entry. Existing attempts can still close. Choose a different name for new use.
 
-Run `gongyu config capability list` for the capability vocabulary. Run `gongyu config show` for current harness settings. The database supplies the current values if they differ from the overlay. Report the drift. Set a default route or replace a capability set with the commands below. An empty `--set` clears the set. A matrix filter with multiple `--capability` flags requires all listed capabilities.
+Run `gongyu config capability list` for the capability vocabulary. Run `gongyu config show` for current harness settings. The database supplies the current values if they differ from the overlay. Report the drift. Record the [harness route](#harness-routes) or replace a capability set with the commands below. An empty `--set` clears the set. A matrix filter with multiple `--capability` flags requires all listed capabilities.
 
-Follow the [capability-probe skill](../skills/capability-probe/SKILL.md) before recording or changing tags. View it with `gongyu show capability-probe`. With supported SQLite, `gongyu apply` synchronizes the built-in catalog in an existing valid ledger. The preview and check report the sync as a note. A stale catalog alone does not fail `--check`. `gongyu ledger matrix --refresh` also synchronizes the catalog.
+Follow the [harness-probe skill](../skills/harness-probe/SKILL.md) before recording or changing tags. View it with `gongyu show harness-probe`. With supported SQLite, `gongyu apply` synchronizes the built-in catalog in an existing valid ledger. The preview and check report the sync as a note. A stale catalog alone does not fail `--check`. `gongyu ledger matrix --refresh` also synchronizes the catalog.
 
 The owner registers an installed connector or MCP server with `gongyu config capability add`. Use the `connector-` prefix followed by the service name. State the account scope and the writes the connector can perform in the description. Registration gives standing consent for reads and the non-destructive writes listed in the registration description within the registered account scope. Delivery actions still require owner authorization. Probe only registered connectors.
 

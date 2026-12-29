@@ -637,11 +637,24 @@ assert 'rich' not in sys.modules
         self.assertIn("Guardrail breach: true", log)
 
     def test_owner_created_binding_receipt(self):
+        self.call("config", "route", "--harness", "codex", "--route", "fast")
         receipt = self.output("ledger", "decide", "--home", self.home, "--action", "retire", "--actor", "owner",
                               "--harness", "codex", "--role", "code-review", "--model", "example", "--route", "fast",
                               "--effort", "high", "--reason", "excluded")
         self.assertIn("binding created", receipt.lower())
         self.assertIn("code-review | codex / fast / example / high", receipt)
+
+    def test_route_change_keeps_historical_pass_separate_in_doctor(self):
+        opts = ("--home", self.home, "--color=never")
+        self.call("ledger", "acceptance", "record", "--harness", "codex", "--report", "drill.md",
+                  "--launch-mode", "worker", "--result", "pass")
+        warning = self.output("config", "route", *opts, "--harness", "codex", "--route", "edge")
+        for text in ("Capability tags", "acceptance", "harness-probe"):
+            self.assertIn(text, warning)
+        report = self.output("doctor", *opts, "--harnesses", "codex", "--runtime", "none", "--probe-versions")
+        for text in ("edge/worker: no acceptance", "edge/lead: no acceptance", "harness-probe",
+                     "history: default/worker: verified"):
+            self.assertIn(text, " ".join(report.split()))
 
     def test_acceptance_receipt_history_and_doctor_summary(self):
         opts = ("--home", self.home, "--color=never")
@@ -854,6 +867,8 @@ assert 'rich' not in sys.modules
         roles = ("design-consultation", "code-review", "design-consultation", "code-review")
         models = ("vendor/specialized-model-2026-12", "another-model", "vendor/specialized-model-2026-12", "routed-model")
         for i, (role, model) in enumerate(zip(roles, models)):
+            if i == 3:
+                self.call("config", "route", "--harness", "codex", "--route", "custom")
             effort = "high" if i == 0 else "default"
             self.call("ledger", "assign", "--attempt-id", f"attempt-{i}", "--model", model, "--role", role,
                       "--harness", "codex", "--task-id", f"task-{i}", "--effort", effort,

@@ -29,7 +29,7 @@ Gongyu separates the **Tech Lead** from **Workers**:
 
 Effective routing matches **both** harness capabilities and model independence:
 
-- **Capability-first & data-class gate**: before declining a task or returning manual steps to the human, query `gongyu config show` and classify input trust (`trusted` vs. `untrusted-external`). Filter `gongyu ledger matrix` with `--capability` for each required operation. Route the task to a harness with the verified capabilities, or split primary evidence capture from reasoning and review. Follow the [capability-probe skill](../skills/capability-probe/SKILL.md) before recording tags.
+- **Capability-first & data-class gate**: before declining a task or returning manual steps to the human, query `gongyu config show` and classify input trust (`trusted` vs. `untrusted-external`). Filter `gongyu ledger matrix` with `--capability` for each required operation. Route the task to a harness with the verified capabilities, or split primary evidence capture from reasoning and review. Follow the [harness-probe skill](../skills/harness-probe/SKILL.md) before recording tags.
 - **Cross-family floor**: whenever a change affects **command execution, effective permissions, data handling, or a shared rule** (or when impact is uncertain), require at least one checker from a **different model family than the last substantive editor**. Two CLIs running the same model family share correlated blind spots and do not satisfy cross-family review.
 
 ### Dynamic 4-Tuple `(harness, route, model, effort) x Role` Mapping
@@ -37,7 +37,7 @@ Effective routing matches **both** harness capabilities and model independence:
 Real-world reliability depends on the full execution tuple, not a model name alone:
 
 - **`harness`**: CLI tool adapters, prompt framing, batch/browser tools, and permission mechanics (`claude`, `agy`, `codex`, `copilot`, and worker-only `kimi`; read current harness settings and lead eligibility with `gongyu config show`).
-- **`route`**: access path to the model. Read default routes with `gongyu config show` and recorded routes with `gongyu ledger matrix`.
+- **`route`**: the channel the owner configures in the harness. Each harness has one route per machine. Check the current route with `gongyu config show`. Use only matching rows from `gongyu ledger matrix` for new attempts.
 - **`model`**: exact pinned model identifier.
 - **`effort`**: reasoning effort. Use `default` for the harness default. Read recorded efforts with `gongyu ledger matrix`. For Kimi, `--effort` records the expected `[thinking] effort` value for the Kimi config. Gongyu does not change the Kimi config. It does not change launch argv; confirm the displayed effort before scoring.
 - **`role`**: task class and verification method. Read the current catalog with `gongyu ledger role list`.
@@ -127,6 +127,6 @@ flowchart LR
     Hot -->|"fast read per dispatch"| TL["Tech Lead Routing"]
 ```
 
-- **Cold (`~/.agents/local/runs/YYYY/MM/YYYY-MM-DD-<topic>/`)**: full dispatch briefs (`brief-<worker>-r<round>.md`, or `brief.md` when shared), per-round worker reports (`result-<worker>-r<round>.md`), capability probe records (`probe-<worker>-r<round>.md`), and raw verification outputs. Kept outside repositories and read on demand when auditing specific runs (`gongyu doctor` reports any legacy dispatch log for owner review).
+- **Cold (`~/.agents/local/runs/YYYY/MM/YYYY-MM-DD-<topic>/`)**: full dispatch briefs (`brief-<worker>-r<round>.md`, or `brief.md` when shared), per-round worker reports (`result-<worker>-r<round>.md`), harness probe records (`probe-<worker>-r<round>.md`), and raw verification outputs. Kept outside repositories and read on demand when auditing specific runs (`gongyu doctor` reports any legacy dispatch log for owner review).
 - **Warm (`~/.agents/local/ledger.db`)**: transactional SQLite database storing structured attempt records, scored outcomes, automatic lifecycle transitions, cooldowns, and temporary approval grants. Use `gongyu ledger open` to recover unassessed attempts, active grants, and cooldowns after session resume or compaction without rebuilding `matrix.md`. Use `gongyu ledger log` to inspect past events.
 - **Hot (`~/.agents/local/matrix.md`)**: compact Routing Matrix snapshot capped at **6,000 UTF-8 bytes**, regenerated automatically on `assess`, `decide`, `remove-agent`, and `matrix --refresh`. Use `gongyu ledger matrix` to read current routing evidence without writing. The `--role` and `--capability` filters affect only displayed output.

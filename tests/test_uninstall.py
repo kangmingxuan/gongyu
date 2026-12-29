@@ -84,9 +84,60 @@ class UninstallTests(HostCase):
         self.assertEqual(self.call("uninstall")["summary"], {"mode": "uninstall", "planned_removals": 0})
         self.assertEqual(self.call("doctor")["summary"]["state"], "fresh")
 
-    def test_capability_probe_skill_tracks_selected_harnesses(self):
+    def test_apply_upgrades_only_unmodified_probe_and_exact_links(self):
+        from hashlib import sha256
+
+        self.put(".agents/gongyu.json", json.dumps({"schema_version": 2, "gongyu_version": "0.21.0",
+                                                   "harnesses": ["claude", "agy"], "runtime": "none"}))
+        data = b"---\nname: capability-probe\n---\nPublished probe\n"
+        old = self.put(".agents/skills/capability-probe/SKILL.md", data)
+        links = [self.home / root / old.parent.name for root in (".claude/skills", ".gemini/config/skills")]
+        for link in links:
+            link.parent.mkdir(parents=True)
+            link_directory(link, old.parent)
+        with patch("gongyu.apply.OLD_PROBE_DIGESTS", {sha256(data).hexdigest()}):
+            old.write_bytes(data + b"Owner notes")
+            self.call("apply", "--update-core")
+            self.assertEqual(old.read_bytes(), data + b"Owner notes")
+            self.assertTrue(all(paths.points_to(link, old.parent) for link in links))
+            old.write_bytes(data)
+            note = self.put(old.parent / "notes.md", "Owner notes")
+            self.call("apply", "--check")
+            self.assertEqual(note.read_bytes(), b"Owner notes")
+            note.unlink()
+            preview = self.call("apply", "--dry-run")
+            removed = {a["path"] for a in preview["actions"] if a["status"] == "remove"}
+            self.assertTrue(set(map(str, [old, *links])) <= removed)
+            self.assertTrue(old.exists())
+            remove = uninstall.remove
+
+            def edit_before_removal(action):
+                if action.path == old:
+                    old.write_bytes(data + b"New notes")
+                remove(action)
+
+            with patch.object(uninstall, "remove", side_effect=edit_before_removal):
+                self.call("apply", code=1)
+            self.assertEqual(old.read_bytes(), data + b"New notes")
+            self.assertTrue(all(paths.points_to(link, old.parent) for link in links))
+            old.write_bytes(data)
+            paths.remove_directory_link(links[1], old.parent)
+            foreign = self.root / "independent"
+            foreign.mkdir()
+            link_directory(links[1], foreign)
+            with patch("gongyu.ledger.sync_catalogs", side_effect=ValueError("rollback")):
+                self.call("apply", code=1)
+            self.assertTrue(paths.points_to(links[0], old.parent))
+            self.assertEqual(old.read_bytes(), data)
+            self.call("apply")
+            self.assertFalse(old.parent.exists())
+            self.assertFalse(os.path.lexists(links[0]))
+            self.assertTrue(paths.points_to(links[1], foreign))
+            self.call("apply", "--check")
+
+    def test_harness_probe_skill_tracks_selected_harnesses(self):
         self.which.side_effect = lambda name: name
-        asset = Path("skills/capability-probe/SKILL.md")
+        asset = Path("skills/harness-probe/SKILL.md")
         link_roots = {"claude": ".claude/skills", "agy": ".gemini/config/skills"}
         for harness in HARNESSES:
             with self.subTest(harness=harness):
@@ -95,7 +146,7 @@ class UninstallTests(HostCase):
                 core = self.home / ".agents" / asset
                 self.call("apply", "--harnesses", harness, "--runtime", "none")
                 self.assertEqual(core.read_bytes(), (ROOT / asset).read_bytes())
-                links = {key: self.home / root / "capability-probe" for key, root in link_roots.items()}
+                links = {key: self.home / root / "harness-probe" for key, root in link_roots.items()}
                 for key, link in links.items():
                     if key == harness:
                         self.assertTrue(paths.points_to(link, core.parent))
@@ -160,7 +211,7 @@ class UninstallTests(HostCase):
     def test_core_ownership_is_in_frontmatter(self):
         source = self.put(".agents/sources/tech-lead.md", "---\nname: other\ndescription: Other\n---\nname: tech-lead\n")
         skill = self.put(".agents/skills/dispatch-brief/SKILL.md", "---\nname: other\n---\nname: dispatch-brief\n")
-        probe = self.put(".agents/skills/capability-probe/SKILL.md", "---\nname: dispatch-brief\n---\nOwner skill\n")
+        probe = self.put(".agents/skills/harness-probe/SKILL.md", "---\nname: dispatch-brief\n---\nOwner skill\n")
         before = snapshot(self.home)
         result = self.call("uninstall")
         self.assertEqual({row["status"] for row in result["actions"] if row["group"] == "core"}, {"skip"})
@@ -170,7 +221,7 @@ class UninstallTests(HostCase):
         self.assertIn({"group": "core", "path": str(skill), "status": "skip"}, result["actions"])
         source.write_bytes(b"---\nname: tech-lead\ndescription: Older release\n---\nOld policy\n")
         skill.write_bytes(b"---\nname: dispatch-brief\n---\nOld skill\n")
-        probe.write_bytes(b"---\nname: capability-probe\n---\nPublished skill\n")
+        probe.write_bytes(b"---\nname: harness-probe\n---\nPublished skill\n")
         self.call("uninstall")
         self.assertFalse(source.exists())
         self.assertFalse(skill.exists())

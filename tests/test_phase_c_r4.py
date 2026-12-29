@@ -325,6 +325,7 @@ class PhaseCFixTests(HostCase):
     def test_preview_includes_evidence_and_only_last_agent_note(self):
         identity = ('--harness', 'codex', '--model', 'example', '--effort', 'default')
         for attempt, route in (('first', 'default'), ('second', 'edge')):
+            self.call('config', 'route', '--harness', 'codex', '--route', route)
             self.call('ledger', 'assign', *identity, '--route', route, '--role', 'code-review',
                       '--task-id', attempt, '--attempt-id', attempt, '--trust-level', 'trusted')
             result = self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass')

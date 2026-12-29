@@ -25,6 +25,7 @@ class DoctorTests(HostCase):
         missing = self.call("doctor", "--strict", code=1)
         self.assertEqual(missing["leads"], [])
         self.assertIn("gongyu config lead add", missing["next"])
+        self.call("config", "route", "--harness", "codex", "--route", "edge")
         self.set_lead(route="edge", effort="high")
         ready = self.call("doctor", "--strict")
         self.assertEqual(ready["leads"][0], dict(harness="codex", route="edge", model="example", effort="high"))
@@ -187,6 +188,7 @@ class DoctorTests(HostCase):
                                    "--model", "example", "--effort", "default", code=2)
                 self.assertIn("--route", report["error"]["message"])
         self.assertEqual(self.call("config", "show")["leads"], [])
+        self.call("config", "route", "--harness", "codex", "--route", "Proxy/private-1.0:tag@a+b preview")
         report = self.set_lead(route="Proxy/private-1.0:tag@a+b preview",
                                model="vendor/model-1.0:tag@a+b preview", effort="EXTRA_HIGH")
         self.assertEqual(report["leads"][0]["route"], "proxy/private-1.0:tag@a+b preview")
@@ -305,7 +307,7 @@ class DoctorTests(HostCase):
         self.assertNotIn("launch_commands", result)
         self.assertIn("gongyu show roles/tech-lead.md", result["next"])
         self.assertIn("gongyu show skills/dispatch-brief/SKILL.md", result["next"])
-        self.assertNotIn("gongyu show skills/capability-probe/SKILL.md", result["next"])
+        self.assertNotIn("gongyu show skills/harness-probe/SKILL.md", result["next"])
         self.assertIn("gongyu apply --dry-run --update-core ", result["next"])
         self.assertIn("--update-core", str(self.call("apply", "--check", code=1)["issues"]))
         self.call("apply", "--update-core")
@@ -325,7 +327,7 @@ class DoctorTests(HostCase):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply")
         self.set_lead()
-        asset = "skills/capability-probe/SKILL.md"
+        asset = "skills/harness-probe/SKILL.md"
         self.put(f".agents/{asset}", assets.read(asset) + b"\nLocal edit.\n")
 
         report = self.call("doctor", "--strict", code=1)

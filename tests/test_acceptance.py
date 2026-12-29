@@ -17,6 +17,48 @@ class AcceptanceTests(HostCase):
     def listing(self, *args):
         return self.call("ledger", "acceptance", "list", *args)["acceptances"]
 
+    def test_acceptance_rejects_other_routes_before_version_probe(self):
+        for result in ("pass", "fail"):
+            error = self.record("--route", "other", "--result", result, code=2)["error"]
+            self.assertIn("default", error["message"])
+            self.assertIn("gongyu config route", error["message"])
+        self.version_probe.assert_not_called()
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_route_change_invalidates_lead_and_only_advises_on_acceptance(self):
+        self.seed_permission_baseline("codex")
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "codex", "--runtime", "none")
+        self.set_lead()
+        self.call("config", "capabilities", "--harness", "codex", "--set", "browser")
+        old = self.record()["acceptance"]
+        change = ("config", "route", "--harness", "codex", "--route", "edge")
+        changed = self.call(*change)
+        self.assertEqual(changed["settings"]["capabilities"], ["browser"])
+        self.assertIn("harness-probe", changed["warnings"][0])
+        self.assertNotIn("warnings", self.call(*change))
+        problem = self.call("doctor", "--strict", code=1)
+        self.assertEqual(problem["summary"]["state"], "needs-onboarding")
+        self.assertIn("config lead add", problem["lead_problems"][0]["message"])
+        self.assertNotIn("launch_commands", problem)
+        self.set_lead(route="edge")
+        doctor = ("doctor", "--strict", "--probe-versions")
+        report = self.call(*doctor)
+        self.assertTrue(report["summary"]["converged"])
+        self.assertEqual(report["clis"]["kimi"]["route_verified"], {"worker": False})
+        info = report["clis"]["codex"]
+        self.assertEqual(info["current_route"], "edge")
+        self.assertEqual(info["route_verified"], {"worker": False, "lead": False})
+        self.assertIn("harness-probe", info["route_hint"])
+        self.assertEqual(self.listing(), [old])
+        self.record()
+        info = self.call(*doctor)["clis"]["codex"]
+        self.assertEqual(info["route_verified"], {"worker": True, "lead": False})
+        self.record("--launch-mode", "lead")
+        self.assertNotIn("route_hint", self.call(*doctor)["clis"]["codex"])
+        self.record("--result", "fail")
+        self.assertFalse(self.call(*doctor)["clis"]["codex"]["route_verified"]["worker"])
+
     def test_record_probes_once_and_only_appends_acceptance(self):
         with patch.object(harnesses, "probe_version", return_value="1.2.3") as probe:
             first = self.record()["acceptance"]
@@ -107,6 +149,8 @@ class AcceptanceTests(HostCase):
             for name, info in report["clis"].items():
                 if name in harnesses.REGISTRY:
                     self.assertEqual(info["acceptances"], [])
+                    self.assertEqual(info["current_route"], None if invalid else "default")
+                    self.assertFalse(any(info["route_verified"].values()))
                 else:
                     self.assertNotIn("acceptances", info)
             if not invalid:
@@ -131,6 +175,7 @@ class AcceptanceTests(HostCase):
         self.record()
         failed = self.record("--result", "fail")["acceptance"]
         lead = self.record("--launch-mode", "lead")["acceptance"]
+        self.call("config", "route", "--harness", "codex", "--route", "edge")
         with patch.object(harnesses, "probe_version", return_value="1.2.3"):
             stale = self.record("--route", "edge")["acceptance"]
         scope = ("--harnesses", "codex", "--runtime", "none", "--strict")
@@ -145,6 +190,7 @@ class AcceptanceTests(HostCase):
                 self.assertFalse(scratch.is_relative_to(self.home / ".codex"))
                 self.assertFalse(scratch.exists())
             self.assertEqual(report["summary"], summary)
+            self.assertEqual(report["clis"]["codex"]["route_verified"], {"worker": False, "lead": False})
             rows = report["clis"]["codex"]["acceptances"]
             self.assertEqual({r["id"]: r["verified"] for r in rows},
                              {failed["id"]: False, lead["id"]: probe_ok, stale["id"]: False})

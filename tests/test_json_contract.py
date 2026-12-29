@@ -64,7 +64,8 @@ class JsonContractTests(HostCase):
         capture("ledger acceptance list", "ledger", "acceptance", "list")
         probed = self.call("doctor", "--probe-versions", "--strict")
         command_reports["doctor probed acceptances"] = {
-            "clis": {name: {"acceptances": info["acceptances"]} for name, info in probed["clis"].items()
+            "clis": {name: {key: info[key] for key in ("acceptances", "current_route", "route_verified", "route_hint")}
+                     for name, info in probed["clis"].items()
                      if "acceptances" in info}, "version": probed["version"], "schema_version": probed["schema_version"]}
 
         self.put(".agents/local/tech-lead.md",

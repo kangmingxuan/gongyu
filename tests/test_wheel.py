@@ -119,8 +119,8 @@ class WheelTests(unittest.TestCase):
                 if key.startswith("herdr/templates/"):
                     self.assertEqual(report("show", key)["content"].encode("utf-8"), assets.read(key))
             self.assertEqual(report("show", "roles/tech-lead.md")["content"], (ROOT / "roles/tech-lead.md").read_text(encoding="utf-8"))
-            probe = ROOT / "skills/capability-probe/SKILL.md"
-            self.assertEqual(report("show", "capability-probe")["content"], probe.read_text(encoding="utf-8"))
+            probe = ROOT / "skills/harness-probe/SKILL.md"
+            self.assertEqual(report("show", "harness-probe")["content"], probe.read_text(encoding="utf-8"))
             self.assertTrue(invoke(gongyu, "show", "docs/setup.md", runtime=True).startswith("# Setup"))
             report("show", "../README.md", expected=2)
             report("apply", "--check", "--dry-run", expected=2)
@@ -139,7 +139,7 @@ class WheelTests(unittest.TestCase):
             self.assertEqual(report("ledger", "open")["assignments"][0]["attempt_id"], assignment["attempt_id"])
             self.assertEqual(report("doctor")["ledger"]["open_attempts"], 1)
             self.assertEqual(report("apply")["legacy_manuals"], [])
-            self.assertEqual((home / ".agents/skills/capability-probe/SKILL.md").read_bytes(), probe.read_bytes())
+            self.assertEqual((home / ".agents/skills/harness-probe/SKILL.md").read_bytes(), probe.read_bytes())
             record = json.loads((home / ".agents/gongyu.json").read_bytes())
             self.assertEqual(record["schema_version"], 2)
             self.assertNotIn("manuals", record)

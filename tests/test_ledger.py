@@ -43,6 +43,32 @@ class LedgerTests(HostCase):
     def rows(self):
         return self.call("ledger", "matrix")["rows"]
 
+    def test_only_new_identities_require_current_route(self):
+        self.call("apply")
+        first = self.assign("first", "--attempt-id", "original")
+        self.call("config", "route", "--harness", "codex", "--route", "gateway")
+        self.version_probe.reset_mock()
+        old = ("--route", "default", "--effort", "default")
+        assign = ("ledger", "assign", *self.key, *old, "--trust-level", "trusted")
+        decide = ("ledger", "decide", *self.key, *old, "--actor", "owner", "--reason", "review")
+        for command in ((*assign, "--task-id", "next"),
+                        (*assign, "--task-id", "manual", "--harness-version", "1.2.3"),
+                        ("config", "lead", "add", *self.key[:4], *old, "--actor", "owner"),
+                        (*decide, "--action", "retire", "--role", "implementation"),
+                        (*decide, "--action", "promote-primary", "--model", "new")):
+            with self.subTest(command=command):
+                error = self.call(*command, code=2)["error"]
+                self.assertEqual(error["code"], "invalid_usage")
+                self.assertIn("gateway", error["message"])
+                self.assertIn("gongyu config route", error["message"])
+        self.assertEqual(self.assign("first", "--attempt-id", "original", *old), first)
+        self.version_probe.assert_not_called()
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(self.call("config", "show")["leads"], [])
+        score = self.assess("original", "pass")
+        self.assess("original", "inconclusive", "--supersedes", score["assessment_id"])
+        self.assertFalse(self.call(*decide, "--action", "retire")["binding_created"])
+
     def test_all_identity_writes_reject_malformed_identifiers(self):
         cases = (
             ("ledger", ("assign", *self.key, "--task-id", "task", "--effort", "default",
@@ -122,7 +148,7 @@ class LedgerTests(HostCase):
                     self.assertEqual(result["error"]["code"], "invalid_usage")
         self.version_probe.assert_called_once_with("codex")
 
-    def test_legacy_default_route_requires_override_for_new_rows(self):
+    def test_legacy_default_route_requires_reconfiguration_for_new_rows(self):
         route = "bad|route"
         self.call("config", "route", "--harness", "codex", "--route", "edge")
         with ledger.write_database(self.path) as db:
@@ -142,6 +168,7 @@ class LedgerTests(HostCase):
             self.assertEqual(result["error"]["code"], "invalid_usage")
         self.assertEqual(self.call("ledger", "open")["assignments"], [])
         self.assertEqual(self.call("ledger", "acceptance", "list")["acceptances"], [])
+        self.call("config", "route", "--harness", "codex", "--route", "edge")
         self.assertEqual(self.call("ledger", *assignment, "--route", "edge")["assignment"]["route"], "edge")
         self.assertEqual(self.call("ledger", *acceptance, "--route", "edge")["acceptance"]["route"], "edge")
 
@@ -243,6 +270,7 @@ class LedgerTests(HostCase):
 
     def test_log_filters_and_attempt_resolution(self):
         prefix = "review%_"
+        self.call("config", "route", "--harness", "codex", "--route", "batch")
         first = self.assign("task", "--attempt-id", prefix + "1", "--route", "batch", "--effort", "high")
         self.assess(first["attempt_id"], "pass")
         self.assign("task", "--role", "doc-authoring")
@@ -369,6 +397,7 @@ class LedgerTests(HostCase):
             self.assertTrue(result["binding_created"])
             self.assertEqual(result["binding"]["effort"], effort)
             self.assertFalse(self.decide(action, "--actor", "owner", "--route", "default", "--effort", effort)["binding_created"])
+        self.call("config", "route", "--harness", "codex", "--route", "fast")
         flags = ("--harness", " CodEX ", "--route", " FAST ", "--effort", " HIGH ")
         row = self.assign("test", *flags)
         expected = dict(harness="codex", route="fast", model="example", effort="high", role="code-review")
@@ -505,6 +534,7 @@ class LedgerTests(HostCase):
 
     def test_assignment_idempotency_metadata_open_and_wal(self):
         self.seed_permission_baseline("codex")
+        self.call("config", "route", "--harness", "codex", "--route", "batch")
         first = self.assign("work", "--route", "batch", "--effort", "high", "--harness-version", "v1",
                             "--mode", "shadow-trial", "--trust-level", "untrusted-external",
                             "--terminal-id", "t1", "--worktree", "work", "--brief", "brief.md")
@@ -524,6 +554,7 @@ class LedgerTests(HostCase):
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
 
     def test_assignment_replay_reports_every_explicit_identity_conflict(self):
+        self.call("config", "route", "--harness", "codex", "--route", "batch")
         first = self.assign("work", "--attempt-id", "stable", "--route", "batch", "--effort", "high",
                             "--mode", "co-review", "--trust-level", "untrusted-external")
         same = self.assign("work", "--attempt-id=stable", "--route=batch", "--effort", "high",
@@ -808,6 +839,7 @@ class LedgerTests(HostCase):
         self.decide("retest", "--actor", "tech-lead")
 
     def test_active_decisions_resolve_attempt_and_expiry_without_demotion(self):
+        self.call("config", "route", "--harness", "codex", "--route", "secondary")
         attempt = self.assign("a", "--route", "secondary")["attempt_id"]
         assessment = self.assess(attempt, "pass")["assessment_id"]
         flags = ("--attempt-id", attempt, "--reason", "reviewed scope")

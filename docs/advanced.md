@@ -91,7 +91,7 @@ function cxtl { codex --no-daemon -p tech-lead -m '<codex-lead-model>' -c model_
 - After convergence, use the `Launch:` command for the chosen Codex or Copilot lead. The PowerShell form keeps the environment variable set for the rest of that PowerShell session.
 - Set the matching `CODEX_HOME` or `COPILOT_HOME` in the Herdr app and Gongyu environments. If the resolved home differs, apply blocks the launcher update because the `run` array cannot set the variable.
 - Verify that the custom-home role loaded. [Role Load Check](usage.md#step-1-role-load-check)
-- Setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. To load both bundled skills, link or copy the `dispatch-brief` and `capability-probe` directories from `~/.agents/skills/` into `<COPILOT_HOME>/skills/`.
+- Setting `COPILOT_HOME` disables Copilot CLI's default `~/.agents/skills` lookup. To load both bundled skills, link or copy the `dispatch-brief` and `harness-probe` directories from `~/.agents/skills/` into `<COPILOT_HOME>/skills/`.
 
 ### Optional Herdr skill discovery
 

@@ -437,15 +437,27 @@ def doctor(view, args, report):
             executable = display_path(info["path"], args) if info["path"] else "missing"
             line = f"{executable} {detail}".rstrip()
             if "acceptances" in info:
-                summaries = []
+                route = info["current_route"]
+                modes = dict.fromkeys(info["route_verified"], "no acceptance")
+                historical = []
                 for row in info["acceptances"]:
                     status = row["result"]
                     if status == "pass":
                         status = "stale" if info.get("version") else "unverified"
                         if row["verified"]:
                             status = "verified"
-                    summaries.append(f"{row['route']}/{row['launch_mode']}: {status}")
-                line += " | " + (", ".join(summaries) or "no acceptance")
+                    if row["route"] == route:
+                        modes[row["launch_mode"]] = status
+                    else:
+                        historical.append(f"{row['route']}/{row['launch_mode']}: {status}")
+                if route is None:
+                    line += " | current route unknown"
+                else:
+                    line += " | current: " + ", ".join(f"{route}/{mode}: {status}" for mode, status in modes.items())
+                if "route_hint" in info:
+                    line += " | " + info["route_hint"]
+                if historical:
+                    line += " | history: " + ", ".join(historical)
             grid.append((name, line))
     pending = counts["create"] + counts["update"] + counts["remove"]
     installed = "0 installed" if state == "fresh" else f"{counts['ok']} up to date"

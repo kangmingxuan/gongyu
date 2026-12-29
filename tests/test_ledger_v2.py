@@ -64,6 +64,7 @@ class LedgerV2Tests(HostCase):
         self.assertEqual(list(self.home.iterdir()), [])
         self.call("apply")
         self.call("config", "lead", "add", *lead, "--actor", "owner", "--harness", "agy", code=1)
+        self.call("config", "route", "--harness", "codex", "--route", "private-route")
         expected = dict(harness="codex", route="private-route", model="example", effort="high")
         self.assertEqual(self.call("config", "lead", "add", *lead, "--actor", "owner")["leads"], [expected])
         self.set_lead(route="private-route", effort="high")
@@ -75,6 +76,7 @@ class LedgerV2Tests(HostCase):
         removed = self.remove("--actor", "owner", "--model", "example", "--route", "private-route",
                               "--effort", "high", code=1)
         self.assertEqual(removed["error"]["code"], "removal_blocked")
+        self.call("config", "route", "--harness", "codex", "--route", "default")
         replacement = self.set_lead(model="replacement")["leads"]
         self.assertEqual(self.call("config", "show")["leads"], replacement)
         self.assertEqual(self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")["leads"], [])
@@ -201,6 +203,7 @@ class LedgerV2Tests(HostCase):
         self.call(*set_note, *model, "--note", "Check the exit status")
         self.call("ledger", "note", "set", "--harness", "kimi", *model, "--note", "Other harness")
         first = self.assign("first", *model)
+        self.call("config", "route", "--harness", "codex", "--route", "edge")
         second = self.assign("second", *model, "--route", "edge", "--effort", "high", "--role", "code-review")
         different = self.assign("different", "--model", "Worker.preview")
         self.assertEqual([row["note"] for row in first["notes"]], ["Read the diff", "Check the exit status"])
@@ -398,6 +401,7 @@ class LedgerV2Tests(HostCase):
                       ("--effort", "default", "--role", "implementatio")):
             self.call(*flags, *extra, code=2)
             self.assertEqual(list(self.home.iterdir()), [])
+        self.call("config", "route", "--harness", "codex", "--route", "shared")
         receipt = self.assign("explicit", "--route", " Shared ")["assignment"]
         self.assertEqual(receipt["route"], "shared")
         self.call("config", "route", "--harness", "codex", "--route", " Configured ")
@@ -435,6 +439,7 @@ class LedgerV2Tests(HostCase):
         self.decide("cooldown", *pool, "--route", "edge")
         for task, harness, route in (("a", "codex", "default"), ("b", "agy", "default"),
                                      ("c", "codex", "edge"), ("d", "agy", "edge")):
+            self.call("config", "route", "--harness", harness, "--route", route)
             self.assign(task, "--harness", harness, "--route", route)
         agent = self.decide("cooldown", *agent_scope, *agent_key)
         self.assign("new-role", "--harness", "agy", "--role", "lead")
@@ -524,6 +529,7 @@ class LedgerV2Tests(HostCase):
 
     def test_remove_agent_keeps_notes_until_last_matching_agent(self):
         self.assign("first")
+        self.call("config", "route", "--harness", "codex", "--route", "edge")
         self.assign("shared", "--effort", "high", "--route", "edge")
         self.assign("other", "--harness", "kimi")
         self.assess("first")

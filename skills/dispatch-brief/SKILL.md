@@ -5,7 +5,7 @@ description: Checklist and templates for writing a handoff brief from the Tech L
 
 # Dispatch Brief
 
-Read the current role definitions and verification methods with `gongyu ledger role list`. Read default routes and capability tags with `gongyu config show`. Use `gongyu ledger matrix` to check dynamic routing status. If the overlay differs from a database-owned value, use the database value and report the drift. Follow local judgment and safety guidance in `~/.agents/local/tech-lead.md` and portable policy in `~/.agents/sources/tech-lead.md`. Record harness settings with `gongyu config` and attempt outcomes with `gongyu ledger`. Keep portable checklist improvements upstream in Gongyu. Never edit generated role files directly or include private hosts, projects, credentials, or unreleased model names in upstream files.
+Read the current role definitions and verification methods with `gongyu ledger role list`. Read the current route and capability tags with `gongyu config show`. Use only the configured route for a new attempt. Check the `harness-probe` evidence for that route before relying on tags. Use `gongyu ledger matrix` to check dynamic routing status. If the overlay differs from a database-owned value, use the database value and report the drift. Follow local judgment and safety guidance in `~/.agents/local/tech-lead.md` and portable policy in `~/.agents/sources/tech-lead.md`. Record harness settings with `gongyu config` and attempt outcomes with `gongyu ledger`. Keep portable checklist improvements upstream in Gongyu. Never edit generated role files directly or include private hosts, projects, credentials, or unreleased model names in upstream files.
 
 ## Ledger lifecycle hook
 

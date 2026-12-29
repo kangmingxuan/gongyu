@@ -228,7 +228,38 @@ class HerdrAssetTests(HostCase):
             for command in ("doctor", "apply"):
                 report = self.call(command, *self.flags, code=1)
                 self.assertTrue(report["issues"])
+                self.assertFalse(any(a["status"] in ("update", "remove") for a in report["actions"]
+                                     if a["group"] in ("herdr-programs", "scope")))
                 self.assertEqual((self.programs.read_bytes(), self.receipt.read_bytes()), before)
+
+    def test_unavailable_ledger_still_checks_owned_launchers_and_program_entries(self):
+        self.install(lead="agy")
+        receipt = self.receipt.read_bytes()
+        edited = json.loads(self.programs.read_bytes())
+        edited["programs"]["antigravity-tech-lead"]["run"] = ["custom"]
+        unsafe = json.loads(self.programs.read_bytes())
+        unsafe["programs"]["other"] = {"run": ["claude", "--allow-tool", "shell(hc send:*)"]}
+        cases = (
+            (b"corrupt ledger", json.dumps(edited).encode(), "antigravity-tech-lead was edited"),
+            (None, json.dumps(unsafe).encode(), "wildcard"),
+            (None, b"{", "Expecting property name"),
+        )
+        for database, original, expected in cases:
+            if database is None:
+                self.database.unlink(missing_ok=True)
+            else:
+                self.database.write_bytes(database)
+            self.programs.write_bytes(original)
+            for command in ("doctor", "apply"):
+                with self.subTest(command=command, problem=expected):
+                    report = self.call(command, *self.flags, code=1)
+                    sections = (report, report["herdr"]) if command == "doctor" else (report,)
+                    for section in sections:
+                        issues = section["issues"]
+                        self.assertTrue(any("ledger.db" in issue for issue in issues), issues)
+                        self.assertTrue(any("programs.json" in issue and expected in issue for issue in issues), issues)
+                    self.assertEqual(self.programs.read_bytes(), original)
+                    self.assertEqual(self.receipt.read_bytes(), receipt)
 
     def test_unrecorded_equal_launcher_is_adopted_without_rewriting(self):
         self.call("apply", "--runtime", "herdr", *self.flags)

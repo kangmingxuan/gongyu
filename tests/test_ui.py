@@ -112,6 +112,34 @@ class UITests(HostCase):
                       "Worker: not registered", "doctor --probe-versions"):
             self.assertIn(value, card)
 
+    def test_populated_agent_card_in_terminal_and_pipe(self):
+        self.call("apply", "--harnesses", "agy", "--runtime", "none")
+        selector = ("--harness", "agy", "--model", "example", "--effort", "high")
+        self.call("config", "worker", "add", *selector, "--permission-mode", "auto")
+        self.call("ledger", "note", "set", "--harness", "agy", "--model", "example", "--note", "Check output")
+        attempt = ("--attempt-id", "trial-01")
+        self.call("ledger", "assign", *selector, *attempt, "--task-id", "review", "--role", "code-review",
+                  "--trust-level", "trusted")
+        score = self.call("ledger", "assess", *attempt, "--outcome", "pass")
+        self.call("ledger", "acceptance", "record", "--harness", "agy", "--launch-mode", "worker",
+                  "--result", "pass", "--report", "drill.md")
+        decision = ("ledger", "decide", "--reason", "fixture", "--expires-in", "1h")
+        grant = self.call(*decision, "--action", "approve-grant", *attempt, "--actor", "owner", "--target", "review")
+        cooldown = self.call(*decision, "--action", "cooldown", "--scope", "pool", "--harness", "agy",
+                             "--route", "default")
+        for stream in (Terminal(), io.StringIO()):
+            with self.subTest(tty=stream.isatty()), patch.dict(os.environ, COLUMNS="80"):
+                text = self.output("ledger", "agent", *attempt, "--home", self.home, stream=stream)
+                card = " ".join(SGR.sub("", text).split())
+                for value in ("Worker (shared across routes) | permission mode: auto",
+                              "Expected template: agy-example-high.md", "Note (agy / example): Check output",
+                              "Role: code-review | trial | last verified:", "cooldown",
+                              f"Assessment #{score['assessment_id']} | trial-01 | pass",
+                              "Recorded acceptance: worker | pass | 0.177.4",
+                              f"Active approve-grant #{grant['decision_id']} | review | code-review",
+                              f"Active cooldown #{cooldown['decision_id']} | pool agy / default"):
+                    self.assertIn(value, card)
+
     def test_worker_permission_mode_help_matches_registry(self):
         with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exit_status:
             main(["config", "worker", "add", "--help"])

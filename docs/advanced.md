@@ -35,7 +35,7 @@ The receipt records each launcher key and a SHA-256 digest of its JSON entry. Ch
 
 To retire a lead, run `gongyu config lead remove --harness <harness> --actor owner`. Verify the remaining leads with `gongyu config show`. Preview and run apply. Apply removes a recorded launcher only when its harness has no registered lead and its digest matches. It preserves the file, unrelated entries, and keys without a digest. Narrowing the installation scope alone does not unregister a lead. If the receipt contains launcher digests, apply requires agent, routing, or acceptance history. Restore a missing or empty ledger before applying.
 
-Schema-3 receipts list launcher keys without digests. When the selected launcher matches the entry apply would generate, apply adopts the entry and upgrades the receipt to schema 4 with its digest. Retained launcher keys can still lack a digest until apply adopts them. If the selected entry differs, apply leaves it in place and reports a conflict. Uninstall warns and preserves launcher entries with no recorded digest.
+Schema-3 receipts list launcher keys without digests. Apply compares each managed lead's existing launcher with the entry it would generate. If any entry differs, apply reports a conflict and makes no changes. Otherwise, apply adopts the matching entries and records their digests in a schema-4 receipt. Other launcher keys can still lack a digest until apply adopts them. Uninstall warns and preserves launcher entries with no recorded digest.
 
 Finish saving changes to `programs.json` and the worker template files before running apply or uninstall. Wait for the command to finish before editing these files again.
 

@@ -191,8 +191,8 @@ def plan_herdr(plan, ownership, launch_data, ledger_issues, *, inspect):
     managed = [lead for lead in leads if lead["harness"] in LEAD_HARNESSES and lead["harness"] in scope.harnesses
                and ledger.launchable_lead(lead["model"], lead["effort"])]
     check_programs = bool(managed or ownership.get("program_digests"))
-    if check_programs and workers is not None:
-        registered = {herdr.PROGRAM_KEYS.get(lead["harness"]) for lead in leads}
+    if check_programs:
+        registered = None if workers is None else {herdr.PROGRAM_KEYS.get(lead["harness"]) for lead in leads}
         plan_programs(plan, managed, registered, ownership)
     managed_templates = set(ownership["templates"])
     if workers is not None and check_worker_scope(plan, workers):
@@ -215,6 +215,10 @@ def plan_programs(plan, managed, registered, ownership):
             if key in programs and herdr.program_digest(programs[key]) != digest:
                 raise ValueError(f"Generated launcher {key} was edited. Restore its original entry "
                                  "or remove or rename it, then rerun apply.")
+        if registered is None:
+            # An unavailable ledger permits validation only. It cannot establish which leads were removed.
+            herdr.check_program_entries(data)
+            return
         stale = digests.keys() - registered
         changed = False
         for key in stale:

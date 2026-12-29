@@ -69,6 +69,22 @@ class LedgerTests(HostCase):
         self.assess("original", "inconclusive", "--supersedes", score["assessment_id"])
         self.assertFalse(self.call(*decide, "--action", "retire")["binding_created"])
 
+    def test_cooldown_and_revoke_on_historical_binding_and_agent(self):
+        self.assign("original")
+        self.call("config", "route", "--harness", "codex", "--route", "gateway")
+        self.assign("current")
+        decide = ("ledger", "decide", "--reason", "review", "--action")
+        for scope, selector in (("binding", self.key), ("agent", self.key[:4])):
+            with self.subTest(scope=scope):
+                cooldown = self.call(*decide, "cooldown", "--scope", scope, *selector,
+                                     "--route", "default", "--effort", "default", "--expires-in", "1h")
+                self.assertEqual(cooldown[scope]["route"], "default")
+                self.assertEqual({row["route"]: row["cooldown"] for row in self.rows()},
+                                 {"default": True, "gateway": False})
+                revoke = self.call(*decide, "revoke", "--decision-id", cooldown["decision_id"])
+                self.assertEqual(revoke["revoked_decision_id"], cooldown["decision_id"])
+                self.assertFalse(any(row["cooldown"] for row in self.rows()))
+
     def test_all_identity_writes_reject_malformed_identifiers(self):
         cases = (
             ("ledger", ("assign", *self.key, "--task-id", "task", "--effort", "default",

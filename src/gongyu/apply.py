@@ -15,6 +15,7 @@ from .harnesses import LEAD_HARNESSES
 from .scope import Scope
 
 SKILLS = tuple(asset.split("/")[1] for asset in assets.CORE if asset.startswith("skills/"))
+SKILL_ROOTS = (("claude", ".claude/skills"), ("agy", ".gemini/config/skills"))
 # Receipts through v0.21 do not record skill digests. Match exact released bytes only.
 OLD_PROBE_DIGESTS = {
     "09dcf265a4f5aced6bc0d8ebc969385a4e3c09d72c251df9f33f1ce19e97c525",  # v0.15.0 through v0.16.0
@@ -385,12 +386,23 @@ def plan_old_probe_removal(plan):
     except (OSError, ValueError):
         # An unsafe or unreadable copy cannot establish ownership.
         return
-    for root in (".claude/skills", ".gemini/config/skills"):
+    links = []
+    for key, root in SKILL_ROOTS:
         link = Action("link", plan.homes.home / root / directory.name, "absent")
-        with plan.checking("link", link.path):
-            uninstall.inspect_link(link, directory)
-            if link.status == "remove":
-                plan.actions.append(link)
+        if key in plan.scope.harnesses:
+            with plan.checking("link", link.path):
+                uninstall.inspect_link(link, directory)
+        else:
+            try:
+                uninstall.inspect_link(link, directory)
+                if link.status == "remove":
+                    paths.writable_parent(link.path)
+            except (OSError, ValueError):
+                # An unselected root may still need the old skill. Keep both links and their target.
+                return
+        if link.status == "remove":
+            links.append(link)
+    plan.actions.extend(links)
     plan.actions.append(Action("core", skill, "remove", previous=data, info=info))
     plan.actions.append(Action("directory", directory, "remove", info=parent))
 
@@ -456,7 +468,7 @@ def build(homes, scope, *, update=False, inspect=False, launch_state=None):
             with plan.checking("role", path):
                 plan.file("role", path, output.encode("utf-8"), role=key)
 
-        for key, rel in (("claude", ".claude/skills"), ("agy", ".gemini/config/skills")):
+        for key, rel in SKILL_ROOTS:
             if key in scope.harnesses:
                 for skill in SKILLS:
                     link = homes.home / rel / skill

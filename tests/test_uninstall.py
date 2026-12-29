@@ -1,6 +1,7 @@
 import json
 import os
 import stat
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -84,11 +85,10 @@ class UninstallTests(HostCase):
         self.assertEqual(self.call("uninstall")["summary"], {"mode": "uninstall", "planned_removals": 0})
         self.assertEqual(self.call("doctor")["summary"]["state"], "fresh")
 
-    def test_apply_upgrades_only_unmodified_probe_and_exact_links(self):
+    @contextmanager
+    def old_probe(self):
         from hashlib import sha256
 
-        self.put(".agents/gongyu.json", json.dumps({"schema_version": 2, "gongyu_version": "0.21.0",
-                                                   "harnesses": ["claude", "agy"], "runtime": "none"}))
         data = b"---\nname: capability-probe\n---\nPublished probe\n"
         old = self.put(".agents/skills/capability-probe/SKILL.md", data)
         links = [self.home / root / old.parent.name for root in (".claude/skills", ".gemini/config/skills")]
@@ -96,6 +96,48 @@ class UninstallTests(HostCase):
             link.parent.mkdir(parents=True)
             link_directory(link, old.parent)
         with patch("gongyu.apply.OLD_PROBE_DIGESTS", {sha256(data).hexdigest()}):
+            yield old, links, data
+
+    def test_apply_preserves_old_probe_without_receipt(self):
+        with self.old_probe() as (old, links, data):
+            self.assertFalse((self.home / ".agents/gongyu.json").exists())
+            self.call("apply", "--update-core")
+            self.assertEqual(old.read_bytes(), data)
+            self.assertTrue(all(paths.points_to(link, old.parent) for link in links))
+
+    def test_unselected_redirected_skills_preserve_old_probe_and_both_links(self):
+        self.put(".agents/gongyu.json", json.dumps({"schema_version": 2, "gongyu_version": "0.21.0",
+                                                   "harnesses": ["codex"], "runtime": "none"}))
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.set_lead()
+        with self.old_probe() as (old, links, data):
+            redirected = links[1].parent.rename(self.root / "redirected")
+            link_directory(links[1].parent, redirected)
+            result = self.call("apply", "--update-core")
+            self.assertFalse(any(a["status"] == "remove" for a in result["actions"]))
+            self.assertEqual(old.read_bytes(), data)
+            self.assertTrue(all((link / "SKILL.md").read_bytes() == data for link in links))
+            self.assertEqual(self.call("doctor", "--strict")["summary"]["state"], "converged")
+
+    def test_unselected_read_only_skills_do_not_block_upgrade(self):
+        self.call("apply", "--harnesses", "codex")
+        with self.old_probe() as (old, links, data):
+            writable_parent = paths.writable_parent
+
+            def check_parent(path):
+                if path == links[0]:
+                    raise PermissionError("Read-only skills directory")
+                writable_parent(path)
+
+            with patch.object(paths, "writable_parent", side_effect=check_parent):
+                self.call("apply", "--update-core")
+            self.assertEqual(old.read_bytes(), data)
+            self.assertTrue(all(paths.points_to(link, old.parent) for link in links))
+
+    def test_apply_upgrades_only_unmodified_probe_and_exact_links(self):
+        self.put(".agents/gongyu.json", json.dumps({"schema_version": 2, "gongyu_version": "0.21.0",
+                                                   "harnesses": ["claude", "agy"], "runtime": "none"}))
+        with self.old_probe() as (old, links, data):
             old.write_bytes(data + b"Owner notes")
             self.call("apply", "--update-core")
             self.assertEqual(old.read_bytes(), data + b"Owner notes")

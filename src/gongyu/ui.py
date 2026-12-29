@@ -427,8 +427,8 @@ def doctor(view, args, report):
         grid.append(("Session", session_text))
     grid.append(("Local config", view.text(f"{OVERLAY_LABELS[overlay['status']]}  {overlay_path}",
                                            GREEN if overlay["status"] == "ok" else YELLOW)))
-    primary = report["primary_lead"]
-    grid.append(("Primary Tech Lead", binding(primary) if primary else "unset"))
+    for lead in report["leads"] or [None]:
+        grid.append(("Tech Lead", binding(lead) if lead else "unset"))
     grid.extend((("Routing history", view.text(history, RED if invalid_ledger else "")),
                  ("CLIs", f"{ready}/{len(selected)} selected ready ({', '.join(selected) or 'none'})")))
     for name, info in report["clis"].items():
@@ -464,8 +464,8 @@ def doctor(view, args, report):
     if overlay["problems"]:
         blocks.append(view.text("Local config problems", "bold yellow"))
         blocks.extend(overlay_problems(view, args, overlay["problems"]))
-    if "primary_lead_problem" in report:
-        blocks.append(view.text(report["primary_lead_problem"], "bold yellow"))
+    for problem in report["lead_problems"]:
+        blocks.append(view.text(problem["message"], "bold yellow"))
     herdr_warnings = report["herdr"]["warnings"] if report["herdr"] else []
     permissions = report["permissions"]
     for warning in overlay["warnings"] + herdr_warnings + permissions["warnings"]:
@@ -506,8 +506,8 @@ def doctor(view, args, report):
             view.command(issue["command"])
     if invalid_ledger:
         view.line("Warning: Routing history could not be verified.", "bold yellow")
-    if "primary_launch_command" in report:
-        view.command("Launch: " + report["primary_launch_command"])
+    for command in report.get("launch_commands", {}).values():
+        view.command("Launch: " + command)
 
 
 def matrix(view, args, report):
@@ -874,6 +874,39 @@ def harness_rows(view, rows, *, compact=False):
             view.line("  Effort choices: unverified")
 
 
+def agent_card(view, card):
+    view.line("Agent: " + binding(card["identity"]), "bold cyan")
+    view.line("Tech Lead: " + ("yes" if card["is_lead"] else "no"))
+    if card["launcher_key"]:
+        view.line("Expected launcher: " + card["launcher_key"])
+    worker = card["worker"]
+    if worker:
+        view.line("Worker (shared across routes) | permission mode: " + (worker["permission_mode"] or "default"))
+        view.line("Expected template: " + worker["template_name"])
+    else:
+        view.line("Worker: not registered")
+    if card["settings"]:
+        harness_rows(view, [card["settings"]])
+    note_lines(view, card["notes"])
+    for row in card["bindings"]:
+        flags = [name for name in ("is_primary", "owner_excluded", "active", "reverify", "cooldown") if row[name]]
+        view.line(f"Role: {row['role']} | {row['state']} | last verified: {row['last_verified_at'] or 'never'}"
+                  + (" | " + ", ".join(flags) if flags else ""))
+        for score in row["assessments"]:
+            view.line(f"  Assessment #{score['assessment_id']} | {score['attempt_id']} | {score['outcome']}"
+                      f" | {score['created_at']}")
+    for row in card["acceptances"]:
+        view.line(f"Recorded acceptance: {row['launch_mode']} | {row['result']} | {row['harness_version']}"
+                  f" | {row['created_at']}")
+    for row in card["decisions"]:
+        target = row["target"] or row.get("scope")
+        if row.get("pool"):
+            target += " " + pool_label(row["pool"])
+        if row["role"]:
+            target += " | " + row["role"]
+        view.line(f"Active {row['action']} #{row['decision_id']} | {target} | expires {row['expires_at']}")
+
+
 def catalog(view, report):
     rows = []
     for prefix, label in (("docs", "Docs"), ("roles", "Roles"), ("skills", "Skills"), ("herdr", "Herdr Templates")):
@@ -1002,9 +1035,9 @@ def render(args, report, stream):
     elif args.command == "show":
         catalog(view, report)
     elif args.command == "config":
-        if "primary_lead" in report:
-            primary = report["primary_lead"]
-            view.line("Primary Tech Lead: " + (binding(primary) if primary else "unset"))
+        if "leads" in report:
+            for lead in report["leads"] or [None]:
+                view.line("Tech Lead: " + (binding(lead) if lead else "unset"))
         if "capabilities" in report:
             catalog_rows(view, report["capabilities"])
         elif "capability" in report:
@@ -1019,6 +1052,9 @@ def render(args, report, stream):
                 view.records(("Harness", "Model", "Effort", "Permission mode"),
                              [(row["harness"], printable(row["model"]), row["effort"], row["permission_mode"] or "—")
                               for row in workers], wrap_column="Model")
+    elif args.ledger_command == "agent":
+        for card in report["cards"]:
+            agent_card(view, card)
     elif args.ledger_command == "role":
         catalog_rows(view, report["roles"] if "roles" in report else [report["role"]])
     elif args.ledger_command == "note":

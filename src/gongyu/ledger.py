@@ -94,7 +94,31 @@ def catalog(db, table):
     return rows
 
 
+def ledger_version(db):
+    return db.execute("PRAGMA user_version").fetchone()[0]
+
+
+def migrate_leads(db):
+    # Use individual statements so DDL and the caller's write roll back together.
+    old = db.execute("SELECT agent_id, updated_at FROM primary_lead").fetchall()
+    db.execute("CREATE UNIQUE INDEX agent_harness ON agents(id, harness)")
+    db.execute("""CREATE TABLE leads (
+        harness TEXT NOT NULL PRIMARY KEY,
+        agent_id INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (agent_id, harness) REFERENCES agents(id, harness) ON DELETE RESTRICT
+    )""")
+    db.execute("""INSERT INTO leads SELECT a.harness, p.agent_id, p.updated_at
+                  FROM primary_lead p JOIN agents a ON a.id=p.agent_id""")
+    if db.execute("SELECT agent_id, updated_at FROM leads").fetchall() != old:
+        raise LedgerError("invalid_ledger", "Could not verify the migrated Tech Lead.")
+    db.execute("DROP TABLE primary_lead")
+    db.execute("PRAGMA user_version=3")
+
+
 def sync_catalogs(db):
+    if ledger_version(db) == 2:
+        migrate_leads(db)
     # Optional v2 tables are created only by writers.
     db.execute(NOTES_DDL)
     db.execute(WORKERS_DDL)
@@ -239,14 +263,25 @@ def read_database(path):
 
 def validate_database(db, path):
     application = db.execute("PRAGMA application_id").fetchone()[0]
-    version = db.execute("PRAGMA user_version").fetchone()[0]
-    if application != 0x474F4E47 or version != 2:
+    version = ledger_version(db)
+    if application != 0x474F4E47 or version not in (2, 3):
         raise LedgerError("unsupported_schema", f"Ledger {path} has an unsupported schema. Convert it to keep using its history.",
                           "See 'Upgrade from 0.12' in 'gongyu show docs/usage.md'.")
     for table in ("roles", "agents", "bindings", "events", "assignments", "assessments", "transitions",
                   "decisions", "decision_evidence", "harness_settings", "capabilities", "harness_capabilities",
-                  "primary_lead", "acceptances"):
+                  "acceptances"):
         db.execute(f"SELECT 1 FROM {table} LIMIT 0")
+    expected = "primary_lead" if version == 2 else "leads"
+    names = {row[0] for row in db.execute(
+        "SELECT lower(name) FROM sqlite_master WHERE type='table' AND lower(name) IN ('primary_lead','leads')")}
+    if names != {expected}:
+        raise LedgerError("invalid_ledger", f"Unexpected Tech Lead tables in ledger v{version}.")
+    condition = "p.id=1" if version == 2 else "p.harness=a.harness"
+    references = db.execute(f"""SELECT a.harness, a.route, a.model, a.effort, p.updated_at
+        FROM {expected} p LEFT JOIN agents a ON a.id=p.agent_id AND {condition}""")
+    for reference in references:
+        if reference[0] not in HARNESSES or not all(isinstance(value, str) for value in reference):
+            raise LedgerError("invalid_ledger", "Invalid Tech Lead agent or harness reference.")
     if has_worker_notes(db):
         db.execute("SELECT harness, model, note, updated_at FROM worker_notes LIMIT 0")
     if has_workers(db):
@@ -292,10 +327,10 @@ def canonical_utc(raw):
     return parsed if timestamp(parsed) == raw else None
 
 
-def diagnostics(local, *, include_acceptances=False, include_workers=False, require_workers=False):
+def diagnostics(local, *, include_acceptances=False, ownership=None):
     path = local / "ledger.db"
     result = dict(exists=False, valid=False, open_attempts=0, matrix_bytes=0, active_decisions=0)
-    lead = None
+    registered = []
     latest = []
     worker_rows = []
     grants = set()
@@ -323,9 +358,8 @@ def diagnostics(local, *, include_acceptances=False, include_workers=False, requ
                 check = db.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":
                     raise ValueError(check)
-                lead = primary_lead(db)
-                if include_workers:
-                    worker_rows = workers(db, required=require_workers)
+                registered = leads(db)
+                worker_rows = workers(db, ownership=ownership)
                 result["valid"] = True
                 if include_acceptances:
                     try:
@@ -333,15 +367,15 @@ def diagnostics(local, *, include_acceptances=False, include_workers=False, requ
                     except sqlite3.Error as exc:
                         # An unreadable drill history does not invalidate an independently verified lead.
                         result.update(valid=False, error=str(exc).split("\n", 1)[0][:256])
-        elif require_workers:
-            workers(None, required=True)
+        elif ownership:
+            workers(None, ownership=ownership)
     except (OSError, sqlite3.Error, ValueError) as exc:
         result.update(valid=False, open_attempts=0, active_decisions=0, error=str(exc).split("\n", 1)[0][:256])
-        lead = None
+        registered = []
         latest = []
         worker_rows = None
         grants.clear()
-    return result, lead, latest, worker_rows, grants
+    return result, registered, latest, worker_rows, grants
 
 
 def insert(db, table, values):
@@ -887,10 +921,14 @@ def history(db, args, at):
     return event_log(db, at, attempt=attempt, task=args.task_id, role=args.role, limit=args.limit)
 
 
-def event_log(db, at, *, attempt=None, task=None, role=None, limit=-1, active_only=False):
+def event_log(db, at, *, attempt=None, task=None, role=None, limit=-1, active_only=False, assessment_binding=None):
     """Keep one row per event, including unbound and pool decisions."""
     active = f"AND {ACTIVE_DECISIONS}" if active_only else ""
-    params = dict(attempt=attempt, task=task, role=role, limit=limit)
+    recent = ""
+    if assessment_binding is not None:
+        recent = """AND e.binding_id=:binding AND s.event_id IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=s.event_id)"""
+    params = dict(attempt=attempt, task=task, role=role, limit=limit, binding=assessment_binding)
     query = f"""SELECT e.id AS event_id, e.kind, e.created_at, g.harness, g.route, g.model, g.effort, b.role,
             task.attempt_id, task.task_id, a.mode, a.trust_level,
             s.event_id AS assessment_id, s.outcome, s.assessor, s.supersedes, s.lesson, s.scope_clean, s.guardrail_breach,
@@ -917,7 +955,7 @@ def event_log(db, at, *, attempt=None, task=None, role=None, limit=-1, active_on
             original.attempt_id, cause.attempt_id, score.attempt_id)
         WHERE COALESCE(a.event_id,s.event_id,t.event_id,d.event_id) IS NOT NULL
             AND (:attempt IS NULL OR task.attempt_id=:attempt) AND (:task IS NULL OR task.task_id=:task)
-            AND (:role IS NULL OR b.role=:role) {active}
+            AND (:role IS NULL OR b.role=:role) {active} {recent}
         ORDER BY e.id {"ASC" if active_only else "DESC"} LIMIT :limit"""
     rows = db.execute(query, dict(params, at=at))
     report = {table: [] for table in EVENTS.values()}
@@ -974,14 +1012,16 @@ def validate_args(args, command):
             setattr(args, key, value.strip().lower())
     if getattr(args, "harness", None) is not None and args.harness not in HARNESSES:
         raise UsageError("Choose a supported --harness: " + ", ".join(HARNESSES))
+    if command in ("lead_add", "lead_remove") and args.actor != "owner":
+        raise UsageError("config lead requires --actor owner")
     if command == "note_set" and len(args.note) > NOTE_LIMIT:
         raise UsageError(f"--note must be at most {NOTE_LIMIT} characters")
-    lead_operation = (command == "lead" and not args.clear
+    lead_operation = (command == "lead_add"
                       or command == "acceptance_record" and args.launch_mode == "lead")
     if lead_operation and args.harness is not None and args.harness not in harnesses.LEAD_HARNESSES:
         raise LedgerError("invalid_state", f"{args.harness.capitalize()} is worker-only.",
                           "Run gongyu config show to find a lead-capable harness.")
-    if command in ("route", "lead", "worker_add", "note_set", "acceptance_record"):
+    if command in ("route", "lead_add", "worker_add", "note_set", "acceptance_record"):
         validate_identity(model=getattr(args, "model", None), route=getattr(args, "route", None),
                           effort=getattr(args, "effort", None))
     for key in ("decision_id", "supersedes"):
@@ -1005,15 +1045,12 @@ def validate_args(args, command):
         raise UsageError("--limit requires a positive 64-bit integer")
     elif command in ("role_add", "capability_add") and not re.fullmatch(r"[a-z][a-z0-9-]*", args.name):
         raise UsageError("Catalog names must start with a lowercase letter and use lowercase letters, digits or hyphens")
-    elif command == "lead":
-        if args.actor != "owner":
-            raise UsageError("config lead requires --actor owner")
-        present = [getattr(args, field) is not None for field in AGENT_KEY]
-        if args.clear and any(present):
-            raise UsageError("--clear cannot be combined with --harness, --route, --model, or --effort")
-        if not args.clear:
-            if not all(present):
-                raise UsageError("Set the lead with --harness, --route, --model, and --effort")
+    elif command == "agent":
+        if args.attempt_id is not None:
+            if any(getattr(args, key) is not None for key in AGENT_KEY):
+                raise UsageError("Use --attempt-id without --harness, --model, --route, or --effort")
+        elif not (args.harness and args.model):
+            raise UsageError("Specify --attempt-id or both --harness and --model")
     elif command == "worker_add":
         validate_worker_mode(args.harness, args.permission_mode)
         if warning := harnesses.effort_warning(args.harness, args.effort):
@@ -1050,46 +1087,54 @@ def launchable_lead(model, effort):
     return True
 
 
-def primary_lead(db):
+def leads(db):
     if db is None:
-        return None
-    row = db.execute("""SELECT a.harness, a.route, a.model, a.effort
-                        FROM primary_lead p JOIN agents a ON a.id=p.agent_id WHERE p.id=1""").fetchone()
-    return dict(row) if row else None
+        return []
+    table = "primary_lead" if ledger_version(db) == 2 else "leads"
+    rows = db.execute(f"""SELECT a.harness, a.route, a.model, a.effort
+                          FROM {table} p JOIN agents a ON a.id=p.agent_id""")
+    return sorted(map(dict, rows), key=lambda row: HARNESSES.index(row["harness"]))
 
 
 def write_lead(db, args, at):
     report = {}
-    if args.clear:
-        db.execute("DELETE FROM primary_lead WHERE id=1")
+    if args.lead_command == "remove":
+        if db is None or not db.execute("DELETE FROM leads WHERE harness=?", (args.harness,)).rowcount:
+            raise LedgerError("invalid_state", f"No Tech Lead is registered for {args.harness}.",
+                              f"Run {follow(args, 'config show')}.")
     else:
+        args.route = args.route or default_route(db, args.harness)
+        validate_identity(route=args.route)
         agent = agent_for(db, args, create=True)
-        db.execute("""INSERT INTO primary_lead (id, agent_id, updated_at) VALUES (1, ?, ?)
-                      ON CONFLICT (id) DO UPDATE SET agent_id=excluded.agent_id, updated_at=excluded.updated_at""",
-                   (agent["id"], at))
+        db.execute("""INSERT INTO leads (harness, agent_id, updated_at) VALUES (?, ?, ?)
+                      ON CONFLICT (harness) DO UPDATE SET agent_id=excluded.agent_id, updated_at=excluded.updated_at""",
+                   (args.harness, agent["id"], at))
         if warning := harnesses.effort_warning(args.harness, args.effort):
             report["warnings"] = [warning]
-    return {**report, "primary_lead": primary_lead(db)}
+    return {**report, "leads": leads(db)}
 
 
 def has_workers(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workers'").fetchone() is not None
 
 
-def workers(db, *, required=False):
+def workers(db, *, ownership=None):
+    # Do not interpret a lost ledger as an intentional removal of launch assets.
+    templates = (ownership or {}).get("templates")
+    launchers = (ownership or {}).get("program_digests")
     if db is None or not has_workers(db):
-        if required:
+        if templates:
             raise LedgerError("invalid_ledger", "The worker list is missing while the installation receipt records templates. "
                               "Restore ledger.db or its workers table from a backup before applying.")
-        return []
-    rows = [dict(row) for row in db.execute("SELECT harness, model, effort, permission_mode FROM workers "
-                                            "ORDER BY harness, model, effort")]
-    if required and not rows and not db.execute(
+        rows = []
+    else:
+        rows = [dict(row) for row in db.execute("SELECT harness, model, effort, permission_mode FROM workers "
+                                                "ORDER BY harness, model, effort")]
+    if (launchers or (templates and not rows)) and (db is None or not db.execute(
             "SELECT 1 FROM agents UNION ALL SELECT 1 FROM events UNION ALL SELECT 1 FROM acceptances LIMIT 1"
-    ).fetchone():
-        raise LedgerError("invalid_ledger", "The worker list is empty and the ledger has no recorded history, but the "
-                          "installation receipt records templates. Restore ledger.db or its workers table from a backup "
-                          "before applying.")
+    ).fetchone()):
+        raise LedgerError("invalid_ledger", "The receipt records Herdr assets but the ledger has no recorded history. "
+                          "Restore ledger.db from a backup before applying.")
     for row in rows:
         harness, model, effort, mode = (row[key] for key in ("harness", "model", "effort", "permission_mode"))
         try:
@@ -1137,7 +1182,7 @@ def config_show(db):
         routes = {row["harness"]: row["default_route"] for row in db.execute("SELECT * FROM harness_settings")}
         for row in db.execute("SELECT * FROM harness_capabilities ORDER BY capability"):
             capabilities.setdefault(row["harness"], []).append(row["capability"])
-    return {"primary_lead": primary_lead(db), "workers": workers(db),
+    return {"leads": leads(db), "workers": workers(db),
             "harnesses": [
                 {"harness": key, "default_route": routes.get(key, "default"),
                  "capabilities": capabilities.get(key, []), "can_lead": descriptor.lead is not None,
@@ -1147,6 +1192,60 @@ def config_show(db):
                                    "hc_lifecycle": descriptor.hc_lifecycle}}
                 for key, descriptor in harnesses.REGISTRY.items()
             ]}
+
+
+def matches_decision(row, identity):
+    if row.get("scope") == "pool":
+        pool = row["pool"]
+        return pool["route"] == identity["route"] and (
+            pool["route"] != "default" or pool["harness"] == identity["harness"])
+    # Unbound grants do not confer authority on an agent.
+    return all(row[key] == identity[key] for key in AGENT_KEY)
+
+
+def agent_cards(db, args):
+    if args.attempt_id is not None:
+        if db is None:
+            raise LedgerError("unknown_attempt", "No ledger exists for this attempt.")
+        attempt = resolve_attempt(db, args)
+        harness, route, model, effort = (attempt[k] for k in AGENT_KEY)
+    else:
+        harness, model, effort = args.harness, args.model, args.effort
+        route = args.route or (default_route(db, harness) if db is not None else None)
+    agents = [] if db is None else db.execute("""
+        SELECT * FROM agents WHERE harness=? AND route=? AND model=? AND (? IS NULL OR effort=?)
+        ORDER BY effort""", (harness, route, model, effort, effort)).fetchall()
+    if not agents:
+        raise LedgerError("unknown_agent", "No agent matches the selector.",
+                          f"Run {follow(args, 'config show')} to check registered workers and default routes.")
+
+    at = timestamp(now())
+    config = config_show(db)
+    settings = next((row for row in config["harnesses"] if row["harness"] == harness), None)
+    notes = worker_notes(db, harness, model=model)
+    acceptances = [row for row in latest_acceptances(db) if (row["harness"], row["route"]) == (harness, route)]
+    decisions = event_log(db, at, active_only=True)["decisions"]
+    matrix = matrix_rows(db, at)
+    cards = []
+    for agent in agents:
+        identity = {key: agent[key] for key in AGENT_KEY}
+        is_lead = identity in config["leads"]
+        worker = next((row for row in config["workers"]
+                       if all(row[k] == identity[k] for k in ("harness", "model", "effort"))), None)
+        if worker:
+            worker = dict(worker, shared_across_routes=True,
+                          template_name=herdr.template_name(harness, model, identity["effort"]))
+        bindings = []
+        ids = dict(db.execute("SELECT role, id FROM bindings WHERE agent_id=?", (agent["id"],)))
+        for row in matrix:
+            if all(row[key] == identity[key] for key in AGENT_KEY):
+                scores = event_log(db, at, assessment_binding=ids[row["role"]], limit=5)["assessments"]
+                bindings.append({**{k: v for k, v in row.items() if k not in AGENT_KEY}, "assessments": scores})
+        cards.append(dict(identity=identity, is_lead=is_lead, worker=worker, bindings=bindings,
+                          notes=notes, settings=settings, acceptances=acceptances,
+                          decisions=[row for row in decisions if matches_decision(row, identity)],
+                          launcher_key=herdr.PROGRAM_KEYS.get(harness) if is_lead else None))
+    return {"cards": cards}
 
 
 def config_write(db, args, command, at):
@@ -1197,8 +1296,8 @@ def prepare_removal(db, args):
     if agent is None:
         raise LedgerError("unknown_agent", "No agent matches the removal selector.")
     agent_id = agent["id"]
-    if db.execute("SELECT 1 FROM primary_lead WHERE agent_id=?", (agent_id,)).fetchone():
-        raise LedgerError("removal_blocked", "This agent is the configured Primary Tech Lead.")
+    if {key: agent[key] for key in AGENT_KEY} in leads(db):
+        raise LedgerError("removal_blocked", "This agent is a registered Tech Lead.")
     pending = db.execute(f"""SELECT a.attempt_id FROM assignments a JOIN events e ON e.id=a.event_id
         JOIN bindings b ON b.id=e.binding_id WHERE b.agent_id=? AND {PENDING} ORDER BY e.id""", (agent_id,))
     attempts = [repr(row[0]) for row in pending]
@@ -1281,6 +1380,8 @@ def read_report(db, args, command):
         return {"acceptances": [dict(row) for row in db.execute(query + " ORDER BY id DESC", params)]}
     if command == "show":
         return config_show(db)
+    if command == "agent":
+        return agent_cards(db, args)
     if command in ("role_list", "capability_list"):
         table = "roles" if command == "role_list" else "capabilities"
         return {table: catalog(db, table)}
@@ -1344,7 +1445,7 @@ def write_report(db, args, command, at):
         return assess(db, args, at)
     if command == "decide":
         return decide(db, args, at)
-    if command == "lead":
+    if command in ("lead_add", "lead_remove"):
         return write_lead(db, args, at)
     if command in ("worker_add", "worker_remove"):
         return write_worker(db, args, command)
@@ -1360,8 +1461,8 @@ def write_report(db, args, command, at):
 def run(home, args):
     command = (getattr(args, "catalog_command", None) or getattr(args, "config_command", None)
                or getattr(args, "note_command", None) or args.ledger_command)
-    if command == "worker":
-        command = "worker_" + args.worker_command
+    if command in ("worker", "lead"):
+        command += "_" + getattr(args, command + "_command")
     validate_args(args, command)
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
@@ -1385,7 +1486,7 @@ def run(home, args):
             return {"dry_run": True, "agent": {k: agent[k] for k in AGENT_KEY}, "bindings": bindings,
                     "events": events, "details": details, "worker_notes": notes,
                     "archive_directory": str(path.parent / "archive"), "matrix": str(matrix)}
-    if command in ("open", "log", "show", "role_list", "capability_list", "acceptance_list", "note_list") or (
+    if command in ("open", "log", "show", "agent", "role_list", "capability_list", "acceptance_list", "note_list") or (
             command == "matrix" and not args.refresh):
         if database_info(path) is None:
             return read_report(None, args, command)
@@ -1395,15 +1496,15 @@ def run(home, args):
     with paths.installation_lock(home, timeout=5):
         if command == "note_clear" and database_info(path) is None:
             return clear_worker_note(None, args)
-        if command == "lead" and args.clear and database_info(path) is None:
-            return {"primary_lead": None}
-        if command == "worker_add" or (command == "lead" and not args.clear):
+        if command == "lead_remove" and database_info(path) is None:
+            return write_lead(None, args, None)
+        if command in ("worker_add", "lead_add"):
             receipt = saved_record(home / ".agents/gongyu.json")
             selected = receipt["harnesses"] if receipt else []
             if args.harness not in selected:
-                if command == "lead":
-                    raise LedgerError("invalid_state", f"Primary Tech Lead harness {args.harness} is not selected in the installation receipt.",
-                                      "Run gongyu apply to select the harness, then retry gongyu config lead.")
+                if command == "lead_add":
+                    raise LedgerError("invalid_state", f"Tech Lead harness {args.harness} is not selected in the installation receipt.",
+                                      "Run gongyu apply to select the harness, then retry gongyu config lead add.")
                 expanded = ",".join([*selected, args.harness])
                 raise LedgerError("invalid_state", f"Worker harness {args.harness} is not selected in the installation receipt.",
                                   f"Run {follow(args, f'apply --harnesses {expanded}')} with the intended runtime "
@@ -1419,6 +1520,7 @@ def run(home, args):
             with closing(sqlite3.connect(":memory:")) as empty:
                 empty.row_factory = sqlite3.Row
                 empty.executescript(SCHEMA)
+                empty.execute("BEGIN IMMEDIATE")
                 sync_catalogs(empty)
                 if command == "matrix":
                     matrix_report(empty, [], args)

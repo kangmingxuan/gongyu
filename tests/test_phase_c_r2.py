@@ -91,7 +91,7 @@ class PhaseCContinuationTests(HostCase):
         self.assertIn('--home', line)
         self.assertIn(str(self.home), line)
 
-    def test_preview_blocks_primary_and_surviving_evidence(self):
+    def test_preview_blocks_lead_and_surviving_evidence(self):
         selector = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
         remove = ('ledger', 'remove-agent', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
         self.call('ledger', 'assign', *selector, '--role', 'code-review', '--task-id', 'task',
@@ -99,12 +99,12 @@ class PhaseCContinuationTests(HostCase):
         score = self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass')['assessment_id']
         path = self.home / '.agents/local/ledger.db'
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute("INSERT INTO primary_lead SELECT 1,id,'now' FROM agents WHERE model='example'")
+            db.execute("INSERT INTO leads SELECT harness,id,'now' FROM agents WHERE model='example'")
         error = self.call(*remove, code=1)['error']
         self.assertEqual(error['code'], 'removal_blocked')
-        self.assertIn('Primary Tech Lead', error['message'])
+        self.assertIn('Tech Lead', error['message'])
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute('DELETE FROM primary_lead')
+            db.execute('DELETE FROM leads')
         grant = self.call('ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner',
                           '--target', 'exact operation', '--expires-in', '2h', '--reason', 'approved',
                           '--evidence-ids', str(score))['decision_id']
@@ -231,7 +231,7 @@ class PhaseCViewModesTests(HostCase):
             (['ledger', 'matrix'], self.call('ledger', 'matrix'), ('example', 'code-review')),
             (['ledger', 'open'], self.call('ledger', 'open'), ('exact operation',)),
             (['ledger', 'log'], self.call('ledger', 'log'), ('attempt', 'Assessment')),
-            (['config', 'show'], self.call('config', 'show'), ('Primary Tech Lead', 'codex')),
+            (['config', 'show'], self.call('config', 'show'), ('Tech Lead', 'codex')),
             (['ledger', 'acceptance', 'list'], self.call('ledger', 'acceptance', 'list'), ('drill.md', 'owner')),
             (['ledger', 'acceptance', 'record', '--harness', 'codex', '--launch-mode', 'worker',
               '--result', 'fail', '--report', 'drill.md'], record, ('drill.md', 'owner')),
@@ -271,7 +271,7 @@ class PhaseCViewModesTests(HostCase):
                             continue
                         self.assertLessEqual(len(line), 80, line)
                     self.assertEqual(report['exit_code'], 0)
-                    self.assertEqual(report['schema_version'], 3)
+                    self.assertEqual(report['schema_version'], 4)
             args = list(command)
             if command[0] != 'show':
                 args += ['--home', str(self.home)]

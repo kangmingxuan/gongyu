@@ -29,7 +29,7 @@ You launch the Tech Lead in one of those tools. The Tech Lead plans the work and
 
 Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch. With Herdr, the Tech Lead checks `hc --skill` and `herdr-app --skill` on demand under Gongyu's safety rules.
 
-With `--runtime herdr`, `gongyu apply` generates the Primary Tech Lead launcher and a template for each worker registered with `gongyu config worker`. `gongyu doctor --strict` verifies these assets before launch. [Herdr setup](docs/advanced.md#1-herdr-gui-integration-herdr-app--hc)
+With `--runtime herdr`, `gongyu apply` generates a launcher for each registered Tech Lead and a template for each worker registered with `gongyu config worker`. `gongyu doctor --strict` verifies these assets before launch. [Herdr setup](docs/advanced.md#1-herdr-gui-integration-herdr-app--hc)
 
 **Upgrading from 0.13?** Follow the [prose overlay and lead migration](docs/usage.md#upgrade-from-013).
 
@@ -60,7 +60,7 @@ Plan: 9 to create, 0 to update, 0 conflicts.
 Next: gongyu apply --harnesses codex --runtime none
 ```
 
-After the owner approves the plan, run the exact `Next:` command. Set the verified Primary Tech Lead with `gongyu config lead`. Edit the prose overlay, then run the same apply command again. See the [setup guide](docs/setup.md#installation-checklist). Then confirm the result:
+After the owner approves the plan, run the exact `Next:` command. Register each verified Tech Lead with `gongyu config lead add`. Each harness can have one lead. The owner chooses which lead to start. There is no default. Edit the prose overlay, then run the same apply command again. See the [setup guide](docs/setup.md#installation-checklist). Then confirm the result:
 
 ```text
 $ gongyu doctor --strict
@@ -69,7 +69,7 @@ $ gongyu doctor --strict
 │ Harnesses          codex (saved)                                             │
 │ Runtime            none (no worker dispatch)                                 │
 │ Local config       ok  ~/.agents/local/tech-lead.md                          │
-│ Primary Tech Lead  codex / default / example / high                          │
+│ Tech Lead          codex / default / example / high                          │
 │ Routing history    valid  ~/.agents/local/ledger.db | 0 unassessed, 0 active │
 │                    grants/cooldowns                                          │
 │ CLIs               1/1 selected ready (codex)                                │
@@ -121,16 +121,16 @@ gongyu doctor
 
 Hand one-shot onboarding to your favorite lead-capable coding CLI (`claude`, `agy`, `codex`, or `copilot`):
 
-> Ask your coding agent to run `gongyu show docs/setup.md`, follow [the setup guide](docs/setup.md), and confirm your harness scope and Primary Tech Lead before applying changes.
+> Ask your coding agent to run `gongyu show docs/setup.md`, follow [the setup guide](docs/setup.md), and confirm your harness scope and Tech Leads before applying changes.
 
 Or run the flow directly. Resolve any issues and repeat the preview. After owner approval, use the exact apply command from `Next:` to keep the reviewed scope.
 
 ```sh
 gongyu apply --dry-run      # Preview planned writes (no managed installation writes)
 # Run the approved apply command from Next
-gongyu config lead --harness <harness> --route <route> --model "<verified-model>" --effort default --actor owner
+gongyu config lead add --harness <harness> --route <route> --model "<verified-model>" --effort default --actor owner
 # Complete the overlay, launch assets, and permissions in docs/setup.md
-gongyu doctor --strict      # Confirm convergence and print your Launch command
+gongyu doctor --strict      # Confirm convergence and print launch commands
 ```
 
 ---
@@ -141,9 +141,11 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 
 | Command | Purpose |
 | --- | --- |
-| `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints `Launch:` (`primary_launch_command` in JSON) (`--strict`, `--probe-versions`, `--json`). |
+| `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints one `Launch:` line per lead (`launch_commands` in JSON) (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, Windows NTFS directory junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr`, `--runtime none`). |
 | `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and Routing Matrix (`assign`, `assess`, `decide`, `matrix`, `open`). The Markdown snapshot is capped at 6,000 UTF-8 bytes. Read history with `log`. Use `gongyu ledger <subcommand> --json` for JSON. |
+| `gongyu ledger agent` | Shows read-only agent cards by attempt ID or by harness and model. |
+| `gongyu config lead add` / `remove` | Registers, replaces, or removes a Tech Lead for one harness. Requires `--actor owner`. List registrations with `gongyu config show`. |
 | `gongyu config worker add\|remove` | Maintains the worker list for Herdr templates. Read it with `gongyu config show`. |
 | `gongyu uninstall` | Removes verified roles, core assets, `dispatch-brief` and `capability-probe` links or junctions, recorded Herdr launch assets, and the installation record. Preserves `~/.agents/local/`, personal configs, and legacy Herdr skills (`--dry-run`, `--json`). See [ownership](docs/overlays.md). |
 | `gongyu show [ASSET] [--raw]` | List bundled assets or print one by full ID or unique short name (for example, `setup`). Use `--raw` for the original bytes on a terminal. |

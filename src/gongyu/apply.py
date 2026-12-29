@@ -50,6 +50,7 @@ class Plan:
     legacy_manuals: list[str] = field(default_factory=list)
     use_junctions: bool = False
     existing_ledger: os.stat_result | None = None
+    migrate_ledger: bool = False
 
     @property
     def will_sync_catalogs(self):
@@ -186,12 +187,13 @@ def plan_herdr(plan, ownership, launch_data, ledger_issues, *, inspect):
     for tool in herdr.TOOLS:
         if not scope.clis[tool]:
             plan.issues.append(f"Herdr dispatch requires {tool} on PATH")
-    lead, workers = launch_data if launch_data is not None else (None, None)
-    managed_program = (lead is not None and lead["harness"] in LEAD_HARNESSES and lead["harness"] in scope.harnesses
-                       and ledger.launchable_lead(lead["model"], lead["effort"]))
-    check_programs = managed_program or bool(ownership.get("program_digests"))
-    if check_programs:
-        plan_program(plan, lead if managed_program else None, ownership)
+    leads, workers = launch_data if launch_data is not None else ([], None)
+    managed = [lead for lead in leads if lead["harness"] in LEAD_HARNESSES and lead["harness"] in scope.harnesses
+               and ledger.launchable_lead(lead["model"], lead["effort"])]
+    check_programs = bool(managed or ownership.get("program_digests"))
+    if check_programs and workers is not None:
+        registered = {herdr.PROGRAM_KEYS.get(lead["harness"]) for lead in leads}
+        plan_programs(plan, managed, registered, ownership)
     managed_templates = set(ownership["templates"])
     if workers is not None and check_worker_scope(plan, workers):
         managed_templates.update(plan_templates(plan, workers, ownership["templates"]))
@@ -202,41 +204,53 @@ def plan_herdr(plan, ownership, launch_data, ledger_issues, *, inspect):
     plan.issues.extend(findings)
 
 
-def plan_program(plan, lead, ownership):
+def plan_programs(plan, managed, registered, ownership):
     path = plan.homes.herdr_app / "programs.json"
     with plan.checking("herdr-programs", path):
         info, previous = herdr.managed_snapshot(path)
         data = herdr.read_programs(previous.decode("utf-8")) if info else {"programs": {}}
         programs = data["programs"]
-        digests = ownership.get("program_digests", {})
+        digests = dict(ownership.get("program_digests", {}))
         for key, digest in digests.items():
             if key in programs and herdr.program_digest(programs[key]) != digest:
                 raise ValueError(f"Generated launcher {key} was edited. Restore its original entry "
                                  "or remove or rename it, then rerun apply.")
-        if lead is None:
-            herdr.check_program_entries(data)
-            return
-        harness = lead["harness"]
-        if paths.launcher_home_differs(plan.homes, harness):
-            variable = f"{harness.upper()}_HOME"
-            raise ValueError(f"Herdr run cannot set {variable}. Set {variable} to {getattr(plan.homes, harness)} "
-                             "in both the Herdr app and Gongyu environments, or select the ambient harness home.")
-        key = herdr.PROGRAM_KEYS[harness]
-        desired = herdr.lead_program(harness, lead["model"], lead["effort"])
-        digest = herdr.program_digest(desired)
-        if digest is None:
-            raise ValueError(f"Cannot record a digest for launcher {key}")
-        changed = key not in programs or herdr.program_digest(programs[key]) != digest
-        if changed and key in programs and key not in digests:
-            reason = "has no recorded digest" if key in ownership["programs"] else "is unowned"
-            raise ValueError(f"Launcher {key} {reason} and differs from the generated entry. "
-                             "Remove or rename it, then rerun apply.")
-        programs[key] = desired
+        stale = digests.keys() - registered
+        changed = False
+        for key in stale:
+            del digests[key]
+            if key in programs:
+                del programs[key]
+                changed = True
+        for lead in managed:
+            harness = lead["harness"]
+            if paths.launcher_home_differs(plan.homes, harness):
+                variable = f"{harness.upper()}_HOME"
+                raise ValueError(f"Herdr run cannot set {variable}. Set {variable} to {getattr(plan.homes, harness)} "
+                                 "in both the Herdr app and Gongyu environments, or select the ambient harness home.")
+            key = herdr.PROGRAM_KEYS[harness]
+            desired = herdr.lead_program(harness, lead["model"], lead["effort"])
+            digest = herdr.program_digest(desired)
+            if digest is None:
+                raise ValueError(f"Cannot record a digest for launcher {key}")
+            differs = key not in programs or herdr.program_digest(programs[key]) != digest
+            if differs and key in programs and key not in digests:
+                reason = "has no recorded digest" if key in ownership["programs"] else "is unowned"
+                raise ValueError(f"Launcher {key} {reason} and differs from the generated entry. "
+                                 "Remove or rename it, then rerun apply.")
+            if differs:
+                programs[key] = desired
+                changed = True
+            digests[key] = digest
         herdr.check_program_entries(data)
-        output = herdr.program_bytes(data) if changed else previous
-        plan.file_snapshot("herdr-programs", path, output, info, previous)
-        ownership["programs"] = sorted({*ownership["programs"], key})
-        ownership["program_digests"] = dict(sorted({**digests, key: digest}.items()))
+        if changed or info:
+            output = herdr.program_bytes(data) if changed else previous
+            plan.file_snapshot("herdr-programs", path, output, info, previous)
+        ownership["programs"] = sorted((set(ownership["programs"]) - stale) | digests.keys())
+        if digests:
+            ownership["program_digests"] = dict(sorted(digests.items()))
+        else:
+            ownership.pop("program_digests", None)
 
 
 def check_worker_scope(plan, workers):
@@ -299,15 +313,15 @@ def check_template_owner(previous, digest):
         raise ValueError("Generated worker template was edited. Restore the original bytes or move the file aside.")
 
 
-def plan_ledger(plan, *, require_workers, launch_state):
+def plan_ledger(plan, *, ownership, launch_state):
     local = plan.homes.overlay.parent
     database, matrix = local / "ledger.db", local / "matrix.md"
     if launch_state is not None:  # Doctor has already read the ledger for its diagnostics.
-        history, lead, workers = launch_state
+        history, leads, workers = launch_state
         with plan.checking("ledger", database):
             if workers is None:
                 raise ValueError(history["error"])
-            return lead, workers
+            return leads, workers
         return None
 
     matrix_checked = False
@@ -317,24 +331,24 @@ def plan_ledger(plan, *, require_workers, launch_state):
         matrix_checked = True
     with plan.checking("ledger", database):
         existing = ledger.check_database_creation(database)
-        lead, workers, snapshot = None, [], ledger.HEADER
+        leads, workers, snapshot = [], [], ledger.HEADER
         if existing is not None:
             with ledger.read_database(database) as db:
-                workers = ledger.workers(db, required=require_workers)
+                plan.migrate_ledger = ledger.ledger_version(db) == 2
+                workers = ledger.workers(db, ownership=ownership)
                 if plan.scope.runtime == "herdr":
-                    lead = ledger.primary_lead(db)
+                    leads = ledger.leads(db)
                 if matrix_checked and not preserve:
                     snapshot = ledger.render(ledger.matrix_rows(db, ledger.timestamp(ledger.now())))
             plan.existing_ledger = existing
         else:
-            if require_workers:
-                ledger.workers(None, required=True)
+            ledger.workers(None, ownership=ownership)
             ledger.require_writer_sqlite()
         plan.file("ledger", database, None, preserve=True)
         if matrix_checked:
             with plan.checking("matrix", matrix):
                 plan.file("matrix", matrix, snapshot.encode(), preserve=preserve)
-        return lead, workers
+        return leads, workers
     return None
 
 
@@ -383,8 +397,8 @@ def build(homes, scope, *, update=False, inspect=False, launch_state=None):
         launch_data = launch_state[1:] if launch_state is not None else (None, None)
         issues_before = len(plan.issues)
         if not inspect or scope.runtime == "herdr":
-            require_workers = scope.runtime == "herdr" and bool(ownership["templates"])
-            launch_data = plan_ledger(plan, require_workers=require_workers, launch_state=launch_state)
+            launch_data = plan_ledger(plan, ownership=ownership if scope.runtime == "herdr" else None,
+                                      launch_state=launch_state)
         if scope.runtime == "herdr":
             plan_herdr(plan, ownership, launch_data, plan.issues[issues_before:], inspect=inspect)
         elif launch_data is not None and launch_data[1] is not None:

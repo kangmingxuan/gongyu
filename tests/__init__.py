@@ -72,7 +72,7 @@ class HostCase(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
             depth = int(cmd in ("ledger", "config"))
-            if depth and args[0] in ("role", "capability", "acceptance", "note", "worker"):
+            if depth and args[0] in ("role", "capability", "acceptance", "note", "worker", "lead"):
                 depth += 1
             home = [] if cmd == "show" else ["--home", str(self.home)]
             rc = main([cmd, *map(str, args[:depth]), *home, *map(str, args[depth:]), "--json"])
@@ -89,5 +89,5 @@ class HostCase(unittest.TestCase):
         return path
 
     def set_lead(self, harness="codex", route="default", model="example", effort="default"):
-        return self.call("config", "lead", "--actor", "owner", "--harness", harness,
+        return self.call("config", "lead", "add", "--actor", "owner", "--harness", harness,
                          "--route", route, "--model", model, "--effort", effort)

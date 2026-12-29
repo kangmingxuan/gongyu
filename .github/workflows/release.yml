@@ -216,7 +216,7 @@ jobs:
               report = json.loads(subprocess.check_output([gongyu, "show", asset, "--json"],
                                                           cwd=work, env=env, encoding="utf-8"))
               if (report["schema_version"], report["command"], report["version"], report["exit_code"]) != (
-                  3, "show", version, 0
+                  4, "show", version, 0
               ):
                   raise SystemExit("Unexpected JSON response from gongyu show")
               if report["id"] != asset or not report["content"].startswith("# Setup"):

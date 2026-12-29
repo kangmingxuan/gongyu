@@ -6,7 +6,7 @@ Pass `--json` to a command to read its report from stdout. Output is one UTF-8 J
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | Report contract version, currently 3. The installation receipt and ledger schema have their own versions. |
+| `schema_version` | integer | Report contract version, currently 4. The installation receipt and ledger schema have their own versions. |
 | `command` | string or null | Top-level command. Null when the parser cannot identify it. |
 | `subcommand` | string, optional | Recognized ledger or config operation. Nested names include a space, as in `role list`. |
 | `version` | string | Gongyu release that produced the report. |
@@ -31,7 +31,7 @@ Clients must accept additive keys within a version. Gongyu increments `schema_ve
 
 An action has string fields `group`, `path`, and `status`. A selection has a string array `harnesses`, a string `runtime`, and an `origin` object with a string value for each of `harnesses` and `runtime`. The fields `issues`, `legacy_manuals`, and `shadows` are string arrays where present.
 
-Herdr launch actions use groups `herdr-programs` and `herdr-template`. A stale worker template appears as `remove` and counts toward apply's `planned_writes`. A launcher-key removal counts as one uninstall removal for the reported file. The file stays in place. Launcher ownership conflicts and worker scope violations appear in the `issues` string array of apply and doctor. With runtime `herdr`, doctor also includes them in `herdr.issues`.
+Herdr launch actions use groups `herdr-programs` and `herdr-template`. A stale worker template appears as `remove` and counts toward apply's `planned_writes`. Apply combines launcher additions, changes, and removals into one file action. Removing a key from an existing file is an `update`. A launcher-key removal counts as one uninstall removal for the reported file. The file stays in place. Launcher ownership conflicts and worker scope violations appear in the `issues` string array of apply and doctor. With runtime `herdr`, doctor also includes them in `herdr.issues`.
 
 | Command | Success or diagnostic fields |
 | --- | --- |
@@ -41,7 +41,7 @@ Herdr launch actions use groups `herdr-programs` and `herdr-template`. A stale w
 | `uninstall`, `uninstall --dry-run` | `actions`, `issues`, optional string array `warnings` for edited launch assets and launcher entries without a digest that are skipped, and `summary` with string `mode` and nonnegative integer `planned_removals`. Issues return 1. On exit 2 the report also includes the required fields, with empty actions, the error message in issues, and zero planned removals. |
 | `doctor`, `doctor --strict` | `selection`, `actions`, `issues`, `legacy_manuals`, `shadows`, and the diagnostic fields below. Ordinary doctor returns 1 for `needs-attention`. Strict doctor returns 1 for any state other than `converged`. |
 
-Apply notes are informational. The preview and check report planned catalog synchronization for an existing valid ledger. On SQLite older than 3.27, apply reports that it skips that sync. Sync does not contribute to `planned_writes` or the check exit code.
+Apply notes are informational. The preview and check report planned catalog synchronization for an existing valid ledger and the v2 to v3 migration when applicable. On SQLite older than 3.27, apply reports that it skips that sync. Sync does not contribute to `planned_writes` or the check exit code.
 
 Doctor diagnostic objects:
 
@@ -52,7 +52,9 @@ Doctor diagnostic objects:
 - `overlay` has string `path` and `status`. The status is `ok`, `missing`, `unverified`, `unresolved-placeholders`, or `invalid-sections`.
 - `overlay.problems` is an array of objects with string `reason` and `text`, and integer `line`. A legacy heading problem also has a string `migration_command`.
 - `overlay.warnings` is a string array. It covers size, tables, legacy delegation wording, and content outside a listed entry under Owner-Approved Deviations. Warnings do not block strict doctor. `overlay.deviations` is an array of objects with integer `line` and string `text`. Line numbers are one-based.
-- `primary_lead` is an agent object from SQLite or null. It replaces `overlay.primary` from report schema 2. String `primary_lead_problem` appears when the lead is unset, unreadable, or cannot launch. String `primary_launch_command` appears when converged.
+- `leads` is an array of registered agent objects in harness registry order. An empty array indicates no registrations or an unreadable ledger. Check `ledger.error`.
+- `lead_problems` is an array of objects with string `message` and string `harness` (null for a global problem). An empty lead list or any lead problem requires onboarding unless a higher-priority state applies. A missing selected CLI remains a blocking issue.
+- `launch_commands` appears only when converged. It maps each registered harness name to a command string. Use the owner's choice of harness. No entry is the default.
 - `legacy_suggestions` is an array of objects with string `path` and `command`. A legacy heading suggestion also has integer `line`. Doctor suggests removal only for a dispatch log with the exact old scaffold. It suggests moving other dispatch logs into the runs directory for the owner to preserve.
 - `runtime_session` has boolean `in_herdr_session` and string or null `terminal_id`. With runtime `none`, `herdr` is null. With runtime `herdr`, it contains string arrays `issues` and `warnings`. Missing or stale managed launch assets appear as pending actions and block convergence. Unowned collisions and missing or misplaced worker launch guards in independent templates appear in `issues` and block convergence. Unverifiable commands in independent templates appear in `warnings` and do not change the status or `--strict` exit code.
 - `ledger` has boolean `exists` and `valid`, integer `open_attempts`, `active_decisions`, and `matrix_bytes`, and optional string `error`. The `ledger.open_attempts` field counts unassessed attempts. With `--probe-versions`, an unreadable acceptance history sets `ledger.valid` to false without changing `summary.state` or the strict exit code.
@@ -85,8 +87,9 @@ A **worker** contains strings `harness`, `model`, and `effort`, and a string or 
 | `ledger acceptance list` | Array `acceptances` contains the same objects in descending ID order. The optional `--harness` selects one harness. A missing ledger yields an empty array. |
 | `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
 | `ledger remove-agent --dry-run` | Boolean `dry_run` is true. `agent`, arrays `bindings`, `events`, and `worker_notes`, and object `details` identify the records selected for removal. `details` contains arrays `assignments`, `assessments`, `transitions`, `decisions`, and `decision_evidence`. Strings `archive_directory` and `matrix` are planned paths. The preview does not create an archive or modify the ledger. |
-| `config show` | Array `harnesses` of settings, `primary_lead` as an agent object or null, and array `workers`. |
-| `config lead` | `primary_lead` as the selected agent object, or null after `--clear`. Requires `--actor owner`. An unselected or worker-only harness returns `invalid_state`. |
+| `ledger agent` | Array `cards` in ascending effort order. See [Agent cards](#agent-cards). |
+| `config show` | Array `harnesses` of settings, array `leads` in registry order, and array `workers`. |
+| `config lead add` / `config lead remove` | Array `leads` after the change. Both require `--actor owner`. Adding an unselected or worker-only harness or removing an absent registration returns `invalid_state`. |
 | `config worker add` / `config worker remove` | Array `workers` after the change. Adding a worker without an installation receipt that selects its harness returns `invalid_state`. Duplicate additions, template filename collisions, and unknown removals also return `invalid_state`. |
 | `config route` / `config capabilities` | Object `settings` for the updated harness. |
 | `config capability list` / `config capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
@@ -101,11 +104,22 @@ A matrix row has `active: true` when its binding has at least one unassessed att
 | `cooldown` | `cooldown` |
 | `owner_excluded` | `excluded` |
 
-Settings have string `harness` and `default_route`, a string array `capabilities`, and boolean `can_lead`. The `launch_guards` object has booleans `nested_delegation` and `hc_lifecycle` for the verified worker launch guards in the registry. `hc_lifecycle` covers only `hc exec` and `hc send --force`. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. With an existing ledger, these lists reflect its stored catalog. A successful `apply` synchronizes built-in entries when the linked SQLite supports ledger writes. Ledger and config writes also synchronize them. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with a null lead. These reads do not create files.
+Settings have string `harness` and `default_route`, a string array `capabilities`, and boolean `can_lead`. The `launch_guards` object has booleans `nested_delegation` and `hc_lifecycle` for the verified worker launch guards in the registry. `hc_lifecycle` covers only `hc exec` and `hc send --force`. Role and capability lists include boolean `collision: true` on local entries that share a packaged name. With an existing ledger, these lists reflect its stored catalog. A successful `apply` synchronizes built-in entries when the linked SQLite supports ledger writes. Ledger and config writes also synchronize them. A missing ledger gives `open` and `log` empty arrays with `missing: true`. Matrix rows are empty. The catalog lists return packaged built-ins and config show returns default settings with an empty `leads` array. These reads do not create files.
 
 Settings include `worker_permission_modes` as a string array. An empty array means the harness has no Gongyu worker mode option. The `effort_choices` field is either a string array that contains `default` and the values from captured help, or null when no choices have been verified. A new assignment, lead selection, or decision that creates a binding can include a `warnings` string array when the supplied effort falls outside the captured choices. A new worker registration returns `invalid_usage` in that case.
 
 An undeclared `--role` on `ledger matrix` or `ledger log` returns exit code 2 and `unknown_role`.
+
+### Agent cards
+
+Select an exact attempt or a unique attempt prefix with `--attempt-id`. Alternatively, supply `--harness` and `--model`. The route defaults to the configured harness route. Omit `--effort` to get one card per matching effort. A missing agent returns `unknown_agent`. Use `config show` for worker-only registrations.
+
+- `identity` is the exact agent object. Boolean `is_lead` identifies a registered Tech Lead. String `launcher_key` is the expected Herdr key or null if none applies.
+- `worker` is null or the matching worker object with `shared_across_routes: true` and string `template_name` (expected filename).
+- `bindings` contains the matrix fields for each role, excluding the repeated identity. Each binding adds `assessments`, the five most recent non-superseded assessment events or fewer, newest first.
+- `notes` includes harness and model notes. `settings` contains the harness settings from `config show`, or null for an unrecognized historical harness.
+- `acceptances` contains the latest recorded result per launch mode for the exact harness and route. Each item has `id`, `harness`, `route`, `launch_mode`, `result`, `harness_version`, and `created_at`. Use `doctor --probe-versions` for current verification and live asset checks.
+- `decisions` contains active grants linked to the agent's bindings and active binding, agent, and pool cooldowns. Named pools span harnesses. The `default` pool matches only the same harness.
 
 ### Event Objects
 

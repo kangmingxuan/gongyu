@@ -80,24 +80,28 @@ def catalog_parser(subs, prefix, name, fields):
 def config_parser(commands):
     root = command(commands, "config", "Inspect and edit local harness settings.", "config show")
     subs = root.add_subparsers(dest="config_command", required=True)
-    show = command(subs, "show", "Show the Primary Tech Lead, worker list, routes, and capabilities.", "config show")
+    show = command(subs, "show", "Show registered Tech Leads, the worker list, routes, and capabilities.", "config show")
     route = command(subs, "route", "Set a default route for new attempts and decision tuples.", "config route --harness codex --route default")
     caps = command(subs, "capabilities", "Replace a harness capability set.",
                    "config capabilities --harness codex --set browser,image-input")
-    lead = command(subs, "lead", "Set or clear the Primary Tech Lead. Requires --actor owner.",
-                   "config lead --harness codex --route default --model example --effort default --actor owner")
-    for sub in (show, route, caps, lead):
+    lead = command(subs, "lead", "Manage registered Tech Leads. No lead is the default.", "config lead add --help")
+    ops = lead.add_subparsers(dest="lead_command", required=True)
+    add = command(ops, "add", "Register or replace the Tech Lead for one installed harness.",
+                  "config lead add --harness codex --model example --effort default --actor owner")
+    remove = command(ops, "remove", "Remove a Tech Lead registration and keep the agent.",
+                     "config lead remove --harness codex --actor owner")
+    for sub in (add, remove):
+        harness_option(sub, required=True)
+        sub.add_argument("--actor", required=True, metavar="owner", help="Confirm owner authority.")
+    add.add_argument("--route", metavar="ROUTE", help="Exact route (default: configured harness route).")
+    add.add_argument("--model", required=True, help="Exact model to launch.")
+    add.add_argument("--effort", required=True, help=harnesses.EFFORT_HELP)
+    for sub in (show, route, caps, add, remove):
         ledger_options(sub, verbose="Show launch guards, permission modes, and effort choices." if sub is show else False)
     for sub in (route, caps):
         harness_option(sub, required=True)
     route.add_argument("--route", required=True, metavar="ROUTE", help="Route for new attempts.")
     caps.add_argument("--set", required=True, metavar="LIST", help="Comma-separated capability names. Pass an empty string to clear the set.")
-    harness_option(lead)
-    lead.add_argument("--route", metavar="ROUTE", help="Exact route in the agent identity.")
-    lead.add_argument("--model", metavar="MODEL", help="Exact model to launch.")
-    lead.add_argument("--effort", metavar="EFFORT", help=harnesses.EFFORT_HELP)
-    lead.add_argument("--actor", metavar="ACTOR", help="Set to owner to confirm owner authority.")
-    lead.add_argument("--clear", action="store_true", help="Clear the selector without removing the agent.")
     catalog_parser(subs, "config", "capability", ("description",))
     worker = command(subs, "worker", "Manage the worker list used for Herdr templates.", "config worker add --help")
     ops = worker.add_subparsers(dest="worker_command", required=True)
@@ -167,9 +171,16 @@ def ledger_parser(commands):
                      "Grants with more than 7 days remaining fold by default. Use -v to list every grant.", "ledger open -v",
                      summary="Show open attempts, grants, and cooldowns.")
     log = command(subs, "log", "Read recent assignments, assessments, decisions, and state transitions.", "ledger log --task-id docs-1")
-    for sub in (assign, assess, decide, matrix, opened, log):
+    agent = command(subs, "agent", "Read agent cards by attempt ID or by harness and model.",
+                    "ledger agent --harness codex --model example")
+    harness_option(agent)
+    agent.add_argument("--model", help="Exact model ID.")
+    agent.add_argument("--route", help="Provider route (default: configured harness route).")
+    agent.add_argument("--effort", help="Exact effort (default: all matching efforts).")
+    for sub in (assign, assess, decide, matrix, opened, log, agent):
         ledger_options(sub, verbose={matrix: "Show routes.", opened: "Show full IDs, expiry, evidence, reasons, worktrees, and timestamps.", log: "Show full reasons and details."}.get(sub, False))
     attempt_help = f"Exact attempt ID or a unique prefix of at least {ledger.MIN_PREFIX} characters."
+    agent.add_argument("--attempt-id", help=attempt_help)
     for sub in (assign, decide):
         sub.add_argument("--attempt-id", help="Create or replay this ID (default: generate one)." if sub is assign
                          else attempt_help)
@@ -330,6 +341,8 @@ def run(args):
                          + " the built-in catalog sync because ledger writes require SQLite 3.27 or newer.")
         elif mode != "apply":
             notes.append("Apply will sync the built-in catalogs in ledger.db.")
+            if plan.migrate_ledger:
+                notes.append("Apply will upgrade ledger.db to v3. Back up the v2 ledger before upgrading.")
     overlay_text = plan.overlay
     if (mode != "apply" or plan.issues) and any(a.group == "overlay" and a.status == "create" for a in plan.actions):
         overlay_text = None  # The starter is part of the plan, but was not installed.
@@ -463,7 +476,7 @@ def main(argv=None):
     if subcommand:
         data["subcommand"] = subcommand
     advice = guidance(args, data, cmd)
-    if suggestions:
+    if suggestions and (cmd, subcommand) != ("config", "lead"):
         advice["hint"] = f"Did you mean {suggestions[0]!r}? " + advice["hint"]
     if cmd == "uninstall" and json_output and "error" in data:
         dry_run = args.dry_run if args is not None else fallback_dry_run
@@ -474,7 +487,7 @@ def main(argv=None):
         hint = error_hint or advice["hint"]
         del advice["hint"]
         data["error"] = {"code": error_code, "message": data["error"], "hint": hint}
-    report = {"schema_version": 3, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
+    report = {"schema_version": 4, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
     if json_output:
         output = json.dumps(report, ensure_ascii=True, indent=2) + "\n"
         if hasattr(sys.stdout, "buffer"):

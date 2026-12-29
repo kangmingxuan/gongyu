@@ -192,9 +192,9 @@ LEGACY_SECTIONS = {
         "gongyu config --help",
     ),
     "Active Matrix": (
-        "Set the Primary Tech Lead with gongyu config lead. Query qualification with gongyu ledger matrix."
+        "Register Tech Leads with gongyu config lead add. Query qualification with gongyu ledger matrix."
         + PRESERVE_LEGACY_PROSE,
-        "gongyu config lead --help",
+        "gongyu config lead add --help",
     ),
     "Current Dispatch Preferences": (
         "Use Dispatch Preferences.", "gongyu show docs/overlays.md",
@@ -393,10 +393,9 @@ def legacy_suggestions(homes, manuals, overlay):
 
 def diagnose(homes, scope, probe=False):
     use_herdr = scope.runtime == "herdr"
-    require_workers = use_herdr and bool(herdr.ownership(scope.saved)["templates"])
-    history, lead, latest, workers, grants = ledger.diagnostics(
-        homes.overlay.parent, include_acceptances=probe, include_workers=True, require_workers=require_workers)
-    plan = apply.build(homes, scope, inspect=True, launch_state=(history, lead, workers))
+    history, leads, latest, workers, grants = ledger.diagnostics(
+        homes.overlay.parent, include_acceptances=probe, ownership=herdr.ownership(scope.saved) if use_herdr else None)
+    plan = apply.build(homes, scope, inspect=True, launch_state=(history, leads, workers))
     permission_report = permissions.inspect(homes, scope, grants)
     plan.issues.extend(issue["message"] for issue in permission_report["issues"])
     for key in scope.harnesses:
@@ -415,20 +414,26 @@ def diagnose(homes, scope, probe=False):
                 row["verified"] = (row["result"] == "pass" and bool(observed)
                                    and not ledger.version_changed(row["harness_version"], observed))
                 clis[name]["acceptances"].append(row)
-    lead_problem = None
-    if scope.harnesses and not any(key in harnesses.LEAD_HARNESSES for key in scope.harnesses):
-        lead_problem = "The selected harnesses are worker-only."
-    elif lead is None:
-        lead_problem = ("Could not read the Primary Tech Lead from the ledger." if history.get("error")
-                        else "Primary Tech Lead is unset.")
-    elif lead["harness"] not in scope.harnesses:
-        lead_problem = f"Primary Tech Lead harness {lead['harness']} is outside the selected harnesses."
-    elif lead["harness"] not in harnesses.LEAD_HARNESSES:
-        lead_problem = f"Primary Tech Lead harness {lead['harness']} is worker-only."
-    elif not scope.clis[lead["harness"]]:
-        lead_problem = f"Primary Tech Lead CLI {lead['harness']} is missing from PATH."
-    elif not ledger.launchable_lead(lead["model"], lead["effort"]):
-        lead_problem = "Primary Tech Lead has an invalid launch model or effort."
+    lead_problems = []
+    if workers is None:
+        lead_problems.append(dict(harness=None, message="Could not read Tech Leads from the ledger."))
+    elif scope.harnesses and not any(key in harnesses.LEAD_HARNESSES for key in scope.harnesses):
+        lead_problems.append(dict(harness=None, message="The selected harnesses are worker-only."))
+    elif not leads:
+        lead_problems.append(dict(harness=None, message="No Tech Lead is registered."))
+    for lead in leads:
+        key = lead["harness"]
+        if key not in scope.harnesses:
+            message = f"Tech Lead harness {key} is outside the selected harnesses."
+        elif key not in harnesses.LEAD_HARNESSES:
+            message = f"Tech Lead harness {key} is worker-only."
+        elif not scope.clis[key]:
+            message = f"Tech Lead CLI {key} is missing from PATH."
+        elif not ledger.launchable_lead(lead["model"], lead["effort"]):
+            message = f"Tech Lead for {key} has an invalid launch model or effort."
+        else:
+            continue
+        lead_problems.append(dict(harness=key, message=message))
     if plan.issues:
         state = "needs-attention"
     elif (scope.saved is None and local["status"] in ("missing", "ok") and all(
@@ -439,7 +444,7 @@ def diagnose(homes, scope, probe=False):
         state = "needs-onboarding"
     elif any(a.pending for a in plan.actions):
         state = "needs-apply"
-    elif lead_problem:
+    elif lead_problems:
         state = "needs-onboarding"
     else:
         state = "converged"
@@ -453,9 +458,10 @@ def diagnose(homes, scope, probe=False):
         "legacy_manuals": plan.legacy_manuals,
         "legacy_suggestions": legacy_suggestions(homes, plan.legacy_manuals, local),
         "overlay": local,
-        "primary_lead": lead,
-        **({"primary_lead_problem": lead_problem} if lead_problem else {}),
-        **({"primary_launch_command": launch_command(lead, homes)} if state == "converged" else {}),
+        "leads": leads,
+        "lead_problems": lead_problems,
+        **({"launch_commands": {lead["harness"]: launch_command(lead, homes) for lead in leads}}
+           if state == "converged" else {}),
         "runtime_session": {"in_herdr_session": bool(terminal), "terminal_id": terminal},
         "ledger": history,
         "permissions": permission_report,

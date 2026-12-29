@@ -24,7 +24,7 @@ class JsonContractTests(HostCase):
             if key.startswith(("doctor", "apply")) or key in ("uninstall", "show asset"):
                 # Host details, file paths and the human plan vary by platform. Their fields and
                 # behavior have dedicated tests. Snapshot the stable parts of these reports.
-                for field in ("host", "clis", "actions", "next", "content", "runtime_session", "primary_launch_command"):
+                for field in ("host", "clis", "actions", "next", "content", "runtime_session", "launch_commands"):
                     report.pop(field, None)
             command_reports[key] = report
             return report
@@ -50,9 +50,10 @@ class JsonContractTests(HostCase):
         with patch.object(sqlite3, "sqlite_version_info", (3, 26, 0)):
             capture("apply existing ledger old sqlite", "apply", *scope)
         lead = ("--harness", "codex", "--route", "default", "--model", "example", "--effort", "high")
-        capture("config lead refusal", "config", "lead", *lead, code=2)
-        capture("config lead set", "config", "lead", *lead, "--actor", "owner")
+        capture("config lead refusal", "config", "lead", "add", *lead, "--actor", "tech-lead", code=2)
+        capture("config lead add", "config", "lead", "add", *lead, "--actor", "owner")
         capture("config show with lead", "config", "show")
+        capture("ledger agent", "ledger", "agent", "--harness", "codex", "--model", "example")
         self.put(".agents/local/tech-lead.md", "## Active Matrix\n")
         capture("doctor strict legacy overlay", "doctor", "--strict", code=1)
         self.put(".agents/local/tech-lead.md", "## Owner-Approved Deviations\n### Decision\n- Scope and date.\n")
@@ -72,7 +73,7 @@ class JsonContractTests(HostCase):
                  "Dated approval in paragraph form.\n")
         self.call("apply")
         capture("doctor strict overlay warnings", "doctor", "--strict")
-        capture("config lead clear", "config", "lead", "--clear", "--actor", "owner")
+        capture("config lead remove", "config", "lead", "remove", "--harness", "codex", "--actor", "owner")
         capture("doctor strict unset lead", "doctor", "--strict", code=1)
         capture("ledger role add", "ledger", "role", "add", "custom", "--definition", "Review contracts",
                 "--verification", "Run contract checks")
@@ -158,10 +159,11 @@ class JsonContractTests(HostCase):
         self.assertFalse(emitted & cli_only)
         self.assertEqual(documented, emitted | cli_only)
 
-    def test_command_reports_match_v3_golden(self):
-        fixture = ROOT / "tests/fixtures/json-v3.json"
+    def test_command_reports_match_v4_golden(self):
+        fixture = ROOT / "tests/fixtures/json-v4.json"
         expected = json.loads(fixture.read_text(encoding="utf-8"))
         actual = self.normalized_reports()
+        self.assertTrue(all(report["schema_version"] == 4 for report in actual.values()))
         self.assertEqual(expected.keys(), actual.keys())
         for command, report in expected.items():
             with self.subTest(command=command):

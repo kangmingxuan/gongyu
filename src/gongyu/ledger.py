@@ -334,6 +334,7 @@ def diagnostics(local, *, include_acceptances=False, ownership=None):
     latest = []
     worker_rows = []
     grants = set()
+    routes = {}
     try:
         result["exists"] = paths.regular(path) is not None
         matrix = paths.regular(local / "matrix.md")
@@ -358,6 +359,7 @@ def diagnostics(local, *, include_acceptances=False, ownership=None):
                 check = db.execute("PRAGMA quick_check").fetchone()[0]
                 if check != "ok":
                     raise ValueError(check)
+                routes = configured_routes(db)
                 registered = leads(db)
                 worker_rows = workers(db, ownership=ownership)
                 result["valid"] = True
@@ -375,7 +377,8 @@ def diagnostics(local, *, include_acceptances=False, ownership=None):
         latest = []
         worker_rows = None
         grants.clear()
-    return result, registered, latest, worker_rows, grants
+        routes = None
+    return result, registered, latest, worker_rows, grants, routes
 
 
 def insert(db, table, values):
@@ -427,6 +430,8 @@ def binding_for(db, args, *, create, new_attempt=False):
         if missing:
             raise UsageError(f"Specify {' and '.join(missing)} to create a binding.")
         validate_identity(model=args.model, route=args.route, effort=args.effort)
+        if not new_attempt:
+            current_route(db, args)
         agent = agent_for(db, args, create=True)
         binding_id = insert(db, "bindings", dict(agent_id=agent["id"], role=args.role))
         return db.execute(BINDINGS + " WHERE b.id=?", (binding_id,)).fetchone(), True
@@ -538,11 +543,13 @@ def probe_ledger_version(harness, hint):
 
 
 def observe_new_attempt(path, database, args):
-    lookup = database and (args.attempt_id is not None or not valid_assignment_id(args.task_id))
+    lookup = database and (args.route is not None or args.attempt_id is not None or not valid_assignment_id(args.task_id))
     with read_database(path) if lookup else nullcontext() as db:
         if db is not None and args.attempt_id is not None and assignment(db, args.attempt_id) is not None:
             return
         require_new_attempt(args, db)
+        if args.route is not None:
+            current_route(db, args)
     args.harness_version = probe_ledger_version(args.harness,
         "Pass --harness-version with the version number you observed, for example 1.2.3.")
 
@@ -566,9 +573,7 @@ def assign(db, args, at):
     warnings = []
     if row is None:
         require_new_attempt(args, db)
-        if args.route is None:
-            args.route = default_route(db, args.harness)
-            validate_identity(route=args.route)
+        args.route = current_route(db, args)
         if warning := harnesses.effort_warning(args.harness, args.effort):
             warnings.append(warning)
         args.mode = args.mode or "primary"
@@ -1062,6 +1067,19 @@ def validate_args(args, command):
             raise UsageError("remove-agent requires a reason")
 
 
+def configured_routes(db):
+    return dict(db.execute("SELECT harness, default_route FROM harness_settings"))
+
+
+def current_route(db, args):
+    route = default_route(db, args.harness) if db is not None else "default"
+    if args.route is not None and args.route != route:
+        raise UsageError(f"--route must match the current route for {args.harness} ({route!r}). "
+                         "Use gongyu config route to change it after configuring the harness.")
+    validate_identity(route=route)
+    return route
+
+
 def default_route(db, harness):
     row = db.execute("SELECT default_route FROM harness_settings WHERE harness=?", (harness,)).fetchone()
     return row[0] if row else "default"
@@ -1103,8 +1121,7 @@ def write_lead(db, args, at):
             raise LedgerError("invalid_state", f"No Tech Lead is registered for {args.harness}.",
                               f"Run {follow(args, 'config show')}.")
     else:
-        args.route = args.route or default_route(db, args.harness)
-        validate_identity(route=args.route)
+        args.route = current_route(db, args)
         agent = agent_for(db, args, create=True)
         db.execute("""INSERT INTO leads (harness, agent_id, updated_at) VALUES (?, ?, ?)
                       ON CONFLICT (harness) DO UPDATE SET agent_id=excluded.agent_id, updated_at=excluded.updated_at""",
@@ -1180,7 +1197,7 @@ def write_worker(db, args, command):
 def config_show(db):
     routes, capabilities = {}, {}
     if db is not None:
-        routes = {row["harness"]: row["default_route"] for row in db.execute("SELECT * FROM harness_settings")}
+        routes = configured_routes(db)
         for row in db.execute("SELECT * FROM harness_capabilities ORDER BY capability"):
             capabilities.setdefault(row["harness"], []).append(row["capability"])
     return {"leads": leads(db), "workers": workers(db),
@@ -1250,7 +1267,7 @@ def agent_cards(db, args):
 
 
 def config_write(db, args, command, at):
-    capabilities = []
+    report = {}
     if command == "capabilities":
         capabilities = [v.strip() for v in args.set.split(",")] if args.set.strip() else []
         if len(set(capabilities)) != len(capabilities):
@@ -1263,10 +1280,17 @@ def config_write(db, args, command, at):
         db.execute("DELETE FROM harness_capabilities WHERE harness=?", (args.harness,))
         db.executemany("INSERT INTO harness_capabilities VALUES (?,?)", ((args.harness, v) for v in capabilities))
     else:
+        previous = default_route(db, args.harness)
+        if previous != args.route:
+            report["warnings"] = [
+                f"Route changed from {previous!r} to {args.route!r}. Capability tags and acceptance for the old "
+                "route do not verify the new route. Run harness-probe again before using them."
+            ]
         db.execute("""INSERT INTO harness_settings(harness,default_route,updated_at) VALUES (?,?,?)
             ON CONFLICT (harness) DO UPDATE SET default_route=excluded.default_route, updated_at=excluded.updated_at""",
             (args.harness, args.route, at))
-    return {"settings": next(row for row in config_show(db)["harnesses"] if row["harness"] == args.harness)}
+    report["settings"] = next(row for row in config_show(db)["harnesses"] if row["harness"] == args.harness)
+    return report
 
 
 def add_catalog_row(db, table, args):
@@ -1433,8 +1457,7 @@ def write_report(db, args, command, at):
     if command == "note_clear":
         return clear_worker_note(db, args)
     if command == "acceptance_record":
-        route = args.route or default_route(db, args.harness)
-        validate_identity(route=route)
+        route = current_route(db, args)
         row = dict(harness=args.harness, harness_version=args.harness_version,
                    route=route, launch_mode=args.launch_mode,
                    result=args.result, report=args.report, actor=args.actor, created_at=at)
@@ -1515,6 +1538,9 @@ def run(home, args):
         if command == "assign" and args.harness_version is None:
             observe_new_attempt(path, database, args)
         elif command == "acceptance_record":
+            if args.route is not None:
+                with read_database(path) if database else nullcontext() as db:
+                    current_route(db, args)
             observe_acceptance(args)
         if not database:
             # Validate against the same fresh schema before publishing a ledger or matrix.

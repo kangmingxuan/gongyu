@@ -12,6 +12,7 @@ from pathlib import Path
 from . import apply, assets, harnesses, herdr, ledger, paths, permissions
 from .guidance import powershell_literal
 from .herdr import PLACEHOLDER
+from .ledger_values import ACCEPTANCE_MODES
 
 
 def strip_markdown_comments_and_fences(text: str) -> str:
@@ -393,7 +394,7 @@ def legacy_suggestions(homes, manuals, overlay):
 
 def diagnose(homes, scope, probe=False):
     use_herdr = scope.runtime == "herdr"
-    history, leads, latest, workers, grants = ledger.diagnostics(
+    history, leads, latest, workers, grants, routes = ledger.diagnostics(
         homes.overlay.parent, include_acceptances=probe, ownership=herdr.ownership(scope.saved) if use_herdr else None)
     plan = apply.build(homes, scope, inspect=True, launch_state=(history, leads, workers))
     permission_report = permissions.inspect(homes, scope, grants)
@@ -414,6 +415,17 @@ def diagnose(homes, scope, probe=False):
                 row["verified"] = (row["result"] == "pass" and bool(observed)
                                    and not ledger.version_changed(row["harness_version"], observed))
                 clis[name]["acceptances"].append(row)
+        for name in harnesses.REGISTRY:
+            info = clis[name]
+            route = routes.get(name, "default") if routes is not None else None
+            info["current_route"] = route
+            passed = {r["launch_mode"] for r in info["acceptances"] if r["route"] == route and r["verified"]}
+            verified = {mode: mode in passed for mode in ACCEPTANCE_MODES
+                        if mode != "lead" or name in harnesses.LEAD_HARNESSES}
+            info["route_verified"] = verified
+            if route is not None and not all(verified.values()):
+                missing = ", ".join(mode for mode, ok in verified.items() if not ok)
+                info["route_hint"] = f"Run harness-probe for {name} on route {route!r} before use ({missing})."
     lead_problems = []
     if workers is None:
         lead_problems.append(dict(harness=None, message="Could not read Tech Leads from the ledger."))
@@ -429,6 +441,9 @@ def diagnose(homes, scope, probe=False):
             message = f"Tech Lead harness {key} is worker-only."
         elif not scope.clis[key]:
             message = f"Tech Lead CLI {key} is missing from PATH."
+        elif lead["route"] != routes.get(key, "default"):
+            message = (f"Tech Lead for {key} uses route {lead['route']!r}. The current route is "
+                       f"{routes.get(key, 'default')!r}. Run gongyu config lead add again.")
         elif not ledger.launchable_lead(lead["model"], lead["effort"]):
             message = f"Tech Lead for {key} has an invalid launch model or effort."
         else:

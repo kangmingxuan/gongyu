@@ -1,9 +1,9 @@
 ---
-name: capability-probe
-description: Verify harness capabilities before recording or changing tags, after a harness update, or when a dispatch reports a capability blocked.
+name: harness-probe
+description: Verify the actual harness route and capabilities before recording tags, after a route, login, or harness change, or when a capability is blocked.
 ---
 
-# Capability Probe
+# Harness Probe
 
 A capability is an operation that a harness can perform on this machine as Gongyu launches it as an interactive CLI worker. A harness tag records that the operation completed in the dispatch shape without setup, login, or persistent permission changes. A harness tag grants no permission.
 
@@ -18,7 +18,34 @@ A built-in meets all four conditions.
 
 Native tools, plugins, extensions, and MCP servers qualify when the operation passes the probe. MCP alone does not qualify. Keep integrations with a specific service or account local. These include mail, calendar, chat, documents, trackers, and library documentation. Reserve the `connector-` prefix for local capabilities.
 
-## Prepare and run
+## Check the route first
+
+Read the route in `gongyu config show`. Confirm the expected account, provider, gateway, or proxy with the owner. Use the same harness home, model, effort, and flags as the planned launch. Herdr launches use the harness's own configuration. Shell profile functions and shell-only environment variables do not apply. Gongyu cannot launch a channel that requires a wrapper.
+
+Start a fresh session in the intended launch mode. Hold any automatic first message. Check the following fields before any task input.
+
+| Harness | Readback |
+| --- | --- |
+| Claude | Open `/status`. Check API provider, base URL, and login method. |
+| Codex | Open `/status`. Check Model provider. |
+| Copilot | Check the account on the status line and in `/user list`. Check the selected model in the provider groups in `/model`. |
+| Kimi | Check the current row in `/model` and compare it with `/status`. Use worker mode only. |
+| agy | Check the header and status line. They show account or API-key mode only. They do not show the endpoint. |
+
+Record field names and whether each matched the expectation in the probe file below. Never record authentication values, tokens, or headers. Record only the depth you observed. Use `endpoint` for a visible endpoint, `provider` for a visible provider, or `auth-mode-only` for account or login evidence alone. If no field is visible, explain the gap and leave depth unset.
+
+Pass only if the evidence identifies the expected channel at the required depth. A provider match alone cannot verify a specific gateway. If the channel differs or evidence is insufficient, mark the probe `fail` and withhold task input. Otherwise, complete the applicable launch checks in `gongyu show docs/usage.md`. Mark the drill `pass` only if those checks pass.
+
+The Tech Lead records the result in the probe file and the ledger for the configured route and tested mode. Use the same installation home for all commands. Replace the uppercase values.
+
+```sh
+gongyu ledger acceptance record --harness HARNESS --route ROUTE --launch-mode MODE --result RESULT --report FILE
+gongyu ledger acceptance list --harness HARNESS
+```
+
+Check the latest route, mode, version, result, and report path. Stop on failure. Continue with capability probes only in the confirmed worker session.
+
+## Prepare and run capability probes
 
 The Tech Lead sets up the probe with the same harness, route, and launch flags as the dispatch. Keep the owner's normal apps running. Record app, extension, and interactive confirmation prerequisites in the overlay's Harness Notes, for example “Chrome open with the extension connected” or “browser script calls require per-action confirmation.”
 
@@ -90,11 +117,15 @@ Never infer write authority from a read.
 
 ## Record and use results
 
-Write one record per probe to a unique file per worker or launch shape in the run directory (`probe-<worker>-r<round>.md`). Keep prior probe files intact so you can compare dispatch identities later. Record the dispatch identity fields above the table and each capability's result in `Status` so a probe result is never applied to a different launch shape.
+Write one record per probe to a unique file per harness and launch shape in the run directory (`probe-<worker>-r<round>.md`). Keep prior probe files intact so you can compare dispatch identities later. Record the dispatch identity fields above the table and each capability's result in `Status` so a probe result is never applied to a different launch shape.
 
 ```markdown
 - harness: <harness>
 - route: <route>
+- launch_mode: <worker or lead>
+- route_depth: <provider, endpoint, or auth-mode-only if observed>
+- route_fields: <field names and match results only>
+- route_result: <pass or fail and any evidence gap>
 - model: <model>
 - effort: <effort>
 - harness_version: <version>
@@ -108,4 +139,4 @@ Write one record per probe to a unique file per worker or launch shape in the ru
 
 The owner records the complete verified set for each harness. The Tech Lead does this only on explicit owner instruction. Pass the comma-separated set to `gongyu config capabilities --harness HARNESS --set browser,image-input`, using the actual harness and verified names. The command replaces the previous set. Read back the harness capability tags with `gongyu config show`. Treat `gongyu ledger matrix --capability NAME` as a candidate list; compare the recorded identity and launch flags with the planned dispatch before relying on a tag.
 
-State the required capabilities in dispatch briefs. Tell the worker to report `blocked` at once if the tool is unavailable. Do not substitute. Reroute a blocked dispatch. Remove a tag only after a re-probe fails. Re-probe after harness updates or when the route or launch flags change.
+State the required capabilities in dispatch briefs. Tell the worker to report `blocked` at once if the tool is unavailable. Do not substitute. Reroute a blocked dispatch. Remove a tag only after a re-probe fails. Use tags only for the route confirmed in the same probe. Re-probe after a harness update or a change to the route, login, or launch flags.

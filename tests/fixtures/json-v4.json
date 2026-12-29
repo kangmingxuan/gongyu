@@ -174,8 +174,8 @@
         "description": "Checklist for worker briefs."
       },
       {
-        "id": "skills/capability-probe/SKILL.md",
-        "description": "Verify harness capabilities before recording tags."
+        "id": "skills/harness-probe/SKILL.md",
+        "description": "Verify the harness route and capabilities before recording tags."
       },
       {
         "id": "herdr/config.toml",
@@ -946,10 +946,22 @@
   "doctor probed acceptances": {
     "clis": {
       "claude": {
-        "acceptances": []
+        "acceptances": [],
+        "current_route": "default",
+        "route_verified": {
+          "worker": false,
+          "lead": false
+        },
+        "route_hint": "Run harness-probe for claude on route 'default' before use (worker, lead)."
       },
       "agy": {
-        "acceptances": []
+        "acceptances": [],
+        "current_route": "default",
+        "route_verified": {
+          "worker": false,
+          "lead": false
+        },
+        "route_hint": "Run harness-probe for agy on route 'default' before use (worker, lead)."
       },
       "codex": {
         "acceptances": [
@@ -962,13 +974,30 @@
             "created_at": "2026-01-01T00:00:00.000000Z",
             "verified": true
           }
-        ]
+        ],
+        "current_route": "default",
+        "route_verified": {
+          "worker": true,
+          "lead": false
+        },
+        "route_hint": "Run harness-probe for codex on route 'default' before use (lead)."
       },
       "copilot": {
-        "acceptances": []
+        "acceptances": [],
+        "current_route": "default",
+        "route_verified": {
+          "worker": false,
+          "lead": false
+        },
+        "route_hint": "Run harness-probe for copilot on route 'default' before use (worker, lead)."
       },
       "kimi": {
-        "acceptances": []
+        "acceptances": [],
+        "current_route": "default",
+        "route_verified": {
+          "worker": false
+        },
+        "route_hint": "Run harness-probe for kimi on route 'default' before use (worker)."
       }
     },
     "version": "<release>",
@@ -1135,6 +1164,9 @@
     "command": "config",
     "version": "<release>",
     "exit_code": 0,
+    "warnings": [
+      "Route changed from 'default' to 'edge'. Capability tags and acceptance for the old route do not verify the new route. Run harness-probe again before using them."
+    ],
     "settings": {
       "harness": "codex",
       "default_route": "edge",

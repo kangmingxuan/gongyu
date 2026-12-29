@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 CORE = {
     "sources/tech-lead.md": "roles/tech-lead.md",
     "skills/dispatch-brief/SKILL.md": "skills/dispatch-brief/SKILL.md",
-    "skills/capability-probe/SKILL.md": "skills/capability-probe/SKILL.md",
+    "skills/harness-probe/SKILL.md": "skills/harness-probe/SKILL.md",
 }
 
 HERDR_WORKER_BODY = "herdr/templates/worker-body.md"
@@ -23,7 +23,7 @@ CATALOG = {
     "roles/tech-lead.md": "Portable Tech Lead policy.",
     "roles/local-tech-lead.md.template": "Starter for machine-local Tech Lead prose.",
     "skills/dispatch-brief/SKILL.md": "Checklist for worker briefs.",
-    "skills/capability-probe/SKILL.md": "Verify harness capabilities before recording tags.",
+    "skills/harness-probe/SKILL.md": "Verify the harness route and capabilities before recording tags.",
     "herdr/config.toml": "Herdr Core configuration example.",
     "herdr/programs.json.template": "Herdr GUI launcher menu starter.",
     "herdr/templates/agy.md.template": "Antigravity worker template.",

@@ -81,7 +81,9 @@ def config_parser(commands):
     root = command(commands, "config", "Inspect and edit local harness settings.", "config show")
     subs = root.add_subparsers(dest="config_command", required=True)
     show = command(subs, "show", "Show registered Tech Leads, the worker list, routes, and capabilities.", "config show")
-    route = command(subs, "route", "Set a default route for new attempts and decision tuples.", "config route --harness codex --route default")
+    route = command(subs, "route", "Record one route per harness on this machine. Configure the channel in the "
+                    "harness first. Two simultaneous channels for one harness are unsupported.",
+                    "config route --harness codex --route default")
     caps = command(subs, "capabilities", "Replace a harness capability set.",
                    "config capabilities --harness codex --set browser,image-input")
     lead = command(subs, "lead", "Manage registered Tech Leads. No lead is the default.", "config lead add --help")
@@ -93,14 +95,14 @@ def config_parser(commands):
     for sub in (add, remove):
         harness_option(sub, required=True)
         sub.add_argument("--actor", required=True, metavar="owner", help="Confirm owner authority.")
-    add.add_argument("--route", metavar="ROUTE", help="Exact route (default: configured harness route).")
+    add.add_argument("--route", metavar="ROUTE", help="Must match the configured harness route if supplied.")
     add.add_argument("--model", required=True, help="Exact model to launch.")
     add.add_argument("--effort", required=True, help=harnesses.EFFORT_HELP)
     for sub in (show, route, caps, add, remove):
         ledger_options(sub, verbose="Show launch guards, permission modes, and effort choices." if sub is show else False)
     for sub in (route, caps):
         harness_option(sub, required=True)
-    route.add_argument("--route", required=True, metavar="ROUTE", help="Route for new attempts.")
+    route.add_argument("--route", required=True, metavar="ROUTE", help="Channel name for the harness. This does not change launch arguments.")
     caps.add_argument("--set", required=True, metavar="LIST", help="Comma-separated capability names. Pass an empty string to clear the set.")
     catalog_parser(subs, "config", "capability", ("description",))
     worker = command(subs, "worker", "Manage the worker list used for Herdr templates.", "config worker add --help")
@@ -132,7 +134,7 @@ def acceptance_parser(subs):
     record.add_argument("--launch-mode", required=True, choices=ledger_values.ACCEPTANCE_MODES, help="Mode used in the drill.")
     record.add_argument("--result", required=True, choices=ledger_values.ACCEPTANCE_RESULTS, help="Observed drill result.")
     record.add_argument("--report", required=True, help="Path or reference to the drill evidence.")
-    record.add_argument("--route", help="Route used in the drill (default: configured harness route).")
+    record.add_argument("--route", help="Must match the configured harness route if supplied.")
     record.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead", help="Who recorded the result.")
     record.add_argument("--harness-version", help="Version tested (default: probe). A pass requires an installed match.")
 
@@ -187,8 +189,8 @@ def ledger_parser(commands):
         sub.add_argument("--role", required=sub is assign, help="Role in the agent binding.")
         harness_option(sub, required=sub is assign)
         sub.add_argument("--model", required=sub is assign, help="Exact model ID in the agent binding.")
-        sub.add_argument("--route", help="Provider route. New attempts use the configured route if omitted. Exact replays keep the recorded route." if sub is assign
-                         else "Provider route. Required to create a binding. Omit to look up a binding on the configured route.")
+        sub.add_argument("--route", help="New attempts must use the configured route. Exact replays keep the recorded route." if sub is assign
+                         else "Supply the configured route to create a binding. Omit to look up a binding on the configured route.")
         sub.add_argument("--effort", help="Required for a new attempt. " + harnesses.EFFORT_HELP if sub is assign
                          else "Reasoning effort. Required to create a binding. Omit to match an existing default-effort binding.")
     assign.add_argument("--task-id", required=True, help="Required task identifier, shared across retries.")

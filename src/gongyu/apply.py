@@ -1,5 +1,6 @@
 """Build a complete installation plan in memory before changing the host."""
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -14,6 +15,14 @@ from .harnesses import LEAD_HARNESSES
 from .scope import Scope
 
 SKILLS = tuple(asset.split("/")[1] for asset in assets.CORE if asset.startswith("skills/"))
+SKILL_ROOTS = (("claude", ".claude/skills"), ("agy", ".gemini/config/skills"))
+# Receipts through v0.21 do not record skill digests. Match exact released bytes only.
+OLD_PROBE_DIGESTS = {
+    "09dcf265a4f5aced6bc0d8ebc969385a4e3c09d72c251df9f33f1ce19e97c525",  # v0.15.0 through v0.16.0
+    "26409a63a085ed0422547ede6b533f4e0222116375407536058e82251a6f0a77",  # v0.16.1 and v0.17.0
+    "e6652953b59a55d8e6d8ab0222170f07cf59e2775c5e2a44a9dcea6b82ebe6f3",  # v0.18.0
+    "57878a884fe159b96e047a2dfcec3275edc68417387dd4ed340509d8a485e112",  # v0.19.0 through v0.21.0
+}
 RENDER = {"claude": roles.render_claude, "agy": roles.render_agy, "copilot": roles.render_copilot}
 ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError, sqlite3.Error)
 
@@ -121,12 +130,15 @@ class Plan:
                 if paths.overlap(key, other):
                     raise ValueError(f"{path} overlaps a protected path: {other}")
             for other, destination in seen.items():
+                if (action.group == "directory" and action.status == destination.status == "remove"
+                        and destination.group == "core" and other.parent == key):
+                    continue
                 if paths.overlap(key, other):
-                    raise ValueError(f"Planned destinations overlap: {path} and {destination}")
-            seen[key] = path
+                    raise ValueError(f"Planned destinations overlap: {path} and {destination.path}")
+            seen[key] = action
             if action.pending:
                 paths.writable_parent(path)
-        if any(a.group == "link" and a.pending for a in self.actions) and not paths.can_create_symlinks():
+        if any(a.group == "link" and a.status == "create" for a in self.actions) and not paths.can_create_symlinks():
             if os.name == "nt":
                 self.use_junctions = True
             else:
@@ -356,6 +368,45 @@ def plan_ledger(plan, *, ownership, launch_state):
     return None
 
 
+def plan_old_probe_removal(plan):
+    from . import uninstall
+
+    directory = plan.homes.agents / "skills/capability-probe"
+    skill = directory / "SKILL.md"
+    try:
+        parent = paths.directory_info(directory)
+        if parent is None or list(directory.iterdir()) != [skill]:
+            return
+        info = paths.regular(skill)
+        if info is None or info.st_nlink != 1:
+            return
+        data = skill.read_bytes()
+        if hashlib.sha256(data).hexdigest() not in OLD_PROBE_DIGESTS:
+            return
+    except (OSError, ValueError):
+        # An unsafe or unreadable copy cannot establish ownership.
+        return
+    links = []
+    for key, root in SKILL_ROOTS:
+        link = Action("link", plan.homes.home / root / directory.name, "absent")
+        if key in plan.scope.harnesses:
+            with plan.checking("link", link.path):
+                uninstall.inspect_link(link, directory)
+        else:
+            try:
+                uninstall.inspect_link(link, directory)
+                if link.status == "remove":
+                    paths.writable_parent(link.path)
+            except (OSError, ValueError):
+                # An unselected root may still need the old skill. Keep both links and their target.
+                return
+        if link.status == "remove":
+            links.append(link)
+    plan.actions.extend(links)
+    plan.actions.append(Action("core", skill, "remove", previous=data, info=info))
+    plan.actions.append(Action("directory", directory, "remove", info=parent))
+
+
 def build(homes, scope, *, update=False, inspect=False, launch_state=None):
     plan = Plan(homes, scope)
     try:
@@ -417,12 +468,14 @@ def build(homes, scope, *, update=False, inspect=False, launch_state=None):
             with plan.checking("role", path):
                 plan.file("role", path, output.encode("utf-8"), role=key)
 
-        for key, rel in (("claude", ".claude/skills"), ("agy", ".gemini/config/skills")):
+        for key, rel in SKILL_ROOTS:
             if key in scope.harnesses:
                 for skill in SKILLS:
                     link = homes.home / rel / skill
                     with plan.checking("link", link):
                         plan.link(link, homes.agents / "skills" / skill)
+        if scope.saved:
+            plan_old_probe_removal(plan)
         record = scope.record(ownership)
         if scope.saved == record:
             plan.actions.append(Action("scope", homes.record, "ok"))
@@ -448,6 +501,8 @@ def ensure_parent(path, created):
 
 
 def execute(plan):
+    from . import uninstall
+
     if plan.issues:
         return
     created = []
@@ -457,6 +512,10 @@ def execute(plan):
             if not action.pending:
                 continue
             path = action.path
+            if action.status == "remove":
+                uninstall.remove(action)
+                written.append(action)
+                continue
             ensure_parent(path, created)
             current = paths.entry(path)
             if action.info is None:
@@ -467,10 +526,7 @@ def execute(plan):
                              and path.read_bytes() == action.previous)
             if not unchanged:
                 raise ValueError(f"Destination changed since preflight: {path}")
-            if action.status == "remove":
-                path.unlink()
-                written.append(action)
-            elif action.group == "directory":
+            if action.group == "directory":
                 path.mkdir()
                 created.append(path)
             elif action.group == "link":
@@ -503,10 +559,19 @@ def execute(plan):
             try:
                 path = action.path
                 paths.ancestors(path)
-                if action.group == "link":
+                if action.status == "remove":
+                    mode = stat.S_IMODE(action.info.st_mode)
+                    if action.group == "directory":
+                        path.mkdir(mode=mode)
+                    elif action.group == "link":
+                        if paths.is_junction(action.info):
+                            paths.create_junction(path, action.target)
+                        else:
+                            path.symlink_to(action.target, target_is_directory=True)
+                    else:
+                        paths.atomic_file(path, action.previous, mode, None)
+                elif action.group == "link":
                     paths.remove_directory_link(path, action.target)
-                elif action.status == "remove":
-                    paths.atomic_file(path, action.previous, stat.S_IMODE(action.info.st_mode), None)
                 else:
                     current = paths.regular(path)
                     if not current or current.st_nlink != 1 or path.read_bytes() != action.data:

@@ -66,7 +66,7 @@ packages = ["src/gongyu"]
 "herdr/templates/worker-body.md" = "gongyu/_assets/herdr/templates/worker-body.md"
 "roles/tech-lead.md" = "gongyu/_assets/roles/tech-lead.md"
 "roles/local-tech-lead.md.template" = "gongyu/_assets/roles/local-tech-lead.md.template"
-"skills/capability-probe/SKILL.md" = "gongyu/_assets/skills/capability-probe/SKILL.md"
+"skills/harness-probe/SKILL.md" = "gongyu/_assets/skills/harness-probe/SKILL.md"
 "skills/dispatch-brief/SKILL.md" = "gongyu/_assets/skills/dispatch-brief/SKILL.md"
 
 [tool.hatch.build.targets.sdist]

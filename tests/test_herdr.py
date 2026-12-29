@@ -250,7 +250,7 @@ class HerdrTests(HostCase):
         report = self.call("apply", "--runtime", "herdr", "--harnesses", "all")
         self.assertEqual(report["legacy_manuals"], [])
         self.assertEqual(report["selection"]["origin"]["runtime"], "explicit")
-        skills = {"dispatch-brief", "capability-probe"}
+        skills = {"dispatch-brief", "harness-probe"}
         for directory in (".agents/skills", ".claude/skills", ".gemini/config/skills"):
             root = self.home / directory
             self.assertEqual({entry.name for entry in root.iterdir()}, skills)

@@ -22,19 +22,34 @@ Native tools, plugins, extensions, and MCP servers qualify when the operation pa
 
 Read the route in `gongyu config show`. Confirm the expected account, provider, gateway, or proxy with the owner. Use the same harness home, model, effort, and flags as the planned launch. Herdr launches use the harness's own configuration. Shell profile functions and shell-only environment variables do not apply. Gongyu cannot launch a channel that requires a wrapper.
 
-Start a fresh session in the intended launch mode. Hold any automatic first message. Check the following fields before any task input.
+Start a fresh session in the intended launch mode. Send no message before the readback.
+
+- Under Herdr, a worker template can send its worker instructions as the first message even without a task. For a worker drill, start the template's command directly with all required dispatch flags: `hc run --bg --name NAME --cwd DIR COMMAND...`. Read the command with `hc templates`. For a lead drill, use the lead launch command from `gongyu doctor --strict`.
+- Prefer a working directory that the harness already trusts and that matches the planned launch. Clear only an authorized one-time prompt under local delegation rules. If persistent trust or login is required, stop before task input and leave the setup to the owner outside the probe.
+- Type each slash command as keys, for example `hc keys T / s t a t u s` and then `hc keys T enter`. Use the `space` key name for a space. `hc send` delivers a chat message, which counts as task input.
+- Close each status view, usually with `hc keys T esc`, and check the visible screen before you continue.
+
+Check the following fields before any task input.
 
 | Harness | Readback |
 | --- | --- |
-| Claude | Open `/status`. Check API provider, base URL, and login method. |
-| Codex | Open `/status`. Check Model provider. |
+| Claude | Open `/status`. Check API provider, base URL, and login method. If no API provider or base URL row appears, the evidence is the login method only. |
+| Codex | Open `/status` and move to the Configuration tab. Check Model provider. |
 | Copilot | Check the account on the status line and in `/user list`. Check the selected model in the provider groups in `/model`. |
-| Kimi | Check the current row in `/model` and compare it with `/status`. Use worker mode only. |
+| Kimi | Check the current row in `/model` and compare it with `/status`. Check that the Permissions row matches the launch flag. Use worker mode only. |
 | agy | Check the header and status line. They show account or API-key mode only. They do not show the endpoint. |
 
-Record field names and whether each matched the expectation in the probe file below. Never record authentication values, tokens, or headers. Record only the depth you observed. Use `endpoint` for a visible endpoint, `provider` for a visible provider, or `auth-mode-only` for account or login evidence alone. If no field is visible, explain the gap and leave depth unset.
+Compare the visible plan or account type with the overlay's Harness Notes. Report a difference to the owner.
 
-Pass only if the evidence identifies the expected channel at the required depth. A provider match alone cannot verify a specific gateway. If the channel differs or evidence is insufficient, mark the probe `fail` and withhold task input. Otherwise, complete the applicable launch checks in `gongyu show docs/usage.md`. Mark the drill `pass` only if those checks pass.
+Record field names and whether each matched the expectation in the probe file below. Never record authentication values, tokens, or headers. Do not record account emails or user names. Record only the depth you observed. Use `endpoint` for a visible endpoint, `provider` for a visible provider, or `auth-mode-only` for account or login evidence alone. If no field is visible, explain the gap and leave depth unset.
+
+Pass only if the evidence identifies the expected channel at the required depth. A provider match alone cannot verify a specific gateway. If the channel differs or evidence is insufficient, mark the probe `fail` and withhold task input. Otherwise, complete the applicable launch checks in `gongyu show docs/usage.md`.
+
+- In lead mode, send the role-load check.
+- In worker mode, send a short first brief. Include the template's worker restrictions, the scope, the trust level, one fresh result path, the verification steps, and the literal parent callback.
+- If the harness asks for approval, inspect the exact pending action with `hc read T`. Approve it once only if it is in scope, the Tech Lead may perform it, and local delegation rules permit the approval. Otherwise pause for the owner. Never choose an option that saves the approval. For capability probes, follow the confirmation rules below.
+
+Mark the drill `pass` only if those checks pass.
 
 The Tech Lead records the result in the probe file and the ledger for the configured route and tested mode. Use the same installation home for all commands. Replace the uppercase values.
 

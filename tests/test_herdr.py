@@ -113,7 +113,7 @@ class HerdrTests(HostCase):
                         self.assertIn(value.removeprefix("--deny-tool="), str(caught.exception))
 
     def test_canonical_guards_match_literal_tokens(self):
-        for command in (f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
+        for command in (rf'"C:\Program Files\Claude.EXE" {CLAUDE_GUARDS}', f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
                         rf"C:\Tools\copilot.bat {COPILOT_GUARDS}", f"VAR=1 copilot.com {COPILOT_GUARDS}",
                         f"claude --agent tech-lead {CLAUDE_GUARDS} -- prompt", f"claude -p {CLAUDE_GUARDS}",
                         f'claude --model "$MODEL" {CLAUDE_GUARDS}', f"copilot {COPILOT_GUARDS} {EXCLUSION}",
@@ -121,14 +121,21 @@ class HerdrTests(HostCase):
             with self.subTest(command=command):
                 self.assertIsNone(herdr.check_template(template(command)))
                 for scalar in ("'" + command.replace("'", "''") + "'", json.dumps(command)):
-                    with self.assertRaisesRegex(ValueError, "quoted command value"):
+                    with self.assertRaisesRegex(ValueError, "quoted value runs as one program name"):
                         herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n")
 
-    def test_command_starting_with_a_quote_cannot_be_verified(self):
-        # Herdr 0.1.23 decodes a quoted YAML command and runs the result as one program name.
-        for command in (rf'"C:\Program Files\Claude.EXE" {CLAUDE_GUARDS}', '"/opt/bin/claude" --model x'):
+    def test_quoted_executables_keep_shell_meaning(self):
+        # Herdr 0.1.23 passes the command text to sh as written. A quoted executable alone still runs.
+        for command in ('"codex"', "'codex' --no-daemon", '"C:\\Tools\\other.exe" --flag'):
             with self.subTest(command=command):
-                self.assertIn("starts with a quote", herdr.check_template(template(command)) or "")
+                self.assertIsNone(herdr.check_template(template(command)))
+        with self.assertRaisesRegex(ValueError, "--disallowedTools"):
+            herdr.check_template(template('"/opt/bin/claude" --model x'))
+        for text in ("---\nname: worker\ncommand: copilot --allow-tool='shell(hc send:*)' # note\n---\n",
+                     "---\nname: <active-name>\ncommand: codex # note\n---\n",
+                     "---\ncommand: codex # note\n---\n"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                herdr.check_template(text)
 
     def test_command_quoting_matches_captured_herdr_runs(self):
         fixture = Path(__file__).with_name("fixtures") / "herdr-0.1.23-command-quoting.json"
@@ -139,7 +146,7 @@ class HerdrTests(HostCase):
                     self.assertIsNone(herdr.check_template(text))
                 else:
                     self.assertIn("command not found", case["output"])
-                    with self.assertRaisesRegex(ValueError, "quoted command value"):
+                    with self.assertRaisesRegex(ValueError, "quoted value runs as one program name"):
                         herdr.check_template(text)
 
     def test_rendered_templates_use_unquoted_values(self):
@@ -227,7 +234,8 @@ class HerdrTests(HostCase):
                     self.assertIsNone(herdr.check_template(template(f"{prefix} {target}")))
 
     def test_missing_guards_block_only_active_runtime_before_writes(self):
-        for exe in (r"C:\Tools\COPILOT.exe", r"C:\Tools\npm\claude.ps1", "C:claude.exe", "C:copilot.PS1", "~/bin/claude"):
+        for exe in (r"C:\Tools\COPILOT.exe", '"/opt/bin/claude"', r'"C:\Program Files\claude.cmd"',
+                    r"C:\Tools\npm\claude.ps1", "C:claude.exe", "C:copilot.PS1", "~/bin/claude"):
             with self.subTest(exe=exe):
                 self.put(self.core / "templates/custom.md", template(f"{exe} --model private-value"))
                 for flags in ((), ("--strict",)):
@@ -359,8 +367,8 @@ class HerdrTests(HostCase):
             self.assertFalse((self.home / ".agents").exists())
         config.unlink()
         core = self.root / "core-home"
-        path = self.put(core / "templates/worker.md", '---\nname: worker\ncommand: "copilot shell(hc send:*)"\n---\n')
-        self.assertTrue(self.call("doctor", "--herdr-core-home", core, code=1)["herdr"]["issues"])
+        path = self.put(core / "templates/worker.md", '---\nname: worker\ncommand: copilot shell(hc send:*)\n---\n')
+        self.assertIn("wildcard", str(self.call("doctor", "--herdr-core-home", core, code=1)["herdr"]["issues"]))
         self.assertIsNone(self.call("doctor", "--herdr-core-home", core, "--runtime", "none")["herdr"])
         path.write_text("---\nname: worker\ncommand: codex\n---\nUse <parent> in the task.\n", encoding="utf-8")
         self.assertFalse(self.call("doctor", "--herdr-core-home", core)["herdr"]["issues"])

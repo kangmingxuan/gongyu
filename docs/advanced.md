@@ -68,7 +68,7 @@ Existing Claude `dontAsk` registrations remain readable and removable. `gongyu c
 
 ### Upgrade generated worker templates
 
-Earlier releases wrote template values in YAML double quotes. Herdr runs a quoted `command` value as one program name, so those templates exit with "command not found". Run `gongyu apply` after upgrading. Apply rewrites the generated templates it owns without quotes. Doctor reports a hand-written template whose `command` is a quoted value. Remove the quotes from that line.
+Earlier releases wrote template values in YAML double quotes. Herdr passes the `command` text to `sh` as written, so a quoted command line runs as one program name and exits with "command not found". Preview with `gongyu apply --dry-run`, then run `gongyu apply`. Apply rewrites the generated templates it owns without quotes. Doctor and apply report a hand-written template whose whole `command` is one quoted string with spaces, and apply stops before it writes. Rewrite that line as a plain shell command line. Remove the enclosing quotes and any YAML escapes such as `\"`, and keep each argument intact.
 
 ### Upgrade the Claude lead launcher
 

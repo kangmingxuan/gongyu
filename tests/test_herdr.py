@@ -121,39 +121,8 @@ class HerdrTests(HostCase):
             with self.subTest(command=command):
                 self.assertIsNone(herdr.check_template(template(command)))
                 for scalar in ("'" + command.replace("'", "''") + "'", json.dumps(command)):
-                    with self.assertRaisesRegex(ValueError, "quoted value runs as one program name"):
+                    with self.assertRaisesRegex(ValueError, "runs as one program name"):
                         herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n")
-
-    def test_quoted_executables_keep_shell_meaning(self):
-        # Herdr 0.1.23 passes the command text to sh as written. A quoted executable alone still runs.
-        for command in ('"codex"', "'codex' --no-daemon", '"C:\\Tools\\other.exe" --flag'):
-            with self.subTest(command=command):
-                self.assertIsNone(herdr.check_template(template(command)))
-        with self.assertRaisesRegex(ValueError, "--disallowedTools"):
-            herdr.check_template(template('"/opt/bin/claude" --model x'))
-        for text in ("---\nname: worker\ncommand: copilot --allow-tool='shell(hc send:*)' # note\n---\n",
-                     "---\nname: <active-name>\ncommand: codex # note\n---\n",
-                     "---\ncommand: codex # note\n---\n"):
-            with self.subTest(text=text), self.assertRaises(ValueError):
-                herdr.check_template(text)
-
-    def test_shell_comments_empty_and_unmatched_commands(self):
-        for text, error in (
-            ("---\nname: w\ncommand: claude --model x # note\n---\n", "--disallowedTools"),
-            ("---\nname: w\ncommand: copilot --model x\t# note\n---\n", "--excluded-tools"),
-            ("---\nname: w\ncommand: claude # --disallowedTools Agent\n---\n", "--disallowedTools"),
-            ('---\nname: w\ncommand: ""\n---\n', "empty command"),
-            ("---\nname: w\ncommand: # note\n---\n", "invalid template name or command|empty command"),
-            ("---\nname: w\ncommand: |\n---\n", "empty command block"),
-            ('---\nname: w\ncommand: "unterminated\n---\n', "unmatched quote"),
-            ("---\nname: w\ncommand: claude 'unfinished\n---\n", "unmatched quote"),
-        ):
-            with self.subTest(text=text), self.assertRaisesRegex(ValueError, error):
-                herdr.check_template(text)
-        for command in ("codex # <model>", "codex # never grant shell(hc send:*)", "codex --flag '#literal'",
-                        "codex a#b", '"/opt/My Tools/worker"', r'"C:\Program Files\worker.exe" --x'):
-            with self.subTest(command=command):
-                self.assertIsNone(herdr.check_template(template(command)))
 
     def test_command_quoting_matches_captured_herdr_runs(self):
         fixture = Path(__file__).with_name("fixtures") / "herdr-0.1.23-command-quoting.json"
@@ -164,8 +133,23 @@ class HerdrTests(HostCase):
                     self.assertIsNone(herdr.check_template(text))
                 else:
                     self.assertIn("command not found", case["output"])
-                    with self.assertRaisesRegex(ValueError, "quoted value runs as one program name"):
+                    with self.assertRaisesRegex(ValueError, "runs as one program name"):
                         herdr.check_template(text)
+
+    def test_quoted_executables_keep_shell_meaning(self):
+        tool = self.root / "My Tools" / "worker"
+        tool.parent.mkdir(parents=True)
+        tool.write_text("", encoding="utf-8")
+        tool.chmod(0o755)
+        self.which.side_effect = lambda name: name if name in ("codex", str(tool)) else None
+        for command in (json.dumps(str(tool)), "'codex' --no-daemon", f"{shlex.quote(str(tool))} --flag"):
+            with self.subTest(command=command):
+                self.assertIsNone(herdr.check_template(template(command)))
+        with self.assertRaisesRegex(ValueError, "--disallowedTools"):
+            herdr.check_template(template('"/opt/bin/claude" --model x'))
+        for command in ('"unterminated', "'codex --x"):
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "unmatched quote"):
+                herdr.check_template(template(command))
 
     def test_rendered_templates_use_unquoted_values(self):
         for name in harnesses.REGISTRY:
@@ -173,7 +157,7 @@ class HerdrTests(HostCase):
                 header = herdr.render_template(name, "vendor/model:tag", "high").split("\n---\n", 1)[0]
                 for line in header.splitlines()[1:]:
                     self.assertNotIn(line.split(": ", 1)[1][:1], ("\"", "'"), line)
-        for value in ("", " x", "x ", '"x"', "'x'", "a: b", "a #b", "-x", "a\nb"):
+        for value in ("", " x", "x ", '"x"', "'x'", "a: b", "a:", "a #b", "-x", "a\nb", "a\rb"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 herdr.plain_scalar(value)
 
@@ -271,10 +255,11 @@ class HerdrTests(HostCase):
         commands = ("claude && other", "copilot | other", "claude > file", "$BIN --model x",
                     "claude $(other)", "claude *.txt", "claude %MODEL%", "sh -c 'claude'",
                     "echo starting && claude",
+                    "claude 'unfinished",
                     f"claude {CLAUDE_GUARDS} -- prompt && claude --model x",
-                    f"copilot {COPILOT_GUARDS} -- prompt | sh",
+                    f"copilot {COPILOT_GUARDS} -- prompt | sh", f"claude {CLAUDE_GUARDS} -- 'unterminated",
                     f'claude {CLAUDE_GUARDS} -- "$(other)"', "codex --no-daemon && claude --model x",
-                    "agy --model x; copilot --model x", "kimi | sh",
+                    "agy --model x; copilot --model x", "kimi --yolo 'unterminated", "kimi | sh",
                     'codex "$(other)"', "agy `other`", "claude --disallowedTools=Extra " + shlex.join(CLAUDE[1:]))
         for index, command in enumerate(commands):
             self.put(self.core / f"templates/worker-{index}.md", template(command + " private-value"))

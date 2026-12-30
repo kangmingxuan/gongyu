@@ -1,8 +1,10 @@
 """Render and inspect Herdr launch configurations without starting a session."""
 
 import json
+import os
 import re
 import shlex
+import shutil
 import stat
 import tomllib
 from decimal import Decimal, InvalidOperation
@@ -227,7 +229,7 @@ def check_worker_guards(harness, args, command):
 
 
 QUOTED_COMMAND = ("Herdr passes the command text to sh as written, so this quoted value runs as one "
-                  "program name. Write the command line without enclosing quotes.")
+                  "program name, and no such program exists. Write the command line without enclosing quotes.")
 
 
 def plain_scalar(value):
@@ -238,51 +240,29 @@ def plain_scalar(value):
     return value
 
 
-def strip_shell_comment(command):
-    """Return a single-line command without its sh comment. Raise on an unmatched quote."""
-    quote, escaped = None, False
-    for i, ch in enumerate(command):
-        if escaped:
-            escaped = False
-        elif quote:
-            if ch == quote:
-                quote = None
-            elif ch == "\\" and quote == '"':
-                escaped = True
-        elif ch == "\\":
-            escaped = True
-        elif ch in ("'", '"'):
-            quote = ch
-        elif ch == "#" and (i == 0 or command[i - 1] in " \t"):
-            return command[:i].rstrip()
-    if quote:
-        raise ValueError("unmatched quote in command")
-    return command.strip()
-
-
 def check_template(text):
     fields = parse_herdr_template_frontmatter(text)
     if fields is None:
         raise ValueError("malformed template frontmatter")
-    # Herdr 0.1.23 passes a single-line command to sh as written. Keep explicit YAML blocks intact for the
-    # existing field checks. Never interpret them as argv.
-    fields = {k: v if k == "command" or "\n" in v else decode_herdr_scalar(v) for k, v in fields.items()}
-    command = fields.get("command") or ""
-    if "\n" not in command:
-        if BLOCK_COMMAND.fullmatch(command):
-            raise ValueError("empty command block")
-        command = fields["command"] = strip_shell_comment(command)
-        words = shlex.split(command)
-        if not words or not words[0]:
-            raise ValueError("empty command")
-        first = words[0]
-        pieces = first.split()
-        if command[:1] in ("\"", "'") and len(pieces) > 1 and (
-                not re.search(r"[/\\]", pieces[0]) or any(piece.startswith("-") for piece in pieces[1:])):
-            raise ValueError(QUOTED_COMMAND)
+    raw = fields.get("command", "")
+    # Keep explicit YAML blocks intact for the existing field checks. Never interpret them as argv.
+    fields = {k: v if "\n" in v else decode_herdr_scalar(v) for k, v in fields.items()}
+    quoted = "\n" not in raw and raw[:1] in ("\"", "'") and fields.get("command") is not None
+    if "\n" not in raw and raw[:1] in ("\"", "'") and fields.get("command") is None:
+        # A quoted executable followed by arguments is ordinary shell text.
+        try:
+            shlex.split(raw)
+        except ValueError:
+            raise ValueError("unmatched quote in command") from None
+        fields["command"] = raw
     if None in fields.values() or not all((fields.get(k) or "").strip() for k in ("name", "command")):
         raise ValueError("invalid template name or command")
     check_fields(fields.values())
+    if quoted and re.search(r"\s", fields["command"].strip()):
+        # Herdr 0.1.23 passes the command text to sh as written, so one quoted value is one program name.
+        if not shutil.which(os.path.expanduser(fields["command"])):
+            raise ValueError(QUOTED_COMMAND)
+        fields["command"] = shlex.quote(fields["command"])
     try:
         harness, args = worker_command(fields["command"])
     except ValueError as exc:

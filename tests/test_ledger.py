@@ -63,8 +63,11 @@ class LedgerTests(HostCase):
         self.assertIn("--scope-clean", report["error"]["message"])
         self.assertEqual(self.call("ledger", "log")["assessments"], [])
         self.assertFalse(self.matrix.exists())
-        self.call(*command, "--scope-clean", "false")
+        original = self.call(*command, "--scope-clean", "false")
         self.call(*command, code=2)
+        correction = self.call(*command, "--supersedes", original["assessment_id"], code=2)
+        self.assertEqual(correction["error"]["code"], "invalid_usage")
+        self.assertIn("--scope-clean", correction["error"]["message"])
         self.assertEqual(len(self.call("ledger", "log")["assessments"]), 1)
 
     def test_legacy_assessment_with_unknown_scope_replays_without_flag(self):
@@ -101,6 +104,7 @@ class LedgerTests(HostCase):
         self.assertEqual({row["model"] for row in self.rows()}, {"example", "new-model"})
         current = self.call("ledger", "matrix", "--role", "code-review")
         self.assertEqual([row["model"] for row in current["rows"]], ["new-model"])
+        self.assertIn("1 row hidden on other routes. Use --all-routes.", current["markdown"].splitlines())
         all_routes = self.call("ledger", "matrix", "--all-routes", "--role", "code-review", "--refresh")
         self.assertEqual(all_routes["routes"], "all")
         self.assertEqual({row["model"] for row in all_routes["rows"]}, {"old-model", "new-model"})
@@ -113,6 +117,27 @@ class LedgerTests(HostCase):
         self.matrix.unlink()
         self.call("apply")
         self.assertEqual(self.matrix.read_bytes(), snapshot)
+
+    def test_capability_matrix_reports_current_rows_without_hidden_route_notice(self):
+        self.assign("old", "--model", "old-model")
+        self.call("config", "route", "--harness", "codex", "--route", "gateway")
+        self.assign("current", "--model", "current-model")
+        self.call("config", "capabilities", "--harness", "codex", "--set", "browser")
+        flags = ("ledger", "matrix", "--capability", "browser")
+        report = self.call(*flags)
+        self.assertEqual([row["model"] for row in report["rows"]], ["current-model"])
+        self.assertNotIn("--all-routes", report["markdown"])
+        self.assertNotIn("hidden on other routes", report["markdown"])
+        for color in ("never", "always"):
+            with self.subTest(color=color), redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([*flags, "--home", str(self.home), "--color", color]), 0)
+                self.assertIn("current-model", out.getvalue())
+                self.assertNotIn("old-model", out.getvalue())
+                self.assertNotIn("--all-routes", out.getvalue())
+                self.assertNotIn("hidden on other routes", out.getvalue())
+        refreshed = self.call(*flags, "--refresh")
+        self.assertEqual(refreshed["markdown"], report["markdown"])
+        self.assertIn(b"1 row hidden on other routes. Use --all-routes.", self.matrix.read_bytes())
 
     def test_all_routes_rejects_capability_before_refresh(self):
         report = self.call("ledger", "matrix", "--all-routes", "--capability", "browser", "--refresh", code=2)
@@ -553,20 +578,22 @@ class LedgerTests(HostCase):
         self.assertEqual([d["expires_at"] for d in active],
                          ["2026-01-01T00:15:00.000000Z", "2026-01-01T02:00:00.000000Z"])
         self.assertTrue(self.rows()[0]["cooldown"])
-        revoke = ("ledger", "decide", "--action", "revoke", "--actor", "tech-lead", "--reason", "ended", "--decision-id")
+        revoke = ("ledger", "decide", "--action", "revoke", "--reason", "ended", "--decision-id")
         for key, actor, remaining in ((grant, "tech-lead", [cooldown]), (cooldown, "owner", [])):
-            result = self.call(*revoke, key, "--actor", actor)
+            decision = (*revoke, key, "--actor", actor)
+            result = self.call(*decision)
             self.assertEqual(result["revoked_decision_id"], key)
+            self.assertEqual(result["actor"], actor)
             self.assertEqual([d["decision_id"] for d in self.call("ledger", "open")["decisions"]], remaining)
             self.assertEqual(self.call("doctor")["ledger"]["active_decisions"], len(remaining))
             self.assertEqual(self.rows()[0]["cooldown"], bool(remaining))
-            self.call(*revoke, key, code=1)
+            self.call(*decision, code=1)
         self.assertNotIn(b"cooldown", self.matrix.read_bytes())
-        self.call(*revoke, result["decision_id"], code=1)
-        self.call(*revoke, 999, code=1)
+        self.call(*revoke, result["decision_id"], "--actor", "tech-lead", code=1)
+        self.call(*revoke, 999, "--actor", "tech-lead", code=1)
         stale = self.decide("cooldown", "--expires-in", "1d")["decision_id"]
         self.clock.return_value += timedelta(days=1)
-        self.call(*revoke, stale, code=1)
+        self.call(*revoke, stale, "--actor", "tech-lead", code=1)
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
             actions = [r[0] for r in db.execute("SELECT action FROM decisions ORDER BY event_id")]
@@ -990,10 +1017,13 @@ class LedgerTests(HostCase):
         self.assertNotIn(b"fixture-sensitive", data)
 
     def test_matrix_limits_utf8_prioritizes_active_rows_and_keeps_global_snapshot(self):
+        for model in ("old-first", "old-second"):
+            self.assign(model, "--model", model, "--harness", "agy")
+        self.call("config", "route", "--harness", "agy", "--route", "gateway")
         self.call("ledger", "matrix", "--refresh")
         with closing(sqlite3.connect(self.path)) as db, db:
             for n in range(250):
-                agent = db.execute("INSERT INTO agents(harness,route,model,effort) VALUES ('agy','default',?,'default')",
+                agent = db.execute("INSERT INTO agents(harness,route,model,effort) VALUES ('agy','gateway',?,'default')",
                                    (f"{n}-" + "\u03a9" * 150,)).lastrowid
                 db.execute("INSERT INTO bindings(agent_id,role) VALUES (?,'investigation')", (agent,))
         self.decide("promote-primary", "--actor", "owner", "--route", "default", "--effort", "default")
@@ -1008,14 +1038,16 @@ class LedgerTests(HostCase):
         self.assertTrue(full.startswith(b"# Routing Matrix"))
         for marker in (b"example", b"active", b"trial", b"Additional rows:"):
             self.assertIn(marker, full)
+        footer = "2 rows hidden on other routes. Use --all-routes.\n"
+        self.assertTrue(full.endswith(footer.encode()))
         self.assertEqual(len(all_rows), 253)
         filtered = self.call("ledger", "matrix", "--role", "code-review")
         self.assertEqual(len(filtered["rows"]), 3)
-        self.assertNotIn("other", filtered["markdown"])
+        self.assertNotIn("investigation", filtered["markdown"])
         self.assertEqual(self.matrix.read_bytes(), full)
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(main(["ledger", "matrix", "--home", str(self.home)]), 0)
+            self.assertEqual(main(["ledger", "matrix", "--home", str(self.home), "--color", "never"]), 0)
         self.assertEqual(out.getvalue(), full.decode())
 
     def test_failed_matrix_replace_rolls_back_assessment_and_decision(self):

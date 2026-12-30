@@ -648,7 +648,7 @@ assert 'rich' not in sys.modules
         self.assertIn("task task | code-review | review02-A", text)
         self.assertIn("task task | code-review | review02-B", text)
         self.assertIn("task task | code-review | review03\n", text)
-        self.call("ledger", "assess", "--attempt-id", "review02-A", "--outcome", "pass", "--scope-clean", "true",
+        self.call("ledger", "assess", "--attempt-id", "review02-A", "--outcome", "pass",
                   "--scope-clean", "false", "--guardrail-breach")
         text = self.output("ledger", "open", "--home", self.home, "--color=never")
         self.assertIn("task task | code-review | review02-B", text)

@@ -140,7 +140,7 @@ A route names the channel a harness uses on this machine, such as a third-party 
 
 Record the name with `gongyu config route --harness codex --route gateway`. The initial name is `default`. Check the result with `gongyu config show`. Gongyu stores the name in SQLite. It does not change launch arguments or switch channels.
 
-The matrix shows bindings for each harness's current route. If no route is configured, it shows bindings on `default`. The current-route view counts rows hidden by the route filter. Use `--all-routes` to include historical routes. You can use `--role` in either view. Use `--capability` only in the current-route view. A filter that matches no rows succeeds. The snapshot includes all roles on current routes, even if you pass `--all-routes` or an output filter with `--refresh`.
+The matrix shows bindings for each harness's current route. If no route is configured, it shows bindings on `default`. The current-route view counts rows hidden by the route filter when there is no capability filter. Use `--all-routes` to include historical routes. You can use `--role` in either view. Use `--capability` only in the current-route view. A filter that matches no rows succeeds. The snapshot includes all roles on current routes, even if you pass `--all-routes` or an output filter with `--refresh`.
 
 After a change, register any affected Tech Lead again with `gongyu config lead add`. Run [harness-probe](../skills/harness-probe/SKILL.md) before using the route. Repeat the probe after a login change or harness update. Gongyu retains capability tags and acceptance history. Use only tags verified on the current route in the same probe.
 

@@ -886,10 +886,10 @@ def matrix_rows(db, at):
     return result
 
 
-def select_current_routes(db, rows):
+def select_current_routes(db, rows, *, show_notice=True):
     routes = configured_routes(db) if db is not None else {}
     current = [row for row in rows if row["route"] == routes.get(row["harness"], "default")]
-    hidden = len(rows) - len(current)
+    hidden = len(rows) - len(current) if show_notice else 0
     notice = f"{hidden} {'row' if hidden == 1 else 'rows'} {HIDDEN_ROUTE_HINT}" if hidden else ""
     return current, notice
 
@@ -1339,16 +1339,16 @@ def matrix_report(db, rows, args):
     capabilities = args.capability or []
     for name in capabilities:
         require_catalog_name(db, "capabilities", name, args=args)
-    if capabilities:
-        tagged = {row["harness"] for row in config_show(db)["harnesses"]
-                  if set(capabilities).issubset(row["capabilities"])}
-        rows = [row for row in rows if row["harness"] in tagged]
     if args.role is not None:
         require_catalog_name(db, "roles", args.role, args=args)
         rows = [row for row in rows if row["role"] == args.role]
     notice = ""
     if not args.all_routes:
-        rows, notice = select_current_routes(db, rows)
+        rows, notice = select_current_routes(db, rows, show_notice=not capabilities)
+    if capabilities:
+        tagged = {row["harness"] for row in config_show(db)["harnesses"]
+                  if set(capabilities).issubset(row["capabilities"])}
+        rows = [row for row in rows if row["harness"] in tagged]
     report = {"rows": rows, "markdown": render(rows, notice), "routes": "all" if args.all_routes else "current"}
     if notice and not args.json:
         report["route_notice"] = notice

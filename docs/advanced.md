@@ -48,14 +48,27 @@ Apply and doctor report registered workers whose harnesses are outside the selec
 Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. If you removed the last worker from an otherwise empty ledger, apply keeps the template because the empty ledger can indicate lost state. Once you confirm the removal was deliberate and the ledger is intact, register an approved Tech Lead in a selected harness and rerun apply. If ledger loss is possible, restore the ledger or worker list from a backup before applying.
 
 - Use `--effort default` for the harness default. The worker command omits the effort flag in this case. Check `gongyu config show` for captured effort choices. A new worker registration with an unlisted value fails when Gongyu has captured choices. Check the installed CLI and selected model for supported values.
-- Run `gongyu config worker add --help` or `gongyu config show` for supported worker permission modes. When you omit the option, the generated Claude command uses `manual` and the generated Antigravity command omits `--mode`.
+- Run `gongyu config worker add --help` or `gongyu config show` for supported worker permission modes. When you omit the option, Claude uses `--permission-mode auto` and Antigravity uses `--mode auto`. Choose Antigravity `--permission-mode inherit` to omit `--mode`. Verify the inherited mode and sandbox before dispatch.
 - Copilot templates use `--mode interactive`. Never add `--allow-tool="shell(hc send:*)"` to a template. Copilot prompts once per callback send in manual permission mode.
-- Kimi is worker-only. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). For Kimi, `--effort` records the expected `[thinking] effort` value for the Kimi config. Gongyu does not change the Kimi config. The template description shows the expected value. The worker launch argv stays the same for a given model. The Tech Lead confirms the displayed effort matches the assigned effort before scoring.
+- Kimi is worker-only. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). Gongyu offers no Kimi permission-mode option. Verify model approval review separately. For Kimi, `--effort` records the expected `[thinking] effort` value for the Kimi config. Gongyu does not change the Kimi config. The template description shows the expected value. The worker launch argv stays the same for a given model. The Tech Lead confirms the displayed effort matches the assigned effort before scoring.
 - Template command tokenization is unverified on Windows. Check the worker's argv after its first template launch.
+
+### Upgrade worker permission defaults
+
+Before applying an upgrade, run `gongyu config show` and check Claude and Antigravity workers with a null `permission_mode`. Read their current commands with `hc templates`. Compare the old and new commands with the owner before running `gongyu apply`. Keep the other arguments from the current generated command when showing the mode change.
+
+| Worker with no saved mode | Previous permission argument | New permission argument |
+| --- | --- | --- |
+| Claude | `--permission-mode manual` | `--permission-mode auto` |
+| Antigravity | Omitted `--mode` | `--mode auto` |
+
+Explicit mode choices carry forward. To preserve earlier launch arguments for workers with no saved mode, remove and re-register the Claude worker with `--permission-mode manual` or the Antigravity worker with `--permission-mode inherit`. Antigravity `inherit` uses the effective harness settings, so verify them before dispatch.
+
+Existing Claude `dontAsk` registrations remain readable and removable. `gongyu config show` warns about them. Before dispatching one of these workers, use `gongyu config worker remove` and re-register it with a supported mode. New `dontAsk` registrations fail. Preview the changes with `gongyu apply --dry-run`. After the approved apply, read the generated commands again.
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
 
-Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `gongyu config show`. Include the effort option when the configured effort differs from `default`. Always verify effective harness permission settings per **[docs/permissions-and-safety.md](permissions-and-safety.md#pre-launch-effective-permission-gate)** first: omitting `--permission-mode` (`claude`), `--mode` (`agy`), or a prompt-based `defaultPermissionMode` (`copilot`) can inherit `auto`, `allow-all`, `assisted`, or `autopilot` depending on local settings, so add explicit prompt-based flags (e.g., `--permission-mode manual` on `claude`) under stricter prompts and add lower-friction modes only with explicit owner opt-in.
+Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `gongyu config show`. Include the effort option when the configured effort differs from `default`. Leads inherit harness permission settings except where a launch flag supplies an override. Verify the effective reviewed or stricter human-prompt mode before launch. See [effective permission checks](permissions-and-safety.md#pre-launch-effective-permission-gate).
 
 **Zsh / Bash (`~/.zshrc` or shell overlay):**
 

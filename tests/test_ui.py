@@ -83,7 +83,7 @@ class UITests(HostCase):
         self.call("config", "worker", "add", "--harness", "agy", "--model", "example",
                   "--effort", "default", "--permission-mode", "auto")
         show = self.output("config", "show", *home, "-v")
-        self.assertIn("Worker permission modes: accept-edits, auto", show)
+        self.assertIn("Worker permission modes: accept-edits, auto, inherit", show)
         self.assertIn("Effort choices from captured help: default, none, low, medium, high, xhigh, max", show)
         self.assertIn("Effort choices: unverified", show)
         self.assertRegex(show, r"(?m)^agy +example +default +auto *$")

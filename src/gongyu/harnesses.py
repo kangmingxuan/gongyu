@@ -50,7 +50,8 @@ REGISTRY = {harness.key: harness for harness in (
     Harness("kimi", re.compile(VERSION)),
 )}
 LEAD_HARNESSES = tuple(key for key, harness in REGISTRY.items() if harness.lead is not None)
-WORKER_PERMISSION_MODES = {"claude": ("manual", "acceptEdits", "auto", "dontAsk"), "agy": ("accept-edits", "auto")}
+WORKER_PERMISSION_MODES = {"claude": ("manual", "acceptEdits", "auto"), "agy": ("accept-edits", "auto", "inherit")}
+DEFAULT_WORKER_PERMISSION_MODES = {"claude": "auto", "agy": "auto"}
 # These lists mirror the versioned help excerpts in tests/fixtures.
 EFFORT_LEVELS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
@@ -94,10 +95,12 @@ def lead_argv(harness, model, effort):
 def worker_argv(harness, model, effort, permission_mode=None):
     guards = REGISTRY[harness].worker_guard_argv
     options = effort_argv(harness, effort)
+    if permission_mode is None:
+        permission_mode = DEFAULT_WORKER_PERMISSION_MODES.get(harness)
     if harness == "claude":
-        return [harness, "--model", model, *options, "--permission-mode", permission_mode or "manual", *guards]
+        return [harness, "--model", model, *options, "--permission-mode", permission_mode, *guards]
     if harness == "agy":
-        mode = ["--mode", permission_mode] if permission_mode else []
+        mode = [] if permission_mode == "inherit" else ["--mode", permission_mode]
         return [harness, "--model", model, *options, *mode]
     if harness == "codex":
         return [harness, "--no-daemon", "-m", model, *options]

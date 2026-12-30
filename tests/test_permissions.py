@@ -34,7 +34,7 @@ class PermissionParserTests(unittest.TestCase):
                     "defaultMode": "auto",
                 }}))
                 self.assertEqual(check.missing, () if suffix else ("hc exec", "hc send --force"))
-                self.assertEqual(check.automated, {"permissions.defaultMode": "auto"})
+                self.assertEqual(check.automated, {})
                 self.assertEqual(len(check.warnings), 0 if suffix else 2)
         check = permissions.claude('{"permissions":{"defaultMode":"bypassPermissions"}}')
         self.assertEqual(check.automated, {"permissions.defaultMode": "bypassPermissions"})
@@ -56,12 +56,24 @@ class PermissionParserTests(unittest.TestCase):
                                 '"allow":["command(hc exec)","command(hc send --force)"]}}')
         self.assertEqual(check.missing, ("hc exec", "hc send --force"))
 
-    def test_copilot_detects_each_automated_mode(self):
-        for mode in ("allow-all", "autopilot", "assisted", "manual", "allow-all-extra"):
-            with self.subTest(mode=mode):
-                check = permissions.copilot(json.dumps({"defaultPermissionMode": mode}))
-                expected = {} if mode in ("manual", "allow-all-extra") else {"defaultPermissionMode": mode}
-                self.assertEqual(check.automated, expected)
+    def test_agy_detects_top_level_tool_permission(self):
+        self.assertEqual(permissions.agy('{"toolPermission":"always-proceed"}').automated,
+                         {"toolPermission": "always-proceed"})
+        self.assertEqual(permissions.agy('{"permissions":{"toolPermission":"always-proceed"}}').automated, {})
+
+    def test_copilot_checks_agent_and_permission_modes_separately(self):
+        for setting, value, flagged in (
+            ("defaultPermissionMode", "allow-all", True),
+            ("defaultPermissionMode", "autopilot", False),
+            ("defaultPermissionMode", "assisted", False),
+            ("defaultPermissionMode", "manual", False),
+            ("defaultPermissionMode", "allow-all-extra", False),
+            ("defaultMode", "autopilot", True),
+            ("defaultMode", "interactive", False),
+        ):
+            with self.subTest(setting=setting, value=value):
+                check = permissions.copilot(json.dumps({setting: value}))
+                self.assertEqual(check.automated, {setting: value} if flagged else {})
                 self.assertEqual(check.missing, ())
         self.assertEqual(permissions.copilot("{}").automated, {})
 
@@ -74,20 +86,22 @@ class PermissionParserTests(unittest.TestCase):
             (permissions.claude, '{"permissions":{"defaultMode":[]}}'),
             (permissions.agy, '{"permissions":{"deny":[null]}}'),
             (permissions.agy, '{"permissions":[]}'),
+            (permissions.agy, '{"toolPermission":true}'),
             (permissions.copilot, '{"defaultPermissionMode":true}'),
+            (permissions.copilot, '{"defaultMode":true}'),
         ):
             with self.subTest(parser=parser.__name__, text=text), self.assertRaises(ValueError):
                 parser(text)
 
     def test_codex_config_detects_modes_only_in_shared_top_level(self):
-        values = dict(approval_policy="never", sandbox_mode="danger-full-access", approvals_reviewer="auto_review")
+        values = dict(approval_policy="never", sandbox_mode="danger-full-access")
         text = "\n".join(f"{key} = '{value}'" for key, value in values.items())
         self.assertEqual(permissions.codex_config(text).automated, values)
         self.assertEqual(permissions.codex_config("[profiles.example]\n" + text).automated, {})
         self.assertEqual(permissions.codex_config("[approval_policy.granular]\nrules = true").automated, {})
-        self.assertEqual(permissions.codex_config('approvals_reviewer = "guardian_subagent"').automated,
-                         {"approvals_reviewer": "guardian_subagent"})
-        for text in ("[malformed", "approval_policy = 1", "sandbox_mode = []"):
+        for reviewer in ("auto_review", "guardian_subagent"):
+            self.assertEqual(permissions.codex_config(f'approvals_reviewer = "{reviewer}"').automated, {})
+        for text in ("[malformed", "approval_policy = 1", "sandbox_mode = []", "approvals_reviewer = true"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 permissions.codex_config(text)
 
@@ -572,23 +586,73 @@ class PermissionDoctorTests(HostCase):
         self.assertFalse(report["ledger"]["valid"])
         self.assertEqual(report["permissions"]["issues"][0]["target"], self.approval_target)
 
-    def test_each_mode_needs_its_own_grant_and_standing_grants_fold_by_category(self):
+    def test_reviewed_modes_need_no_grants(self):
         self.install_codex()
-        self.put(".codex/config.toml", 'approval_policy = "never"\napprovals_reviewer = "auto_review"\n')
-        review_target = "permission-mode: codex approvals_reviewer=auto_review"
+        self.which.side_effect = lambda name: name
+        self.put(".claude/settings.json", '{"permissions":{"defaultMode":"auto",'
+                 '"deny":["Bash(hc exec *)","Bash(hc send --force *)"]}}')
+        self.put(".copilot/settings.json", '{"defaultPermissionMode":"assisted"}')
+        self.call("apply", "--harnesses", "codex,claude,copilot")
+        for reviewer in ("auto_review", "guardian_subagent"):
+            with self.subTest(reviewer=reviewer):
+                self.put(".codex/config.toml", f'approvals_reviewer = "{reviewer}"\n')
+                report = self.call("doctor", "--strict")
+                self.assertTrue(report["summary"]["converged"])
+                self.assertEqual(report["permissions"]["issues"], [])
+
+    def test_each_unreviewed_mode_needs_its_own_grant_and_grants_fold_by_category(self):
+        self.install_codex()
+        self.put(".codex/config.toml", 'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n')
+        sandbox_target = "permission-mode: codex sandbox_mode=danger-full-access"
         self.grant(self.approval_target.replace("mode: ", "mode "), duration="30d")
         report = self.call("doctor", "--strict", code=1)
         self.assertEqual({issue["target"] for issue in report["permissions"]["issues"]},
-                         {self.approval_target, review_target})
+                         {self.approval_target, sandbox_target})
         self.grant(self.approval_target, duration="30d")
         issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
-        self.assertEqual(issue["target"], review_target)
-        self.grant(review_target, duration="30d")
+        self.assertEqual(issue["target"], sandbox_target)
+        self.grant(sandbox_target, duration="30d")
         self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
         stream = io.StringIO()
         with redirect_stdout(stream):
             self.assertEqual(main(["ledger", "open", "--color=never", "--home", str(self.home)]), 0)
         self.assertIn("permission-mode (2) | expires in", stream.getvalue())
+
+    def test_agy_always_proceed_requires_a_grant(self):
+        self.install_codex()
+        self.which.side_effect = lambda name: name
+        self.put(".gemini/antigravity-cli/settings.json", '{"toolPermission":"always-proceed",'
+                 '"permissions":{"deny":["command(hc exec)","command(hc send --force)"]}}')
+        self.call("apply", "--harnesses", "codex,agy")
+        blocked = self.call("doctor", "--strict", code=1)["permissions"]
+        self.assertNotIn("agy", blocked["not_inspected"])
+        issue, = blocked["issues"]
+        self.assertEqual(issue["code"], "unacknowledged_mode")
+        self.assertEqual(issue["target"], "permission-mode: agy toolPermission=always-proceed")
+        self.grant(issue["target"])
+        self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+
+    def test_codex_config_is_optional_but_must_be_readable_when_present(self):
+        self.install_codex()
+        config = self.home / ".codex/config.toml"
+        config.unlink()
+        self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
+
+        config.write_text("[not-valid", encoding="utf-8")
+        issue, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual((issue["code"], issue["path"]), ("unreadable_file", str(config)))
+        self.assertNotIn("snippet", issue)
+
+        original = Path.read_text
+
+        def unreadable(path, *args, **kwargs):
+            if path == config:
+                raise PermissionError(path)
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", unreadable):
+            denied, = self.call("doctor", "--strict", code=1)["permissions"]["issues"]
+        self.assertEqual(denied, issue)
 
     def test_permission_issue_paths_use_windows_display_spelling(self):
         home = PureWindowsPath(r"C:\owner home")
@@ -639,7 +703,7 @@ class PermissionDoctorTests(HostCase):
         seed_permissions(custom, "copilot")
         seed_permissions(self.home / ".codex", "codex")
         config = custom / "settings.json"
-        config.write_bytes(b'{"defaultPermissionMode":"autopilot"}')
+        config.write_bytes(b'{"defaultMode":"autopilot"}')
         flags = ("--copilot-home", custom)
         self.which.side_effect = lambda name: name if name in ("codex", "copilot") else None
         self.put(".agents/local/tech-lead.md", OVERLAY)
@@ -647,7 +711,7 @@ class PermissionDoctorTests(HostCase):
         self.set_lead()
         blocked = self.call("doctor", *flags, code=1)
         issue, = blocked["permissions"]["issues"]
-        target = "permission-mode: copilot defaultPermissionMode=autopilot"
+        target = "permission-mode: copilot defaultMode=autopilot"
         self.assertEqual(issue["target"], target)
         self.assertEqual(issue["path"], str(config))
         self.assertEqual(issue["code"], "unacknowledged_mode")
@@ -673,7 +737,7 @@ class PermissionDoctorTests(HostCase):
             self.call("ledger", "decide", "--action", "revoke", "--actor", "owner",
                       "--decision-id", grant["decision_id"], "--reason", "Fixture")
             self.call("doctor", "--strict", *flags, code=1)
-        self.assertEqual(config.read_bytes(), b'{"defaultPermissionMode":"autopilot"}')
+        self.assertEqual(config.read_bytes(), b'{"defaultMode":"autopilot"}')
 
     def test_selection_and_missing_files_and_verbose_limits(self):
         self.which.side_effect = lambda name: name
@@ -686,7 +750,7 @@ class PermissionDoctorTests(HostCase):
         self.assertEqual({(issue["harness"], issue["code"]) for issue in checks["issues"]},
                          {("claude", "unreadable_file"), ("agy", "missing_file"), ("copilot", "missing_file")})
         self.assertNotIn("private setting", str(checks))
-        self.assertEqual(set(checks["not_inspected"]), {"agy", "kimi"})
+        self.assertEqual(set(checks["not_inspected"]), {"kimi"})
         for extra in ([], ["-v"]):
             stream = io.StringIO()
             with redirect_stdout(stream):
@@ -704,7 +768,7 @@ class PermissionDoctorTests(HostCase):
         seed_permissions(codex, "codex")
         seed_permissions(copilot, "copilot")
         (codex / "config.toml").write_bytes(b'approval_policy = "never"\n')
-        (copilot / "settings.json").write_bytes(b'{"defaultPermissionMode":"assisted"}')
+        (copilot / "settings.json").write_bytes(b'{"defaultPermissionMode":"allow-all"}')
         with patch.object(Path, "home", return_value=self.home), patch.dict(
             os.environ, CODEX_HOME=str(codex), COPILOT_HOME=str(copilot)
         ):

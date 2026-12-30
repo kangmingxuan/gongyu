@@ -62,6 +62,19 @@ Kimi's model reviewer may discount authorization stated only in an agent-authore
 
 Review may consume existing quota. Obtain item 8 approval once before enabling a route whose review creates new spending, such as metered Copilot credits. Use the authorized budget without a per-call owner prompt.
 
+## Lead approval-mode switch
+
+Launch the Tech Lead in a reviewed mode. The owner may switch a running lead to an unreviewed mode for confident, supervised work, then switch back. Only the owner switches. No agent switches its own or another session's mode, including through `hc keys`. Workers never use unreviewed modes.
+
+| Harness | Mid-session switch to an unreviewed mode | Still enforced after the switch |
+| --- | --- | --- |
+| Claude | Shift+Tab reaches `bypassPermissions` only when the session started with `--allow-dangerously-skip-permissions`. The generated Claude lead launcher includes this flag. The flag adds the mode to the cycle and does not change the starting mode. | `permissions.deny` and `permissions.ask` rules, and prompts for removal of critical paths. Writes to protected paths are allowed. |
+| Copilot | `/allow-all` or `/permissions allow-all`. Return with `/permissions assisted`. Taken from help text, not exercised in a probe. | `--deny-tool` rules. |
+| Codex | `/permissions` offers Full Access. Not verified: persistence after the session and which rules still apply. | Unverified. |
+| Antigravity | No mid-session switch. Unreviewed mode needs a new launch with the bypass flag. | Not applicable. |
+
+Switch only when the Step 4 delivery list and the harness deny rules cover the remaining risk. Step 4 still applies under every mode. Anthropic recommends bypass mode only in isolated environments.
+
 ## Sandbox policy
 
 On macOS and Linux, keep verified harness sandboxing enabled where available. On Windows, default to sandboxing off except where review depends on it. Keep Codex on `workspace-write` and keep Antigravity auto on its sandbox. Route away from either harness if its required sandbox fails on the host. Do not replace sandboxing with full access or a bypass flag. Containment support can vary on native Windows and across CLI versions. Verify the sandbox and fallback behavior on the target host. The lifecycle's guarantees are independent of the sandbox.

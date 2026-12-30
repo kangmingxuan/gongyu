@@ -115,9 +115,13 @@ class HarnessRegistryTests(unittest.TestCase):
         brief = assets.read("skills/dispatch-brief/SKILL.md").decode()
         self.assertIn(f"(6) delete {carve_out}delete or overwrite work without another copy;", role)
         self.assertIn(f"deletion of {carve_out}deletion or overwrite of work without another copy;", brief)
-        for clause in ("Exclude default, protected, release, and shared branches.",
+        for clause in ("Deleting this task's merged branch, local or remote, in the owner's repository is routine cleanup.",
+                       "Exclude default, protected, release, and shared branches.",
                        "verify that the PR merged, that the ref still points to the PR head commit at merge, "
                        "and that no open PR targets the branch.",
+                       "Delete each ref with a check that fails if the ref moved from that commit.",
+                       "verify that the sole push destination is the PR's source repository.",
+                       "verify that no worktree has the branch checked out.",
                        "Stop on a mismatch or doubt.",
                        "delete this task's merged branches under the Step 4 cleanup rule, "
                        "and skip each ref that is already gone;"):

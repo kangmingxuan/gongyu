@@ -137,6 +137,24 @@ class HerdrTests(HostCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 herdr.check_template(text)
 
+    def test_shell_comments_empty_and_unmatched_commands(self):
+        for text, error in (
+            ("---\nname: w\ncommand: claude --model x # note\n---\n", "--disallowedTools"),
+            ("---\nname: w\ncommand: copilot --model x\t# note\n---\n", "--excluded-tools"),
+            ("---\nname: w\ncommand: claude # --disallowedTools Agent\n---\n", "--disallowedTools"),
+            ('---\nname: w\ncommand: ""\n---\n', "empty command"),
+            ("---\nname: w\ncommand: # note\n---\n", "invalid template name or command|empty command"),
+            ("---\nname: w\ncommand: |\n---\n", "empty command block"),
+            ('---\nname: w\ncommand: "unterminated\n---\n', "unmatched quote"),
+            ("---\nname: w\ncommand: claude 'unfinished\n---\n", "unmatched quote"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, error):
+                herdr.check_template(text)
+        for command in ("codex # <model>", "codex # never grant shell(hc send:*)", "codex --flag '#literal'",
+                        "codex a#b", '"/opt/My Tools/worker"', r'"C:\Program Files\worker.exe" --x'):
+            with self.subTest(command=command):
+                self.assertIsNone(herdr.check_template(template(command)))
+
     def test_command_quoting_matches_captured_herdr_runs(self):
         fixture = Path(__file__).with_name("fixtures") / "herdr-0.1.23-command-quoting.json"
         for case in json.loads(fixture.read_text(encoding="utf-8"))["cases"]:
@@ -252,12 +270,11 @@ class HerdrTests(HostCase):
     def test_unverifiable_commands_warn_without_changing_convergence(self):
         commands = ("claude && other", "copilot | other", "claude > file", "$BIN --model x",
                     "claude $(other)", "claude *.txt", "claude %MODEL%", "sh -c 'claude'",
-                    "claude # --disallowedTools Agent", "echo starting && claude",
-                    "claude 'unfinished",
+                    "echo starting && claude",
                     f"claude {CLAUDE_GUARDS} -- prompt && claude --model x",
-                    f"copilot {COPILOT_GUARDS} -- prompt | sh", f"claude {CLAUDE_GUARDS} -- 'unterminated",
+                    f"copilot {COPILOT_GUARDS} -- prompt | sh",
                     f'claude {CLAUDE_GUARDS} -- "$(other)"', "codex --no-daemon && claude --model x",
-                    "agy --model x; copilot --model x", "kimi --yolo 'unterminated", "kimi | sh",
+                    "agy --model x; copilot --model x", "kimi | sh",
                     'codex "$(other)"', "agy `other`", "claude --disallowedTools=Extra " + shlex.join(CLAUDE[1:]))
         for index, command in enumerate(commands):
             self.put(self.core / f"templates/worker-{index}.md", template(command + " private-value"))

@@ -238,6 +238,28 @@ def plain_scalar(value):
     return value
 
 
+def strip_shell_comment(command):
+    """Return a single-line command without its sh comment. Raise on an unmatched quote."""
+    quote, escaped = None, False
+    for i, ch in enumerate(command):
+        if escaped:
+            escaped = False
+        elif quote:
+            if ch == quote:
+                quote = None
+            elif ch == "\\" and quote == '"':
+                escaped = True
+        elif ch == "\\":
+            escaped = True
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "#" and (i == 0 or command[i - 1] in " \t"):
+            return command[:i].rstrip()
+    if quote:
+        raise ValueError("unmatched quote in command")
+    return command.strip()
+
+
 def check_template(text):
     fields = parse_herdr_template_frontmatter(text)
     if fields is None:
@@ -245,16 +267,22 @@ def check_template(text):
     # Herdr 0.1.23 passes a single-line command to sh as written. Keep explicit YAML blocks intact for the
     # existing field checks. Never interpret them as argv.
     fields = {k: v if k == "command" or "\n" in v else decode_herdr_scalar(v) for k, v in fields.items()}
+    command = fields.get("command") or ""
+    if "\n" not in command:
+        if BLOCK_COMMAND.fullmatch(command):
+            raise ValueError("empty command block")
+        command = fields["command"] = strip_shell_comment(command)
+        words = shlex.split(command)
+        if not words or not words[0]:
+            raise ValueError("empty command")
+        first = words[0]
+        pieces = first.split()
+        if command[:1] in ("\"", "'") and len(pieces) > 1 and (
+                not re.search(r"[/\\]", pieces[0]) or any(piece.startswith("-") for piece in pieces[1:])):
+            raise ValueError(QUOTED_COMMAND)
     if None in fields.values() or not all((fields.get(k) or "").strip() for k in ("name", "command")):
         raise ValueError("invalid template name or command")
     check_fields(fields.values())
-    if "\n" not in fields["command"] and fields["command"].lstrip()[:1] in ("\"", "'"):
-        try:
-            words = shlex.split(fields["command"], comments=True)
-        except ValueError:
-            words = []
-        if len(words) == 1 and any(ch.isspace() for ch in words[0]):
-            raise ValueError(QUOTED_COMMAND)
     try:
         harness, args = worker_command(fields["command"])
     except ValueError as exc:

@@ -55,7 +55,7 @@ class HerdrAssetTests(HostCase):
             "kimi": (["--yolo", "-m", "vendor/example:preview build"], [], []),
         }
         leads = {
-            "claude": ["--agent", "tech-lead", "--disallowedTools", "Agent", "--model"],
+            "claude": ["--agent", "tech-lead", "--disallowedTools", "Agent", "--allow-dangerously-skip-permissions", "--model"],
             "agy": ["--agent", "tech-lead", "--model"],
             "codex": ["--no-daemon", "-p", "tech-lead", "-m"],
             "copilot": ["--agent", "tech-lead", exclusion, *denies, "--model"],
@@ -67,6 +67,10 @@ class HerdrAssetTests(HostCase):
                     self.assertEqual(harnesses.worker_argv(key, model, effort), [key, *base, *expected, *tail])
                     if key in leads:
                         self.assertEqual(harnesses.lead_argv(key, model, effort), [key, *leads[key], model, *expected])
+        for mode in ("auto", "manual", "acceptEdits"):
+            with self.subTest(worker_mode=mode):
+                self.assertNotIn(harnesses.CLAUDE_LEAD_BYPASS_SWITCH,
+                                 harnesses.worker_argv("claude", model, "high", mode))
         with self.assertRaisesRegex(ValueError, "worker-only"):
             harnesses.lead_argv("kimi", model, "default")
 

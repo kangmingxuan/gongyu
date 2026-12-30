@@ -13,7 +13,7 @@ Run `gongyu config show` to list registered Tech Leads. Launch arguments depend 
 
 New ledger and config identities use the same identifier rules. Models and routes allow word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`, with single spaces between words. Effort allows ASCII letters, digits, underscores, dots, and hyphens. Each value must start with a character other than a hyphen. Gongyu trims and lowercases routes and efforts. Model IDs preserve case and must have no outer whitespace. Malformed new values return `invalid_usage`.
 
-- **Claude Code:** `claude --agent tech-lead --disallowedTools Agent --model "<claude-lead-model>" [--effort "<effort>"]`
+- **Claude Code:** `claude --agent tech-lead --disallowedTools Agent --allow-dangerously-skip-permissions --model "<claude-lead-model>" [--effort "<effort>"]`
 - **Antigravity (`agy`):** `agy --agent tech-lead --model "<agy-lead-model>" [--effort "<effort>"]`
 - **Codex CLI:** `codex --no-daemon -p tech-lead -m "<codex-lead-model>" [-c model_reasoning_effort="<effort>"]`
 - **Copilot CLI:** `copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage --deny-tool="shell(hc exec:*)" --deny-tool="shell(hc send --force:*)" --model "<copilot-lead-model>" [--reasoning-effort "<effort>"]` *(always pass `--model`)*

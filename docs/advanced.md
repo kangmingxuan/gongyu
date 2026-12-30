@@ -66,6 +66,12 @@ Explicit mode choices carry forward. To preserve earlier launch arguments for wo
 
 Existing Claude `dontAsk` registrations remain readable and removable. `gongyu config show` warns about them. Before dispatching one of these workers, use `gongyu config worker remove` and re-register it with a supported mode. New `dontAsk` registrations fail. Preview the changes with `gongyu apply --dry-run`. After the approved apply, read the generated commands again.
 
+### Upgrade the Claude lead launcher
+
+The generated Claude Tech Lead command now includes `--allow-dangerously-skip-permissions`. The session still starts in the mode from your Claude settings. The flag adds `bypassPermissions` to the Shift+Tab cycle. It also removes Plan mode's blocks in interactive sessions. Step 1 restricts mode switching to the owner. See [Lead approval-mode switch](permissions-and-safety.md#lead-approval-mode-switch).
+
+This release also changes the core Tech Lead policy. Review it with `gongyu show roles/tech-lead.md` and `gongyu show dispatch-brief`. Preview with `gongyu apply --dry-run --update-core` and the installation's home and runtime flags. After owner approval, run the same command without `--dry-run`. Check the Claude launcher's `run` array in `programs.json` and run `gongyu doctor --strict`. A conflicting `programs.json` entry stays unchanged for owner review. Update hand-written shortcuts separately.
+
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
 
 Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `gongyu config show`. Include the effort option when the configured effort differs from `default`. Leads inherit harness permission settings except where a launch flag supplies an override. Verify the effective reviewed or stricter human-prompt mode before launch. See [effective permission checks](permissions-and-safety.md#pre-launch-effective-permission-gate).
@@ -74,7 +80,7 @@ Add shortcuts only for approved harnesses if the owner wants quick Tech Lead lau
 
 ```bash
 # Claude Code Tech Lead (verify permissions.defaultMode first; add --effort "<effort>" if set on the approved row)
-cltl() { claude --agent tech-lead --disallowedTools Agent --model "<claude-lead-model>" "$@"; }
+cltl() { claude --agent tech-lead --disallowedTools Agent --allow-dangerously-skip-permissions --model "<claude-lead-model>" "$@"; }
 
 # Antigravity Tech Lead (verify agentMode/toolPermission first; add --effort "<effort>" if set on the approved row)
 atl()  { agy --agent tech-lead --model "<agy-lead-model>" "$@"; }
@@ -90,7 +96,7 @@ cxtl() { codex --no-daemon -p tech-lead -m "<codex-lead-model>" -c model_reasoni
 
 ```powershell
 # Verify effective harness permission settings per docs/permissions-and-safety.md; match each row's verified effort flag (omit if unset).
-function cltl { claude --agent tech-lead --disallowedTools Agent --model '<claude-lead-model>' @args }
+function cltl { claude --agent tech-lead --disallowedTools Agent --allow-dangerously-skip-permissions --model '<claude-lead-model>' @args }
 function atl  { agy --agent tech-lead --model '<agy-lead-model>' @args }
 function ctl  { copilot --agent tech-lead '--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage' '--deny-tool=shell(hc exec:*)' '--deny-tool=shell(hc send --force:*)' --model '<copilot-lead-model>' --reasoning-effort '<effort>' @args }
 function cxtl { codex --no-daemon -p tech-lead -m '<codex-lead-model>' -c model_reasoning_effort='<effort>' @args }

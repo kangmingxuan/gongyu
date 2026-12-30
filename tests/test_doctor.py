@@ -158,7 +158,7 @@ class DoctorTests(HostCase):
 
     def test_launch_commands_use_explicit_effort_and_omit_harness_default(self):
         self.which.side_effect = lambda name: name
-        commands = {"claude": ('claude --agent tech-lead --disallowedTools Agent --model "example"', ' --effort "high"'),
+        commands = {"claude": ('claude --agent tech-lead --disallowedTools Agent --allow-dangerously-skip-permissions --model "example"', ' --effort "high"'),
                     "agy": ('agy --agent tech-lead --model "example"', ' --effort "high"'),
                     "copilot": ('copilot --agent tech-lead --excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage'
                                 " '--deny-tool=shell(hc exec:*)' '--deny-tool=shell(hc send --force:*)' --model \"example\"", ' --reasoning-effort "high"'),
@@ -227,7 +227,7 @@ class DoctorTests(HostCase):
         custom = home / "Owner's config"
         homes = SimpleNamespace(home=home, codex=custom, copilot=custom)
         commands = {
-            "claude": ('claude --agent tech-lead --disallowedTools Agent --model "example"', ' --effort "high"'),
+            "claude": ('claude --agent tech-lead --disallowedTools Agent --allow-dangerously-skip-permissions --model "example"', ' --effort "high"'),
             "agy": ('agy --agent tech-lead --model "example"', ' --effort "high"'),
             "codex": ("$env:CODEX_HOME='D:\\Home\\Owner''s config'; codex --no-daemon -p tech-lead -m \"example\"",
                       ' -c model_reasoning_effort="high"'),

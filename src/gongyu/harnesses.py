@@ -32,11 +32,13 @@ VERSION = (rb"v?([0-9]+\.[0-9]+\.[0-9]+"
            rb"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)")
 HC_DENIES = ("hc exec", "hc send --force")
 CLAUDE_AGENT_DENY = ("--disallowedTools", "Agent")
+# Lets the owner switch a running lead to bypassPermissions with Shift+Tab. Leads only; workers never get it.
+CLAUDE_LEAD_BYPASS_SWITCH = "--allow-dangerously-skip-permissions"
 COPILOT_AGENT_EXCLUSION = "--excluded-tools=task,run_dynamic_workflow,dynamic_workflows_manage"
 COPILOT_HC_DENIES = tuple(f"--deny-tool=shell({command}:*)" for command in HC_DENIES)
 REGISTRY = {harness.key: harness for harness in (
     Harness("claude", re.compile(VERSION + rb" \(Claude Code\)"),
-            Lead(("--agent", "tech-lead", *CLAUDE_AGENT_DENY, "--model"), "--effort {}"),
+            Lead(("--agent", "tech-lead", *CLAUDE_AGENT_DENY, CLAUDE_LEAD_BYPASS_SWITCH, "--model"), "--effort {}"),
             (*CLAUDE_AGENT_DENY, *(f"Bash({command} *)" for command in HC_DENIES)),
             nested_delegation=True, hc_lifecycle=True),
     Harness("agy", re.compile(VERSION),

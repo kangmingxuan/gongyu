@@ -33,6 +33,8 @@ An action has string fields `group`, `path`, and `status`. A selection has a str
 
 Herdr launch actions use groups `herdr-programs` and `herdr-template`. A stale worker template appears as `remove` and counts toward apply's `planned_writes`. The same applies to verified removals of the previous probe skill, its links, and its directory. Apply combines launcher additions, changes, and removals into one file action. Removing a key from an existing file is an `update`. A launcher-key removal counts as one uninstall removal for the reported file. The file stays in place. Launcher ownership conflicts and worker scope violations appear in the `issues` string array of apply and doctor. With runtime `herdr`, doctor also includes them in `herdr.issues`.
 
+In `apply --dry-run` and `apply --check`, `herdr-template` actions with status `create`, `update`, or `remove` can include `before_command` and `after_command`. Each is the literal single-line command string or null if that side has no template. An update can report the same string on both sides. If a command cannot be read from a template, the report omits that side's field and includes its path and cause in the optional `warnings` string array. These warnings do not affect the exit code.
+
 | Command | Success or diagnostic fields |
 | --- | --- |
 | `show` | `assets` is an array of objects with string `id` and `description`. |

@@ -349,10 +349,13 @@ def run(args):
     if (mode != "apply" or plan.issues) and any(a.group == "overlay" and a.status == "create" for a in plan.actions):
         overlay_text = None  # The starter is part of the plan, but was not installed.
     overlay = doctor.check_overlay(overlay_text, checked=plan.overlay_checked)
-    return code, {"selection": scope.selection(), "actions": [a.report() for a in plan.actions],
+    warnings = []
+    actions = [a.report() if mode == "apply" else a.preview_report(warnings) for a in plan.actions]
+    return code, {"selection": scope.selection(), "actions": actions,
                   "issues": plan.issues, "summary": {"mode": mode, "planned_writes": pending},
                   "legacy_manuals": plan.legacy_manuals,
                   **({"notes": notes} if notes else {}),
+                  **({"warnings": warnings} if warnings else {}),
                   "overlay": {"path": str(homes.overlay), "status": overlay["status"]}}
 
 

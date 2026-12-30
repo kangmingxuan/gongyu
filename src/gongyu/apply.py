@@ -40,6 +40,16 @@ class Action:
     def report(self):
         return {"group": self.group, "path": str(self.path), "status": self.status}
 
+    def preview_report(self, warnings):
+        report = self.report()
+        if self.group == "herdr-template" and self.pending:
+            for side, data in (("before", self.previous), ("after", self.data)):
+                try:
+                    report[f"{side}_command"] = None if data is None else herdr.template_command(data)
+                except ValueError as exc:
+                    warnings.append(f"{self.path}: Cannot preview the {side} command ({exc}).")
+        return report
+
     @property
     def pending(self):
         return self.status in ("create", "update", "remove")

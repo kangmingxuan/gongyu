@@ -617,7 +617,7 @@ class HerdrAssetTests(HostCase):
                   for effort in ("high", "low")]
         self.assertEqual(fields[0]["command"], fields[1]["command"])
         for effort, row in zip(("high", "low"), fields):
-            self.assertIn(f"Expected effort: {effort}. Verify the displayed effort before scoring.", row["description"])
+            self.assertIn(f"Expected effort is {effort}. Verify the displayed effort before scoring.", row["description"])
 
     def test_failed_receipt_write_rolls_back_stale_template_deletion(self):
         self.call("apply", "--runtime", "herdr", *self.flags)

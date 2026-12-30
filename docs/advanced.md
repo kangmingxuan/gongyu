@@ -66,6 +66,10 @@ Explicit mode choices carry forward. To preserve earlier launch arguments for wo
 
 Existing Claude `dontAsk` registrations remain readable and removable. `gongyu config show` warns about them. Before dispatching one of these workers, use `gongyu config worker remove` and re-register it with a supported mode. New `dontAsk` registrations fail. Preview the changes with `gongyu apply --dry-run`. After the approved apply, read the generated commands again.
 
+### Upgrade generated worker templates
+
+Earlier releases wrote template values in YAML double quotes. Herdr runs a quoted `command` value as one program name, so those templates exit with "command not found". Run `gongyu apply` after upgrading. Apply rewrites the generated templates it owns without quotes. Doctor reports a hand-written template whose `command` is a quoted value. Remove the quotes from that line.
+
 ### Upgrade the Claude lead launcher
 
 The generated Claude Tech Lead command now includes `--allow-dangerously-skip-permissions`. The session still starts in the mode from your Claude settings. The flag adds `bypassPermissions` to the Shift+Tab cycle. It also removes Plan mode's blocks in interactive sessions. Step 1 restricts mode switching to the owner. See [Lead approval-mode switch](permissions-and-safety.md#lead-approval-mode-switch).

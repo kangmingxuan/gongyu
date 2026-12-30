@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
@@ -21,7 +22,7 @@ COPILOT_GUARDS = f"{EXCLUSION} --model x {shlex.join(DENIES)}"
 
 
 def template(command):
-    return f"---\nname: custom\ncommand: {json.dumps(command)}\n---\n"
+    return f"---\nname: custom\ncommand: {command}\n---\n"
 
 
 class HerdrTests(HostCase):
@@ -112,15 +113,44 @@ class HerdrTests(HostCase):
                         self.assertIn(value.removeprefix("--deny-tool="), str(caught.exception))
 
     def test_canonical_guards_match_literal_tokens(self):
-        for command in (rf'"C:\Program Files\Claude.EXE" {CLAUDE_GUARDS}', f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
+        for command in (f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
                         rf"C:\Tools\copilot.bat {COPILOT_GUARDS}", f"VAR=1 copilot.com {COPILOT_GUARDS}",
                         f"claude --agent tech-lead {CLAUDE_GUARDS} -- prompt", f"claude -p {CLAUDE_GUARDS}",
                         f'claude --model "$MODEL" {CLAUDE_GUARDS}', f"copilot {COPILOT_GUARDS} {EXCLUSION}",
                         f"copilot {EXCLUSION} --model=x {shlex.join(reversed(DENIES))}"):
             with self.subTest(command=command):
                 self.assertIsNone(herdr.check_template(template(command)))
-                scalar = "'" + command.replace("'", "''") + "'"
-                self.assertIsNone(herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n"))
+                for scalar in ("'" + command.replace("'", "''") + "'", json.dumps(command)):
+                    with self.assertRaisesRegex(ValueError, "quoted command value"):
+                        herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n")
+
+    def test_command_starting_with_a_quote_cannot_be_verified(self):
+        # Herdr 0.1.23 decodes a quoted YAML command and runs the result as one program name.
+        for command in (rf'"C:\Program Files\Claude.EXE" {CLAUDE_GUARDS}', '"/opt/bin/claude" --model x'):
+            with self.subTest(command=command):
+                self.assertIn("starts with a quote", herdr.check_template(template(command)) or "")
+
+    def test_command_quoting_matches_captured_herdr_runs(self):
+        fixture = Path(__file__).with_name("fixtures") / "herdr-0.1.23-command-quoting.json"
+        for case in json.loads(fixture.read_text(encoding="utf-8"))["cases"]:
+            with self.subTest(case=case["case"]):
+                text = f"---\nname: probe\ncommand: {case['command']}\n---\n"
+                if case["exit"] == 0:
+                    self.assertIsNone(herdr.check_template(text))
+                else:
+                    self.assertIn("command not found", case["output"])
+                    with self.assertRaisesRegex(ValueError, "quoted command value"):
+                        herdr.check_template(text)
+
+    def test_rendered_templates_use_unquoted_values(self):
+        for name in harnesses.REGISTRY:
+            with self.subTest(harness=name):
+                header = herdr.render_template(name, "vendor/model:tag", "high").split("\n---\n", 1)[0]
+                for line in header.splitlines()[1:]:
+                    self.assertNotIn(line.split(": ", 1)[1][:1], ("\"", "'"), line)
+        for value in ("", " x", "x ", '"x"', "'x'", "a: b", "a #b", "-x", "a\nb"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                herdr.plain_scalar(value)
 
     def test_legacy_five_command_guards_remain_accepted(self):
         commands = ("hc run", "hc exec", "hc kill", "hc rm", "hc send --force")
@@ -197,8 +227,7 @@ class HerdrTests(HostCase):
                     self.assertIsNone(herdr.check_template(template(f"{prefix} {target}")))
 
     def test_missing_guards_block_only_active_runtime_before_writes(self):
-        for exe in (r"C:\Tools\COPILOT.exe", '"/opt/bin/claude"', r'"C:\Program Files\claude.cmd"',
-                    r"C:\Tools\npm\claude.ps1", "C:claude.exe", "C:copilot.PS1", "~/bin/claude"):
+        for exe in (r"C:\Tools\COPILOT.exe", r"C:\Tools\npm\claude.ps1", "C:claude.exe", "C:copilot.PS1", "~/bin/claude"):
             with self.subTest(exe=exe):
                 self.put(self.core / "templates/custom.md", template(f"{exe} --model private-value"))
                 for flags in ((), ("--strict",)):
@@ -216,7 +245,7 @@ class HerdrTests(HostCase):
         commands = ("claude && other", "copilot | other", "claude > file", "$BIN --model x",
                     "claude $(other)", "claude *.txt", "claude %MODEL%", "sh -c 'claude'",
                     "claude # --disallowedTools Agent", "echo starting && claude",
-                    "claude 'unfinished", "copilot\n--model example",
+                    "claude 'unfinished",
                     f"claude {CLAUDE_GUARDS} -- prompt && claude --model x",
                     f"copilot {COPILOT_GUARDS} -- prompt | sh", f"claude {CLAUDE_GUARDS} -- 'unterminated",
                     f'claude {CLAUDE_GUARDS} -- "$(other)"', "codex --no-daemon && claude --model x",

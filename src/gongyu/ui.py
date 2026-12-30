@@ -41,9 +41,12 @@ class DeferredTable:
         self.rows = rows
 
 
-class CommandBlock:
-    def __init__(self, value):
-        self.value = value
+class CommandBlock(str):
+    """A line that must stay whole when a panel or table would wrap it."""
+
+
+def has_command_rows(rows):
+    return any(isinstance(row[-1], CommandBlock) for row in rows)
 
 
 def color_enabled(stream, mode):
@@ -209,19 +212,24 @@ class Display:
         return "\n".join("  ".join(v.ljust(w) for v, w in zip(row, widths)).rstrip() for row in lines)
 
     def records(self, headers, rows, *, wrap_column):
-        if self.stream.isatty():
-            width = shutil.get_terminal_size((80, 24)).columns
+        commands = has_command_rows(rows)
+        if self.stream.isatty() or commands:
+            width = self.console.width if commands and self.console else shutil.get_terminal_size((80, 24)).columns
             widths = [max(cell_width(name), *(cell_width(row[i]) for row in rows)) for i, name in enumerate(headers)]
             if sum(widths) + 3 * len(headers) + 1 > width:
-                for row in rows:
-                    for name, value in zip(headers, row):
-                        style = getattr(value, "style", "") or ""
-                        if name in ("ID", "Harness", "Route", "Role", "Model", "Effort", "Mode", "Permission mode",
-                                    "Asset", "Path", "Evidence", "Actor", "Time"):
-                            self.field(f"  {name}: ", value, style=style)
-                        else:
-                            self.line(f"  {name}: {value}", style)
-                    self.line("")
+                for index, row in enumerate(rows):
+                    if isinstance(row[-1], CommandBlock):
+                        self.command(row[-1])
+                    else:
+                        for name, value in zip(headers, row):
+                            style = getattr(value, "style", "") or ""
+                            if name in ("ID", "Harness", "Route", "Role", "Model", "Effort", "Mode", "Permission mode",
+                                        "Asset", "Path", "Evidence", "Actor", "Time"):
+                                self.field(f"  {name}: ", value, style=style)
+                            else:
+                                self.line(f"  {name}: {value}", style)
+                    if index + 1 == len(rows) or not isinstance(rows[index + 1][-1], CommandBlock):
+                        self.line("")
                 return
         if not self.console:
             self.show(self.table(headers, rows, rounded=True, defer=False))
@@ -240,8 +248,9 @@ class Display:
         self.show(self.table(headers, rows, rounded=True, fixed=fixed, padding=padding, defer=False))
 
     def panel(self, title, blocks, style, subtitle=""):
-        if self.stream.isatty():
-            width = shutil.get_terminal_size((80, 24)).columns
+        commands = any(isinstance(block, DeferredTable) and has_command_rows(block.rows) for block in blocks)
+        if self.stream.isatty() or commands:
+            width = self.console.width if commands and self.console else shutil.get_terminal_size((80, 24)).columns
             def needs_flat(block):
                 if isinstance(block, CommandBlock):
                     return True
@@ -263,14 +272,18 @@ class Display:
                     needs_path_protection(path, value[left:right], width - 4)
                     for path in self.paths for _, left, right in path_tokens(value, path))
             if not self.console or any(needs_flat(block) for block in blocks):
+                line_types = (str,)
+                if self.console:
+                    from rich.text import Text
+                    line_types = (str, Text)
                 self.line(title, "bold")
                 for block in blocks:
                     if isinstance(block, CommandBlock):
-                        self.command(block.value)
-                    elif isinstance(block, DeferredTable):
-                        self.show(block)
-                    else:
+                        self.command(block)
+                    elif isinstance(block, line_types):
                         self.line(str(block), getattr(block, "style", "") or "")
+                    else:
+                        self.show(block)
                 if subtitle:
                     self.line(subtitle)
                 return
@@ -344,6 +357,7 @@ def scope_rows(selection):
 
 
 def action_table(view, args, actions, *, fold_creates=False):
+    headers = ("Action", "Kind", "Path")
     rows = []
     for action in sorted(actions, key=lambda a: a["status"] != "conflict"):
         status = action["status"]
@@ -352,7 +366,16 @@ def action_table(view, args, actions, *, fold_creates=False):
         label = "[skipped]" if status == "skip" else f"[{status}]"
         rows.append((view.text(label, STYLES.get(status, "dim")),
                      action["group"], display_path(action["path"], args)))
-    return view.table(("Action", "Kind", "Path"), rows, defer=True) if rows else None
+        before, after = action.get("before_command"), action.get("after_command")
+        if before is not None and before == after:
+            rows.append(("", "", CommandBlock("  command unchanged; template body changed")))
+        else:
+            for mark, command in (("-", before), ("+", after)):
+                if command is not None:
+                    rows.append(("", "", CommandBlock(f"  {mark} {command}")))
+    if view.console and has_command_rows(rows):
+        return DeferredTable(headers, rows)
+    return view.table(headers, rows, defer=True) if rows else None
 
 
 def legacy_manuals(view, args, report):

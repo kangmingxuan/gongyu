@@ -305,6 +305,26 @@ class UITests(HostCase):
         # Rich picks truecolor, 256-color, or 16-color codes from the host; accept each form of the warning color.
         self.assertRegex(raw, r"\x1b\[(38;2;251;191;36|38;5;214|33)m╭─")
 
+    @has_rich
+    def test_apply_preview_without_command_rows_keeps_panel(self):
+        self.which.side_effect = lambda name: name
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "codex", "--runtime", "herdr")
+        report = self.call("apply", "--dry-run")
+        self.assertEqual(report["summary"]["planned_writes"], 0)
+        args = ("apply", "--dry-run", "--home", self.home)
+        with patch.dict(os.environ, COLUMNS="160"):
+            text = SGR.sub("", self.output(*args))
+        self.assertIn("╭─ gongyu apply --dry-run (no files written)", text)
+        self.assertIn("│ Runtime    herdr", text)
+
+        # The TTY size controls whether ordinary action rows are rendered in a panel.
+        with patch.dict(os.environ, COLUMNS="60"), \
+                patch.object(ui.shutil, "get_terminal_size", return_value=os.terminal_size((240, 24))):
+            text = SGR.sub("", self.output(*args, "--verbose"))
+        self.assertIn("╭─ gongyu apply --dry-run (no files written)", text)
+        self.assertIn("│ Runtime    herdr", text)
+
     def test_unwritten_starter_remains_missing_in_apply_report(self):
         path = self.home / ".agents/local/tech-lead.md"
         for mode, code in (("--dry-run", 0), ("--check", 1)):

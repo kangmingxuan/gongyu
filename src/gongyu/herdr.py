@@ -58,6 +58,22 @@ def parse_herdr_template_frontmatter(text: str) -> dict[str, str] | None:
     return fields
 
 
+def template_command(data: bytes) -> str:
+    """Read the literal single-line command from a template snapshot."""
+    try:
+        fields = parse_herdr_template_frontmatter(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise ValueError("invalid UTF-8") from None
+    if fields is None:
+        raise ValueError("malformed template frontmatter")
+    command = fields.get("command")
+    if not command:
+        raise ValueError("missing command")
+    if "\n" in command or "\r" in command or BLOCK_COMMAND.fullmatch(command):
+        raise ValueError("multi-line command")
+    return command
+
+
 def decode_herdr_scalar(raw: str) -> str | None:
     """Decode a single-line YAML scalar for Herdr template frontmatter; return None on malformed/unsupported syntax."""
     s = raw.lstrip(" \t")

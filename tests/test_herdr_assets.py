@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import sqlite3
 import stat
@@ -40,6 +41,12 @@ class HerdrAssetTests(HostCase):
         if worker:
             self.worker("add")
         self.call("apply", *self.flags)
+
+    def put_owned_template(self, path, contents):
+        self.put(path, contents)
+        receipt = json.loads(self.receipt.read_bytes())
+        receipt["herdr_assets"]["templates"][path.name] = herdr.template_digest(contents)
+        self.put(self.receipt, json.dumps(receipt))
 
     def test_launch_argv_for_all_harnesses(self):
         exclusion, *denies = harnesses.REGISTRY["copilot"].worker_guard_argv
@@ -490,6 +497,127 @@ class HerdrAssetTests(HostCase):
         self.assertEqual(self.worker("remove", "claude", model, "default")["workers"], [])
         self.assertNotIn("warnings", self.call("config", "show"))
 
+    def test_template_command_preview_lifecycle(self):
+        self.install()
+        model = "vendor/example:preview build"
+        self.worker("add", "codex", model)
+        template = self.core / f"templates/{herdr.template_name('codex', model, 'high')}"
+        command = "codex --no-daemon -m 'vendor/example:preview build' -c model_reasoning_effort=high"
+
+        def preview(mode, code, status, before, after):
+            report = self.call("apply", mode, *self.flags, code=code)
+            self.assertEqual(report["schema_version"], 4)
+            self.assertNotIn("warnings", report)
+            template_action = next(a for a in report["actions"] if a["path"] == str(template))
+            self.assertEqual(template_action["status"], status)
+            for action in report["actions"]:
+                if action is template_action and status != "ok":
+                    self.assertEqual(action["before_command"], before)
+                    self.assertEqual(action["after_command"], after)
+                else:
+                    self.assertNotIn("before_command", action)
+                    self.assertNotIn("after_command", action)
+
+        def apply_without_preview(status):
+            report = self.call("apply", *self.flags)
+            template_action = next(a for a in report["actions"] if a["path"] == str(template))
+            self.assertEqual(template_action["status"], status)
+            self.assertNotIn("warnings", report)
+            for action in report["actions"]:
+                self.assertNotIn("before_command", action)
+                self.assertNotIn("after_command", action)
+
+        preview("--dry-run", 0, "create", None, command)
+        self.assertFalse(template.exists())
+        apply_without_preview("create")
+        original = template.read_bytes()
+        preview("--check", 0, "ok", None, None)
+        legacy = '"' + command + '"'
+        for previous, before in ((original.replace(command.encode(), legacy.encode()), legacy),
+                                 (original + b"\nEarlier body.\n", command)):
+            self.put_owned_template(template, previous)
+            preview("--check", 1, "update", before, command)
+            self.assertEqual(template.read_bytes(), previous)
+        self.put_owned_template(template, b"---\ncommand: unclosed frontmatter\n")
+        apply_without_preview("update")
+        self.worker("remove", "codex", model)
+        preview("--dry-run", 0, "remove", command, None)
+        self.assertEqual(template.read_bytes(), original)
+        apply_without_preview("remove")
+
+    def test_template_command_preview_warns_without_echoing_malformed_bytes(self):
+        self.install(worker=True)
+        for contents, cause in (
+                (b"---\ncommand: private-test-text\n", "malformed template frontmatter"),
+                (b"---\ncommand: >-\n  private-test-text\n---\n", "multi-line command"),
+                (b"---\ncommand: |\n---\nprivate-test-text\n", "multi-line command"),
+                (b"---\nname: private-test-text\n---\n", "missing command"),
+                (b"---\ncommand: private-test-text\xff\n---\n", "invalid UTF-8")):
+            with self.subTest(cause=cause):
+                self.put_owned_template(self.template, contents)
+                report = self.call("apply", "--dry-run", *self.flags)
+                action = next(a for a in report["actions"] if a["path"] == str(self.template))
+                self.assertEqual(action["status"], "update")
+                self.assertNotIn("before_command", action)
+                self.assertTrue(action["after_command"].startswith("codex "))
+                self.assertFalse(report["issues"])
+                self.assertEqual(len(report["warnings"]), 1)
+                self.assertIn(str(self.template), report["warnings"][0])
+                self.assertIn(cause, report["warnings"][0])
+                self.assertNotIn("private-test-text", json.dumps(report))
+
+    def test_template_command_preview_human_output(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        args = ["apply", "--dry-run", "--home", str(self.home), *map(str, self.flags)]
+
+        def check_preview(expected, *, malformed=False):
+            for stream_type, color, width, force_color in (
+                    (io.StringIO, "never", "45", ""), (io.StringIO, "always", "45", ""),
+                    (io.StringIO, "auto", "45", "1"), (Terminal, "never", "45", ""),
+                    (Terminal, "always", "45", ""), (Terminal, "always", "200", "")):
+                stream = stream_type()
+                with self.subTest(color=color, tty=stream.isatty(), width=width, force_color=force_color):
+                    with redirect_stdout(stream), patch.dict(os.environ, COLUMNS=width, NO_COLOR="",
+                                                              TERM="xterm-256color", FORCE_COLOR=force_color):
+                        self.assertEqual(main([*args, "--color", color]), 0)
+                    plain = re.sub(r"\x1b\[[0-9;]*m", "", stream.getvalue())
+                    self.assertNotIn("<rich.", plain)
+                    self.assertIn("Harnesses", plain)
+                    self.assertRegex(plain, r"Runtime\s+herdr")
+                    lines = [line.strip(" │") for line in plain.splitlines()]
+                    row = next(i for i, line in enumerate(lines) if self.template.name in line)
+                    commands = [(i, line) for i, line in enumerate(lines)
+                                if line.startswith(("- ", "+ ", "command unchanged;"))]
+                    self.assertEqual(commands, list(enumerate(expected, row + 1)))
+                    if malformed:
+                        self.assertIn("Warning:", plain)
+                        self.assertIn(str(self.template), plain)
+                        self.assertIn("malformed template frontmatter", " ".join(lines))
+                        self.assertNotIn("private-test-text", plain)
+                    else:
+                        self.assertNotIn("Warning:", plain)
+
+        self.install()
+        self.worker("add")
+        command = "codex --no-daemon -m vendor/example:preview -c model_reasoning_effort=high"
+        check_preview((f"+ {command}",))
+        self.call("apply", *self.flags)
+        original = self.template.read_bytes()
+        earlier = command.replace("codex ", "codex  ", 1) + " --example='a path with spaces'"
+        for previous, expected in (
+                (original.replace(command.encode(), earlier.encode()), (f"- {earlier}", f"+ {command}")),
+                (original + b"\nEarlier body.\n", ("command unchanged; template body changed",))):
+            self.put_owned_template(self.template, previous)
+            check_preview(expected)
+        self.put_owned_template(self.template, b"---\ncommand: private-test-text\n")
+        check_preview((f"+ {command}",), malformed=True)
+        self.put_owned_template(self.template, original)
+        self.worker("remove")
+        check_preview((f"- {command}",))
+
     def test_unowned_collision_and_runtime_none(self):
         self.call("apply", "--runtime", "none", *self.flags)
         self.set_lead()
@@ -502,6 +630,10 @@ class HerdrAssetTests(HostCase):
         self.assertFalse(self.programs.exists())
         preview = self.call("apply", "--runtime", "herdr", "--dry-run", *self.flags, code=1)
         self.assertIn("unowned", " ".join(preview["issues"]).lower())
+        conflict = next(a for a in preview["actions"] if a["path"] == str(target))
+        self.assertEqual(conflict["status"], "conflict")
+        self.assertNotIn("before_command", conflict)
+        self.assertNotIn("after_command", conflict)
         self.assertEqual(self.call("doctor", "--runtime", "herdr", *self.flags, code=1)["summary"]["state"],
                          "needs-attention")
         self.assertEqual(target.read_bytes(), original)

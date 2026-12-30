@@ -55,7 +55,7 @@ Apply preserves read-only templates and reports a conflict if removal is pending
 
 ### Upgrade worker permission defaults
 
-Before applying an upgrade, run `gongyu config show` and check Claude and Antigravity workers with a null `permission_mode`. Read their current commands with `hc templates`. Compare the old and new commands with the owner before running `gongyu apply`. Keep the other arguments from the current generated command when showing the mode change.
+Before applying an upgrade, run `gongyu config show` and check Claude and Antigravity workers with a null `permission_mode`. Use `gongyu apply --dry-run` or `gongyu apply --check` to show their commands before and after the upgrade. Review each command with the owner before running `gongyu apply`.
 
 | Worker with no saved mode | Previous permission argument | New permission argument |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Existing Claude `dontAsk` registrations remain readable and removable. `gongyu c
 
 ### Upgrade generated worker templates
 
-Earlier releases wrote template values in YAML double quotes. Herdr passes the `command` text to `sh` as written, so a quoted command line runs as one program name and exits with "command not found". Preview with `gongyu apply --dry-run`, then run `gongyu apply`. Apply rewrites the generated templates it owns without quotes. Doctor and apply report a hand-written template whose whole `command` is one quoted value that contains whitespace after YAML decoding, and apply stops before it writes. This rule also rejects a quoted path to a single executable that contains spaces. Rewrite a reported line as a plain shell command line. For an executable path, prefer a path without spaces. Otherwise keep every shell escape the path needs, not only the escaped spaces. Remove the enclosing quotes and any YAML escapes such as `\"`, and keep each argument intact.
+Earlier releases wrote template values in YAML double quotes. Herdr passes the `command` text to `sh` as written, so a quoted command line runs as one program name and exits with "command not found". Use `gongyu apply --dry-run` or `gongyu apply --check` to review the commands before and after each generated worker template change. After review, run `gongyu apply`. Apply rewrites the generated templates it owns without quotes. Doctor and apply report a hand-written template whose whole `command` is one quoted value that contains whitespace after YAML decoding, and apply stops before it writes. This rule also rejects a quoted path to a single executable that contains spaces. Rewrite a reported line as a plain shell command line. For an executable path, prefer a path without spaces. Otherwise keep every shell escape the path needs, not only the escaped spaces. Remove the enclosing quotes and any YAML escapes such as `\"`, and keep each argument intact.
 
 Gongyu cannot write a template for a model name that contains a colon followed by a space or ends with a colon. `gongyu config worker add` rejects such a name. If an earlier release registered one, apply reports it. Remove it with `gongyu config worker remove` and register a supported name.
 

@@ -33,11 +33,13 @@ An action has string fields `group`, `path`, and `status`. A selection has a str
 
 Herdr launch actions use groups `herdr-programs` and `herdr-template`. A stale worker template appears as `remove` and counts toward apply's `planned_writes`. The same applies to verified removals of the previous probe skill, its links, and its directory. Apply combines launcher additions, changes, and removals into one file action. Removing a key from an existing file is an `update`. A launcher-key removal counts as one uninstall removal for the reported file. The file stays in place. Launcher ownership conflicts and worker scope violations appear in the `issues` string array of apply and doctor. With runtime `herdr`, doctor also includes them in `herdr.issues`.
 
+In `apply --dry-run` and `apply --check`, `herdr-template` actions with status `create`, `update`, or `remove` can include `before_command` and `after_command`. Each is the literal single-line command string or null if that side has no template. An update can report the same string on both sides. If a command cannot be read from a template, the report omits that side's field and includes its path and cause in the optional `warnings` string array. These warnings do not affect the exit code.
+
 | Command | Success or diagnostic fields |
 | --- | --- |
 | `show` | `assets` is an array of objects with string `id` and `description`. |
 | `show ASSET` | String `id` and `content`. |
-| `apply`, `apply --check`, `apply --dry-run` | `selection`, `actions`, `issues`, `legacy_manuals`, `overlay` with string `path` and `status`, `summary` with string `mode` and nonnegative integer `planned_writes`, and optional string array `notes`. Issues return 1. In check mode pending file actions also return 1. |
+| `apply`, `apply --check`, `apply --dry-run` | `selection`, `actions`, `issues`, `legacy_manuals`, `overlay` with string `path` and `status`, `summary` with string `mode` and nonnegative integer `planned_writes`, and optional string arrays `notes` and `warnings`. Issues return 1. In check mode pending file actions also return 1. |
 | `uninstall`, `uninstall --dry-run` | `actions`, `issues`, optional string array `warnings` for edited launch assets and launcher entries without a digest that are skipped, and `summary` with string `mode` and nonnegative integer `planned_removals`. Issues return 1. On exit 2 the report also includes the required fields, with empty actions, the error message in issues, and zero planned removals. |
 | `doctor`, `doctor --strict` | `selection`, `actions`, `issues`, `legacy_manuals`, `shadows`, and the diagnostic fields below. Ordinary doctor returns 1 for `needs-attention`. Strict doctor returns 1 for any state other than `converged`. |
 

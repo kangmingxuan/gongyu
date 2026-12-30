@@ -272,14 +272,18 @@ class Display:
                     needs_path_protection(path, value[left:right], width - 4)
                     for path in self.paths for _, left, right in path_tokens(value, path))
             if not self.console or any(needs_flat(block) for block in blocks):
+                line_types = (str,)
+                if self.console:
+                    from rich.text import Text
+                    line_types = (str, Text)
                 self.line(title, "bold")
                 for block in blocks:
                     if isinstance(block, CommandBlock):
                         self.command(block)
-                    elif isinstance(block, DeferredTable):
-                        self.show(block)
-                    else:
+                    elif isinstance(block, line_types):
                         self.line(str(block), getattr(block, "style", "") or "")
+                    else:
+                        self.show(block)
                 if subtitle:
                     self.line(subtitle)
                 return

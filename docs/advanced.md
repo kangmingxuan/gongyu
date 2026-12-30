@@ -55,7 +55,7 @@ Apply preserves read-only templates and reports a conflict if removal is pending
 
 ### Upgrade worker permission defaults
 
-Before applying an upgrade, run `gongyu config show` and check Claude and Antigravity workers with a null `permission_mode`. Read their current commands with `hc templates`. Compare the old and new commands with the owner before running `gongyu apply`. Keep the other arguments from the current generated command when showing the mode change.
+Before applying an upgrade, run `gongyu config show` and check Claude and Antigravity workers with a null `permission_mode`. Use `gongyu apply --dry-run` or `gongyu apply --check` to show their commands before and after the upgrade. Review each command with the owner before running `gongyu apply`.
 
 | Worker with no saved mode | Previous permission argument | New permission argument |
 | --- | --- | --- |

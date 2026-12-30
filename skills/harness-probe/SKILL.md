@@ -36,7 +36,7 @@ Check the following fields before any task input.
 | Claude | Open `/status`. Check API provider, base URL, and login method. If no API provider or base URL row appears, the evidence is the login method only. |
 | Codex | Open `/status` and move to the Configuration tab. Check Model provider. |
 | Copilot | Check the account on the status line and in `/user list`. Check the selected model in the provider groups in `/model`. |
-| Kimi | Check the current row in `/model` and compare it with `/status`. Check that the Permissions row matches the launch flag. Use worker mode only. |
+| Kimi | Check the current row in `/model` and compare it with `/status`. Check that the Permissions row shows the worker approval mode that the owner approved. Flag meanings vary by Kimi version, so rely on the row, not the flag name. Use worker mode only. |
 | agy | Check the header and status line. They show account or API-key mode only. They do not show the endpoint. |
 
 Compare the visible plan or account type with the overlay's Harness Notes. Report a difference to the owner.

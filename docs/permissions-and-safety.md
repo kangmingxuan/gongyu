@@ -64,16 +64,18 @@ Review may consume existing quota. Obtain item 8 approval once before enabling a
 
 ## Lead approval-mode switch
 
-Launch the Tech Lead in a reviewed mode. The owner may switch a running lead to an unreviewed mode for confident, supervised work, then switch back. Only the owner switches. No agent switches its own or another session's mode, including through `hc keys`. Workers never use unreviewed modes.
+Launch the Tech Lead in a reviewed mode. The owner may switch a running lead to an unreviewed mode for confident, supervised work, then switch back. Only the owner switches. No agent switches its own or another session's mode, including through `hc keys`, slash commands, or mode-cycle keys. This rule is procedural. No harness guard blocks `hc keys` or slash-command input. Workers never use unreviewed modes.
 
-| Harness | Mid-session switch to an unreviewed mode | Still enforced after the switch |
-| --- | --- | --- |
-| Claude | Shift+Tab reaches `bypassPermissions` only when the session started with `--allow-dangerously-skip-permissions`. The generated Claude lead launcher includes this flag. The flag adds the mode to the cycle and does not change the starting mode. | `permissions.deny` and `permissions.ask` rules, and prompts for removal of critical paths. Writes to protected paths are allowed. |
-| Copilot | `/allow-all` or `/permissions allow-all`. Return with `/permissions assisted`. Taken from help text, not exercised in a probe. | `--deny-tool` rules. |
-| Codex | `/permissions` offers Full Access. Not verified: persistence after the session and which rules still apply. | Unverified. |
-| Antigravity | No mid-session switch. Unreviewed mode needs a new launch with the bypass flag. | Not applicable. |
+| Harness | Mid-session switch to an unreviewed mode | Still enforced after the switch | Source |
+| --- | --- | --- | --- |
+| Claude | Shift+Tab reaches `bypassPermissions` only when the session started with an enabling flag or setting. The generated Claude lead launcher includes `--allow-dangerously-skip-permissions`. The flag adds the mode to the cycle and does not change the starting mode. | `permissions.deny` and `permissions.ask` rules, `--disallowedTools`, and prompts for recognized `rm` and `rmdir` removals of critical paths. Writes to protected paths, including Claude settings, are allowed unless a rule covers them. | Claude Code 2.1.358 help text and Anthropic permission-mode docs. Not exercised in a probe. |
+| Copilot | `/allow-all` or `/permissions allow-all`. Return with `/permissions assisted` or `/permissions manual`. | `--deny-tool` rules, `--excluded-tools`, organization policy rules, and prompts for commands that ask to run outside the sandbox. Managed `permissions.disableBypassPermissionsMode` blocks allow-all. | Copilot 1.0.129 help text. Not exercised in a probe. |
+| Codex | `/permissions` offers Full Access. Full Access removes the `workspace-write` sandbox that [Sandbox policy](#sandbox-policy) requires. Choose it only after the owner changes that policy. | Unverified, including whether the choice persists after the session. | Codex 0.180.0 interactive menu. |
+| Antigravity | The Shift+Tab cycle has no bypass mode. Other in-session switches are unverified. A new launch with `--dangerously-skip-permissions` gives unreviewed mode. | Unverified. | Antigravity 1.6.6 interactive cycle and help text. |
 
-Switch only when the Step 4 delivery list and the harness deny rules cover the remaining risk. Step 4 still applies under every mode. Anthropic recommends bypass mode only in isolated environments.
+The Claude launch flag has a side effect before any switch. In interactive sessions where bypass is available, Plan mode no longer blocks edits and shell commands. Do not rely on Plan mode in a generated Claude lead. The first launch with bypass available can show a warning dialog. Accepting it records `skipDangerousModePermissionPrompt` in Claude user settings. Only the owner answers this dialog. Declining exits the session.
+
+Switch only when the Step 4 delivery list and the harness deny rules cover the remaining risk. Step 4 still applies under every mode, but it is a procedural rule. Mechanical guards include deny rules, branch protection, and sandboxes. Anthropic recommends bypass mode only in isolated environments.
 
 ## Sandbox policy
 

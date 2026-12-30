@@ -68,7 +68,9 @@ Existing Claude `dontAsk` registrations remain readable and removable. `gongyu c
 
 ### Upgrade the Claude lead launcher
 
-The generated Claude Tech Lead command now includes `--allow-dangerously-skip-permissions`. The Herdr launcher updates after the next `gongyu apply`. The session still starts in the mode from your Claude settings. The flag only lets the owner reach `bypassPermissions` with Shift+Tab. Update hand-written shortcuts to match. See [Lead approval-mode switch](permissions-and-safety.md#lead-approval-mode-switch).
+The generated Claude Tech Lead command now includes `--allow-dangerously-skip-permissions`. The session still starts in the mode from your Claude settings. The flag adds `bypassPermissions` to the Shift+Tab cycle. It also removes Plan mode's blocks in interactive sessions. Step 1 restricts mode switching to the owner. See [Lead approval-mode switch](permissions-and-safety.md#lead-approval-mode-switch).
+
+This release also changes the core Tech Lead policy. Review it with `gongyu show roles/tech-lead.md`. Preview with `gongyu apply --dry-run --update-core` and the installation's home and runtime flags. After owner approval, run the same command without `--dry-run`. Check the Claude launcher's `run` array in `programs.json` and run `gongyu doctor --strict`. A conflicting `programs.json` entry stays unchanged for owner review. Update hand-written shortcuts separately.
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
 

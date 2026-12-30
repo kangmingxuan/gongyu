@@ -109,6 +109,15 @@ class HarnessRegistryTests(unittest.TestCase):
         self.assertIn(f"- {delivery_release}\n", skeleton)
         self.assertIn(f"- {mode_switch}\n", skeleton)
 
+    def test_delivery_list_branch_deletion_parity(self):
+        clause = "without another copy, including unmerged remote branches;"
+        role = assets.read("roles/tech-lead.md").decode()
+        brief = assets.read("skills/dispatch-brief/SKILL.md").decode()
+        self.assertIn(f"(6) delete or overwrite work {clause}", role)
+        self.assertIn(f"deletion or overwrite of work {clause}", brief)
+        self.assertIn("Deleting a task branch, local or remote, in the owner's repository is routine cleanup "
+                      "after you verify that its PR merged.", role)
+
     def test_lead_program_launch_arguments(self):
         programs = json.loads(assets.read("herdr/programs.json.template"))["programs"]
         self.assertEqual(set(programs), {"claude-tech-lead", "antigravity-tech-lead", "copilot-tech-lead",

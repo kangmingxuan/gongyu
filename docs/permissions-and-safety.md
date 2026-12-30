@@ -13,7 +13,7 @@ Gongyu embeds safety in the orchestration lifecycle. The [Tech Lead baseline](..
 
 Harness review filters routine actions. It can approve an action the brief describes even when the action crosses a lifecycle red line. Local fixture probes observed this for Claude and Codex. Step 1, Step 4, launch guards, server-side branch protection, and Tech Lead verification govern those actions.
 
-Command and path rules match literal prefixes and tool patterns. Use additional isolation when the task requires it. Examples include a verified native sandbox, disposable container, WSL2 distribution, or VM.
+Command and path rules match literal prefixes and tool patterns. They do not cover every wrapper, script, credential location, or nested-agent mechanism. Prefix rules cannot reliably distinguish branch pushes from tag pushes, force pushes, or remote deletes. Use additional isolation when the task requires it. Examples include a verified native sandbox, disposable container, WSL2 distribution, or VM.
 
 Run `gongyu config show` to see which worker guards the starter templates supply at launch. Run `gongyu doctor --runtime herdr --strict` after editing templates. Doctor recognizes guards only in the starter form. For Claude, keep the `--disallowedTools` sequence together in starter order. Existing five-command starter guards remain accepted. For Copilot, put the exact `--excluded-tools=...` argument before `--model` and keep each `--deny-tool=...` argument separate.
 
@@ -64,7 +64,7 @@ Review may consume existing quota. Obtain item 8 approval once before enabling a
 
 ## Sandbox policy
 
-On macOS and Linux, keep verified harness sandboxing enabled where available. On Windows, default to sandboxing off except where review depends on it. Keep Codex on `workspace-write` and keep Antigravity auto on its sandbox. Route away from either harness if its required sandbox fails on the host. Do not replace sandboxing with full access or a bypass flag. Verify the sandbox and fallback behavior on the target host.
+On macOS and Linux, keep verified harness sandboxing enabled where available. On Windows, default to sandboxing off except where review depends on it. Keep Codex on `workspace-write` and keep Antigravity auto on its sandbox. Route away from either harness if its required sandbox fails on the host. Do not replace sandboxing with full access or a bypass flag. Containment support can vary on native Windows and across CLI versions. Verify the sandbox and fallback behavior on the target host. The lifecycle's guarantees are independent of the sandbox.
 
 Herdr helpers run with the Herdr core's access outside the worker sandbox and reviewer. Keep helpers within the brief's scope. Do not use them to retry a denied action. The Tech Lead reads the worker transcript as well as checking surviving helpers.
 
@@ -95,7 +95,7 @@ Doctor prints the installation's effective `--home` in the grant command because
 
 ## Pre-Launch Effective Permission Gate
 
-Verify the effective launch before dispatch and after resume. Inspect the executable, route, working directory, and full command. Check exported harness homes and the user, project, local, managed, and command-line settings layers. Confirm the reviewer and active sandbox against the table above. Leads inherit the harness permission settings except where a launch flag supplies an override.
+Verify the effective launch before dispatch and after resume. Inspect the executable, route, working directory, and full command. Verify any shell wrapper's behavior. Check exported harness homes and the user, project, local, managed, and command-line settings layers. Confirm the reviewer and active sandbox using [Reviewed approval modes](#reviewed-approval-modes) and [Sandbox policy](#sandbox-policy). Leads inherit the harness permission settings except where a launch flag supplies an override.
 
 - **Antigravity (`agy`):** Check `agentMode`, `toolPermission`, terminal sandbox settings, `allowNonWorkspaceAccess`, and `permissions.allow` and `permissions.deny` in `~/.gemini/antigravity-cli/settings.json`. Verify which mode a launch without `--mode` inherits.
 - **Claude (`claude`):** Check `sandbox`, unsandboxed fallback, `permissions.defaultMode`, `permissions.allow`, `permissions.ask`, and `permissions.deny`. Generated workers pass `--permission-mode auto` by default.

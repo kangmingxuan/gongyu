@@ -89,7 +89,7 @@ A **worker** contains strings `harness`, `model`, and `effort`, and a string or 
 | `ledger remove-agent` | `agent` and string `actor`, `reason`, and `archive`. The archive is the verified pre-delete snapshot. |
 | `ledger remove-agent --dry-run` | Boolean `dry_run` is true. `agent`, arrays `bindings`, `events`, and `worker_notes`, and object `details` identify the records selected for removal. `details` contains arrays `assignments`, `assessments`, `transitions`, `decisions`, and `decision_evidence`. Strings `archive_directory` and `matrix` are planned paths. The preview does not create an archive or modify the ledger. |
 | `ledger agent` | Array `cards` in ascending effort order. See [Agent cards](#agent-cards). |
-| `config show` | Array `harnesses` of settings, array `leads` in registry order, and array `workers`. |
+| `config show` | Array `harnesses` of settings, array `leads` in registry order, and array `workers`. Includes a `warnings` string array only when legacy Claude `dontAsk` workers remain registered. |
 | `config lead add` / `config lead remove` | Array `leads` after the change. Both require `--actor owner`. Adding an unselected or worker-only harness or removing an absent registration returns `invalid_state`. |
 | `config worker add` / `config worker remove` | Array `workers` after the change. Adding a worker without an installation receipt that selects its harness returns `invalid_state`. Duplicate additions, template filename collisions, and unknown removals also return `invalid_state`. |
 | `config route` / `config capabilities` | Object `settings` for the updated harness. A route change adds a `warnings` string array with a reminder to probe again. |

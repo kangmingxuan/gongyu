@@ -1,5 +1,5 @@
 ---
 name: <active-name>
-description: Claude Code worker running <claude-model> (<claude-effort>, <claude-permission-mode> mode).
+description: Claude Code worker running <claude-model> (<claude-effort>, <claude-mode-desc>).
 command: <worker-command>
 ---

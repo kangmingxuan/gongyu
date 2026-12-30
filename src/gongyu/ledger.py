@@ -1159,7 +1159,8 @@ def workers(db, *, ownership=None):
             if not all(isinstance(value, str) for value in (harness, model, effort)) or harness not in HARNESSES:
                 raise ValueError("invalid launch identity")
             validate_identity(model=model, effort=effort)
-            validate_worker_mode(harness, mode)
+            if (harness, mode) != ("claude", "dontAsk"):
+                validate_worker_mode(harness, mode)
         except ValueError as exc:
             raise LedgerError("invalid_ledger", "Invalid worker row in ledger.db. Restore or repair the worker list.") from exc
     return rows
@@ -1200,7 +1201,13 @@ def config_show(db):
         routes = configured_routes(db)
         for row in db.execute("SELECT * FROM harness_capabilities ORDER BY capability"):
             capabilities.setdefault(row["harness"], []).append(row["capability"])
-    return {"leads": leads(db), "workers": workers(db),
+    registered = workers(db)
+    warnings = [
+        f"Claude worker {row['model']} ({row['effort']}) uses legacy dontAsk. "
+        "Remove and re-register the worker before dispatch."
+        for row in registered if (row["harness"], row["permission_mode"]) == ("claude", "dontAsk")
+    ]
+    return {"leads": leads(db), "workers": registered, **({"warnings": warnings} if warnings else {}),
             "harnesses": [
                 {"harness": key, "default_route": routes.get(key, "default"),
                  "capabilities": capabilities.get(key, []), "can_lead": descriptor.lead is not None,

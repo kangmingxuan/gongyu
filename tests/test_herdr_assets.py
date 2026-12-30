@@ -46,8 +46,8 @@ class HerdrAssetTests(HostCase):
         claude = harnesses.REGISTRY["claude"].worker_guard_argv
         workers = {
             "claude": (["--model", "vendor/example:preview build"], ["--effort", "high"],
-                       ["--permission-mode", "manual", *claude]),
-            "agy": (["--model", "vendor/example:preview build"], ["--effort", "high"], []),
+                       ["--permission-mode", "auto", *claude]),
+            "agy": (["--model", "vendor/example:preview build"], ["--effort", "high"], ["--mode", "auto"]),
             "codex": (["--no-daemon", "-m", "vendor/example:preview build"],
                       ["-c", "model_reasoning_effort=high"], []),
             "copilot": ([exclusion, "--model", "vendor/example:preview build"], ["--reasoning-effort", "high"],
@@ -118,7 +118,9 @@ class HerdrAssetTests(HostCase):
         for value in ("-bad", "bad;model"):
             self.worker("add", model=value, code=2)
         self.worker("add", harness="unsupported", code=2)
-        self.worker("add", "codex", "example", "default", "--permission-mode", "auto", code=2)
+        for harness in ("codex", "kimi"):
+            error = self.worker("add", harness, "example", "default", "--permission-mode", "auto", code=2)
+            self.assertIn(f"--permission-mode is unavailable for {harness}", error["error"]["message"])
 
         fixtures = ROOT / "tests/fixtures"
         claude = (fixtures / "claude-2.1.358-permission-mode.txt").read_text(encoding="utf-8")
@@ -127,13 +129,14 @@ class HerdrAssetTests(HostCase):
                                        ("agy", agy.partition("(")[2].split(")")[0].split(", "), "--mode")):
             for mode in choices:
                 with self.subTest(harness=harness, mode=mode):
-                    allowed = mode not in ("bypassPermissions", "plan")
+                    allowed = mode not in ("bypassPermissions", "dontAsk", "plan")
                     self.worker("add", harness, mode, "default", "--permission-mode", mode, code=0 if allowed else 2)
                     if allowed:
                         args = harnesses.worker_argv(harness, mode, "default", mode)
                         self.assertEqual(args[args.index(flag) + 1], mode)
+        self.worker("add", "agy", "inherited", "default", "--permission-mode", "inherit")
         self.assertEqual({w["permission_mode"] for w in self.call("config", "show")["workers"]},
-                         {"acceptEdits", "accept-edits", "auto", "manual", "dontAsk"})
+                         {"acceptEdits", "accept-edits", "auto", "manual", "inherit"})
 
     def test_programs_create_update_and_preserve_other_keys(self):
         self.call("apply", "--runtime", "herdr", *self.flags)
@@ -439,8 +442,15 @@ class HerdrAssetTests(HostCase):
     def test_template_refresh_stale_deletion_and_uninstall(self):
         self.call("apply", "--runtime", "herdr", *self.flags)
         self.set_lead()
-        self.worker("add", "claude", "vendor/example:preview build", "default", "--permission-mode", "dontAsk")
+        model = "vendor/example:preview build"
+        self.worker("add", "claude", model, "default", "--permission-mode", "dontAsk", code=2)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO workers VALUES (?, ?, ?, ?)", ("claude", model, "default", "dontAsk"))
         self.worker("add", "copilot", "example", "high")
+        report = self.call("config", "show")
+        self.assertIn(dict(harness="claude", model=model, effort="default", permission_mode="dontAsk"),
+                      report["workers"])
+        self.assertIn("uses legacy dontAsk", report["warnings"][0])
         self.call("apply", *self.flags)
         directory = self.core / "templates"
         claude = directory / "claude-vendor-example-preview build-default.md"
@@ -473,6 +483,8 @@ class HerdrAssetTests(HostCase):
         self.assertTrue(custom.exists())
         self.assertEqual(json.loads(self.programs.read_bytes()), {"programs": {"custom": {"run": ["owner-program"]}}})
         self.assertEqual(len(self.call("config", "show")["workers"]), 1)
+        self.assertEqual(self.worker("remove", "claude", model, "default")["workers"], [])
+        self.assertNotIn("warnings", self.call("config", "show"))
 
     def test_unowned_collision_and_runtime_none(self):
         self.call("apply", "--runtime", "none", *self.flags)
@@ -1049,15 +1061,27 @@ class HerdrAssetTests(HostCase):
             ])
             self.assertEqual(len([issue for issue in result["issues"] if str(self.database) in issue]), 1)
 
-    def test_installed_agy_argv_includes_explicit_modes_and_omits_default(self):
+    def test_installed_worker_mode_descriptions_match_argv(self):
         self.install()
-        for mode in ("accept-edits", "auto", None):
+        cases = (
+            ("claude", None, "--permission-mode", "auto", "auto mode"),
+            ("claude", "manual", "--permission-mode", "manual", "manual mode"),
+            ("agy", None, "--mode", "auto", "auto mode"),
+            ("agy", "accept-edits", "--mode", "accept-edits", "accept-edits mode"),
+            ("agy", "inherit", "--mode", None, "inherits user settings"),
+        )
+        for harness, mode, _, _, _ in cases:
             opts = ("--permission-mode", mode) if mode else ()
-            self.worker("add", "agy", mode or "example", "default", *opts)
+            self.worker("add", harness, mode or "example", "default", *opts)
         self.call("apply", *self.flags)
-        for mode in ("accept-edits", "auto", None):
-            model = mode or "example"
-            data = (self.core / "templates" / f"agy-{model}-default.md").read_text(encoding="utf-8")
-            raw = herdr.parse_herdr_template_frontmatter(data)["command"]
-            argv = shlex.split(herdr.decode_herdr_scalar(raw))
-            self.assertEqual(argv, ["agy", "--model", model] + (["--mode", mode] if mode else []))
+        for harness, mode, flag, effective_mode, description in cases:
+            name = herdr.template_name(harness, mode or "example", "default")
+            with self.subTest(name=name):
+                data = (self.core / "templates" / name).read_text(encoding="utf-8")
+                fields = herdr.parse_herdr_template_frontmatter(data)
+                argv = shlex.split(herdr.decode_herdr_scalar(fields["command"]))
+                if effective_mode is None:
+                    self.assertNotIn(flag, argv)
+                else:
+                    self.assertEqual(argv[argv.index(flag) + 1], effective_mode)
+                self.assertIn(description, herdr.decode_herdr_scalar(fields["description"]))

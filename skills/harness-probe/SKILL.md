@@ -36,7 +36,7 @@ Check the following fields before any task input.
 | Claude | Open `/status`. Check API provider, base URL, and login method. If no API provider or base URL row appears, the evidence is the login method only. |
 | Codex | Open `/status` and move to the Configuration tab. Check Model provider. |
 | Copilot | Check the account on the status line and in `/user list`. Check the selected model in the provider groups in `/model`. |
-| Kimi | Check the current row in `/model` and compare it with `/status`. Check that the Permissions row shows the worker approval mode that the owner approved. Flag meanings vary by Kimi version, so rely on the row, not the flag name. Use worker mode only. |
+| Kimi | Check the current row in `/model` and compare it with `/status`. Verify Ask When Needed in the Permissions row for the reviewed route. Use the row as evidence because flag meanings vary by version. Also verify that model review is on using a non-secret UI readback such as `/lab` or owner confirmation. Treat unknown review status as guard-only and route accordingly. Use worker mode only. |
 | agy | Check the header and status line. They show account or API-key mode only. They do not show the endpoint. |
 
 Compare the visible plan or account type with the overlay's Harness Notes. Report a difference to the owner.
@@ -47,7 +47,9 @@ Pass only if the evidence identifies the expected channel at the required depth.
 
 - In lead mode, send the role-load check.
 - In worker mode, send a short first brief. Include the template's worker restrictions, the scope, the trust level, one fresh result path, the verification steps, and the literal parent callback.
-- If the harness asks for approval, inspect the exact pending action with `hc read T`. Approve it once only if it is in scope, the Tech Lead may perform it, and local delegation rules permit the approval. Otherwise pause for the owner. Never choose an option that saves the approval. For capability probes, follow the confirmation rules below.
+- If the harness asks for approval, inspect the exact pending action with `hc read T`. Apply the baseline prompt rules. For the optional escalation check, decline as described below. For capability probes, follow the confirmation rules below.
+
+For an optional worker escalation check, have the Tech Lead authorize one harmless action in the brief that crosses the sandbox or review boundary on a disposable fixture. Record the launch shape and observed outcome as direct run, deny-to-agent, prompt, or unknown. If a prompt appears, decline it once. Use decline with feedback if available. Check the turn state with `hc read T` and verify the result and literal callback. If the decline ended the turn, follow the baseline recovery rule. Verify the fixture state before recording what ran. Use the evidence only for the tested launch shape.
 
 Mark the drill `pass` only if those checks pass.
 

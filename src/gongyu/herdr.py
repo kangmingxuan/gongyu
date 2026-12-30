@@ -355,8 +355,10 @@ def render_template(harness, model, effort, permission_mode=None):
     header, body = source.removeprefix("---\n").split("\n---\n", 1)
     fields = parse_herdr_template_frontmatter(source)
     description = fields["description"]
-    for key, value in (("model", model), ("effort", effort), ("permission-mode", permission_mode or "manual"),
-                       ("mode-desc", f"{permission_mode} mode" if permission_mode else "default mode")):
+    if permission_mode is None:
+        permission_mode = harnesses.DEFAULT_WORKER_PERMISSION_MODES.get(harness)
+    mode_desc = "inherits user settings" if permission_mode == "inherit" else f"{permission_mode} mode"
+    for key, value in (("model", model), ("effort", effort), ("mode-desc", mode_desc)):
         description = description.replace(f"<{harness}-{key}>", value)
     if harness == "kimi":
         description += f" Expected effort: {effort}. Verify the displayed effort before scoring."

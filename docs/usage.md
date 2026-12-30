@@ -9,7 +9,7 @@
 5. Verify that the launch terminal uses the intended harness home. Doctor adds a `CODEX_HOME` or `COPILOT_HOME` assignment only when the selected home differs from the one that doctor's own environment resolves.
 6. Have the owner choose a registered Tech Lead. Run the command for that harness in `launch_commands` (one `Launch:` line per lead). There is no default. On Windows, run printed commands in PowerShell, not `cmd.exe`; see [docs/advanced.md](advanced.md#cli-output-modes-and-redirection) for placeholders and escaped paths.
 
-Run `gongyu config show` to list registered Tech Leads. Launch arguments depend on the chosen harness, model, and effort. Doctor omits the effort flag when the configured effort is `default`.
+Run `gongyu config show` to list registered Tech Leads. Launch arguments depend on the chosen harness, model, and effort. Doctor omits the effort flag when the configured effort is `default`. Leads inherit harness permission settings except where a launch flag supplies an override.
 
 New ledger and config identities use the same identifier rules. Models and routes allow word characters (`\w`), `.`, `/`, `:`, `@`, `+`, and `-`, with single spaces between words. Effort allows ASCII letters, digits, underscores, dots, and hyphens. Each value must start with a character other than a hyphen. Gongyu trims and lowercases routes and efforts. Model IDs preserve case and must have no outer whitespace. Malformed new values return `invalid_usage`.
 
@@ -22,7 +22,7 @@ Kimi is worker-only. For Kimi, `--effort` records the expected `[thinking] effor
 
 Use `gongyu config lead add --harness <harness> --model "<model>" --effort <effort> --actor owner` to register or replace one lead. Omit `--route` or supply the configured route. Use `gongyu config lead remove --harness <harness> --actor owner` to unregister a lead without deleting the agent. Confirm the list with `gongyu config show`.
 
-Under `--runtime herdr`, apply writes Tech Lead launchers and worker templates. Run `gongyu config worker add` or `gongyu config worker remove` with `--harness`, `--model`, and `--effort` to update the worker list. Read it back with `gongyu config show`. Run `gongyu apply` after changes to the lead or worker list, then verify with `gongyu doctor --strict`. [Herdr launch assets](advanced.md#1-herdr-gui-integration-herdr-app--hc)
+Under `--runtime herdr`, apply writes Tech Lead launchers and worker templates. Run `gongyu config worker add` or `gongyu config worker remove` with `--harness`, `--model`, and `--effort` to update the worker list. Read it back with `gongyu config show`. Review [worker mode changes on upgrade](advanced.md#upgrade-worker-permission-defaults) before applying. Run `gongyu apply` after changes to the lead or worker list, then verify with `gongyu doctor --strict`. [Herdr launch assets](advanced.md#1-herdr-gui-integration-herdr-app--hc)
 
 For terminal commands, waits, recovery, or window layout, the Tech Lead consults `hc --skill` or `herdr-app --skill` on demand. Gongyu's [safety rules](permissions-and-safety.md) still apply. No global Herdr skill installation is required.
 

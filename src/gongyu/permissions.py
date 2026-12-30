@@ -16,7 +16,6 @@ from .guidance import quote
 
 
 DENIES = ("hc exec", "hc send --force")
-REVIEWER_BASELINE = 'approvals_reviewer = "user"'
 CODEX_PROBES = (("hc", "exec", "x"), ("hc", "send", "--force", "x", "y"))
 USAGE_ERROR = re.compile(
     r"""^error: (?:unrecognized subcommand ['"](?:execpolicy|check)['"]|unexpected argument ['"]--rules['"])""",
@@ -57,8 +56,8 @@ def parse_settings(text):
     return value
 
 
-def permission_settings(text):
-    settings = parse_settings(text).get("permissions", {})
+def permission_settings(settings):
+    settings = settings.get("permissions", {})
     if not isinstance(settings, dict):
         raise ValueError("expected an object for permissions")
     denies = settings.get("deny", [])
@@ -67,17 +66,17 @@ def permission_settings(text):
     return settings, set(denies)
 
 
-def mode(settings, key, automated):
+def mode(settings, key, unreviewed):
     if key not in settings:
         return None
     value = settings[key]
     if not isinstance(value, str):
         raise ValueError("expected a string for the permission setting")
-    return value if value in automated else None
+    return value if value in unreviewed else None
 
 
 def claude(text):
-    settings, denies = permission_settings(text)
+    settings, denies = permission_settings(parse_settings(text))
     check = Check()
     for command in DENIES:
         if f"Bash({command} *)" in denies or f"Bash({command}:*)" in denies:
@@ -86,20 +85,28 @@ def claude(text):
             check.warnings.append(f"Claude Bash({command}) matches only the bare command. "
                                   f"After owner approval, use Bash({command} *) to cover arguments.")
         check.missing += (command,)
-    if value := mode(settings, "defaultMode", ("auto", "bypassPermissions")):
+    if value := mode(settings, "defaultMode", ("bypassPermissions",)):
         check.automated["permissions.defaultMode"] = value
     return check
 
 
 def agy(text):
-    _, denies = permission_settings(text)
-    return Check(missing=tuple(command for command in DENIES if f"command({command})" not in denies))
+    settings = parse_settings(text)
+    _, denies = permission_settings(settings)
+    check = Check(missing=tuple(command for command in DENIES if f"command({command})" not in denies))
+    if value := mode(settings, "toolPermission", ("always-proceed",)):
+        check.automated["toolPermission"] = value
+    return check
 
 
 def copilot(text):
     settings = parse_settings(text)
-    value = mode(settings, "defaultPermissionMode", ("allow-all", "autopilot", "assisted"))
-    return Check(automated={"defaultPermissionMode": value} if value else {})
+    check = Check()
+    if value := mode(settings, "defaultPermissionMode", ("allow-all",)):
+        check.automated["defaultPermissionMode"] = value
+    if value := mode(settings, "defaultMode", ("autopilot",)):
+        check.automated["defaultMode"] = value
+    return check
 
 
 def codex_config(text):
@@ -111,7 +118,7 @@ def codex_config(text):
     for key, values in (
         ("approval_policy", ("never",)),
         ("sandbox_mode", ("danger-full-access",)),
-        ("approvals_reviewer", ("auto_review", "guardian_subagent")),
+        ("approvals_reviewer", ()),
     ):
         if value := mode(settings, key, values):
             automated[key] = value
@@ -295,6 +302,7 @@ def inspect(homes, scope, grants):
     issues, warnings, not_inspected = [], [], {}
 
     def check_file(harness, path, inspect_file, snippet):
+        reference = {} if snippet is None else {"snippet": snippet}
         def issue(code, message, *, issue_path=path, **extra):
             issues.append(dict(harness=harness, path=str(issue_path), code=code, message=f"{harness} permissions at {issue_path}: "
                                + message, **extra))
@@ -302,7 +310,7 @@ def inspect(homes, scope, grants):
         try:
             check = inspect_file(path)
         except FileNotFoundError:
-            issue("missing_file", "Required file is missing.", snippet=snippet)
+            issue("missing_file", "Required file is missing.", **reference)
             return
         except RuleCheckError as exc:
             details = {}
@@ -314,7 +322,7 @@ def inspect(homes, scope, grants):
             return
         except (OSError, ValueError, RuntimeError):
             # Some parser exceptions include source text. Keep user configuration out of the report.
-            issue("unreadable_file", "Could not read the supported permission settings or rules.", snippet=snippet)
+            issue("unreadable_file", "Could not read the supported permission settings or rules.", **reference)
             return
         if check.missing:
             message = "Missing universal denies for " + " and ".join(check.missing) + "."
@@ -333,10 +341,17 @@ def inspect(homes, scope, grants):
                 issue("unacknowledged_mode", f"{key}={value} requires an active owner grant.",
                       target=target, command=command)
 
-    def check_settings(harness, path, parse, snippet):
+    def check_settings(harness, path, parse, snippet=None, *, optional=False):
         def read_settings(file):
-            target, _ = permission_file(file)
-            return parse(target.read_text(encoding="utf-8-sig"))
+            if optional and paths.entry(file) is None:
+                return Check()
+            try:
+                target, _ = permission_file(file)
+                return parse(target.read_text(encoding="utf-8-sig"))
+            except FileNotFoundError as exc:
+                if not optional:
+                    raise
+                raise ValueError("Existing settings file could not be read") from exc
 
         check_file(harness, path, read_settings, snippet)
 
@@ -348,11 +363,10 @@ def inspect(homes, scope, grants):
             check_file(harness, rules,
                        lambda path: codex_rules(path, harnesses.resolve_executable("codex"), scope.clis["codex"]),
                        deny_snippet(harness, DENIES))
-            check_settings(harness, homes.codex / "config.toml", codex_config, REVIEWER_BASELINE + "\n")
+            check_settings(harness, homes.codex / "config.toml", codex_config, optional=True)
         elif harness == "agy":
             check_settings(harness, homes.home / ".gemini/antigravity-cli/settings.json",
                            agy, deny_snippet(harness, DENIES))
-            not_inspected[harness] = "Automated approval mode not inspected."
         elif harness == "copilot":
             check_settings(harness, homes.copilot / "settings.json", copilot, "{}\n")
         elif harness == "kimi":

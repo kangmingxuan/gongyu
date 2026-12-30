@@ -196,7 +196,7 @@ class MultiLeadTests(HostCase):
         self.call("config", "route", "--harness", "codex", "--route", "default")
         self.call("ledger", "assign", *self.selector, "--role", "implementation", "--task-id", "default-route",
                   "--effort", "high", "--trust-level", "trusted")
-        decision = self.call("ledger", "decide", "--action", "cooldown", "--reason", "fixture",
+        decision = self.call("ledger", "decide", "--action", "cooldown", "--actor", "tech-lead", "--reason", "fixture",
                              "--scope", "pool", "--route", "edge", "--expires-in", "1h")
         for harness in ("codex", "agy"):
             card, = self.call("ledger", "agent", "--harness", harness, "--model", "example", "--route", "edge")["cards"]
@@ -207,7 +207,7 @@ class MultiLeadTests(HostCase):
         self.assertFalse(card["is_lead"])
         self.assertTrue(card["worker"]["shared_across_routes"])
         self.assertEqual(card["decisions"], [])
-        self.call("ledger", "decide", "--action", "revoke", "--decision-id", decision["decision_id"],
+        self.call("ledger", "decide", "--action", "revoke", "--actor", "tech-lead", "--decision-id", decision["decision_id"],
                   "--reason", "resolved")
         card, = self.call("ledger", "agent", *self.selector, "--route", "edge")["cards"]
         self.assertEqual(card["decisions"], [])
@@ -227,8 +227,9 @@ class MultiLeadTests(HostCase):
             self.call("ledger", "assign", *self.selector, "--role", "implementation", "--trust-level", "trusted",
                       "--effort", "high", "--task-id", str(i), "--attempt-id", f"attempt-{i}-example")
             if i < 6:
-                score = self.call("ledger", "assess", "--attempt-id", f"attempt-{i}", "--outcome", "pass")
-        self.call("ledger", "assess", "--attempt-id", "attempt-5", "--outcome", "inconclusive",
+                score = self.call("ledger", "assess", "--attempt-id", f"attempt-{i}", "--outcome", "pass",
+                                  "--scope-clean", "true")
+        self.call("ledger", "assess", "--attempt-id", "attempt-5", "--outcome", "inconclusive", "--scope-clean", "true",
                   "--supersedes", score["assessment_id"])
         self.call("ledger", "assign", *self.selector, "--role", "code-review", "--trust-level", "trusted",
                   "--effort", "default", "--task-id", "other")
@@ -238,7 +239,7 @@ class MultiLeadTests(HostCase):
         for flags in (("--attempt-id", "attempt-0"), ("--scope", "agent", *self.selector, "--effort", "high", "--route", "default"),
                       ("--scope", "pool", "--route", "default", "--harness", "codex"),
                       ("--scope", "pool", "--route", "default", "--harness", "agy")):
-            self.call(*decision, "--action", "cooldown", *flags)
+            self.call(*decision, "--action", "cooldown", "--actor", "tech-lead", *flags)
         cards = self.call("ledger", "agent", *self.selector)["cards"]
         self.assertEqual([c["identity"]["effort"] for c in cards], ["default", "high"])
         self.assertFalse(cards[0]["is_lead"])

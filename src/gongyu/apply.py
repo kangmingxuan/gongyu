@@ -365,7 +365,8 @@ def plan_ledger(plan, *, ownership, launch_state):
                 if plan.scope.runtime == "herdr":
                     leads = ledger.leads(db)
                 if matrix_checked and not preserve:
-                    snapshot = ledger.render(ledger.matrix_rows(db, ledger.timestamp(ledger.now())))
+                    rows = ledger.matrix_rows(db, ledger.timestamp(ledger.now()))
+                    snapshot = ledger.render(*ledger.select_current_routes(db, rows))
             plan.existing_ledger = existing
         else:
             ledger.workers(None, ownership=ownership)

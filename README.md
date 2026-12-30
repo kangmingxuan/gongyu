@@ -101,7 +101,7 @@ flowchart LR
     W -->|"Result file + hc send callback"| TL
     R -->|"Result file + hc send callback"| TL
     TL --> V["Read back results<br/>and verify scope"]
-    V --> A["gongyu ledger assess"]
+    V --> A["gongyu ledger assess<br/>with --scope-clean"]
     TL -->|"Before a gated action"| G["Owner approval of the delivery<br/>and its binding"]
 ```
 
@@ -143,7 +143,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | --- | --- |
 | `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints one `Launch:` line per lead (`launch_commands` in JSON) (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, Windows NTFS directory junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr`, `--runtime none`). |
-| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and Routing Matrix (`assign`, `assess`, `decide`, `matrix`, `open`). The Markdown snapshot is capped at 6,000 UTF-8 bytes. Read history with `log`. Use `gongyu ledger <subcommand> --json` for JSON. |
+| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and Routing Matrix (`assign`, `assess`, `decide`, `matrix`, `open`). The Markdown snapshot is capped at 6,000 UTF-8 bytes. Use `matrix --all-routes` to include historical routes and `log` to read events. Use `gongyu ledger <subcommand> --json` for JSON. |
 | `gongyu ledger agent` | Shows read-only agent cards by attempt ID or by harness and model. |
 | `gongyu config route` | Records one channel per harness per machine. The owner configures the channel in the harness. Gongyu cannot use two channels for one harness at once. See [routes](docs/usage.md#harness-routes). |
 | `gongyu config lead add` / `remove` | Registers, replaces, or removes a Tech Lead for one harness. Requires `--actor owner`. List registrations with `gongyu config show`. |

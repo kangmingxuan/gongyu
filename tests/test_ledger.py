@@ -30,7 +30,8 @@ class LedgerTests(HostCase):
                          *effort, *args)["assignment"]
 
     def assess(self, attempt, outcome, *args, code=0):
-        return self.call("ledger", "assess", "--attempt-id", attempt, "--outcome", outcome, *args, code=code)
+        scope = () if "--scope-clean" in args else ("--scope-clean", "true")
+        return self.call("ledger", "assess", "--attempt-id", attempt, "--outcome", outcome, *scope, *args, code=code)
 
     def score(self, task, outcome="pass", version="v1"):
         attempt = self.assign(task, "--harness-version", version)
@@ -38,10 +39,96 @@ class LedgerTests(HostCase):
 
     def decide(self, action, *args, code=0):
         key = () if action == "cooldown" and "--attempt-id" in args else self.key
-        return self.call("ledger", "decide", *key, "--action", action, "--reason", "local review", *args, code=code)
+        actor = () if "--actor" in args else ("--actor", "tech-lead")
+        return self.call("ledger", "decide", *key, "--action", action, "--reason", "local review", *actor, *args, code=code)
 
-    def rows(self):
-        return self.call("ledger", "matrix")["rows"]
+    def rows(self, *args):
+        return self.call("ledger", "matrix", *args)["rows"]
+
+    def test_decision_requires_explicit_actor(self):
+        attempt = self.assign("work")["attempt_id"]
+        report = self.call("ledger", "decide", "--action", "retire", "--attempt-id", attempt,
+                           "--reason", "review", code=2)
+        self.assertEqual(report["error"]["code"], "invalid_usage")
+        self.assertIn("--actor", report["error"]["message"])
+        self.assertEqual(self.call("ledger", "log")["decisions"], [])
+
+    def test_new_assessment_requires_scope_clean(self):
+        self.call("ledger", "assess", "--attempt-id", "absent", "--outcome", "pass", code=2)
+        self.assertFalse(self.path.exists())
+        attempt = self.assign("work")["attempt_id"]
+        command = ("ledger", "assess", "--attempt-id", attempt, "--outcome", "pass")
+        report = self.call(*command, code=2)
+        self.assertEqual(report["error"]["code"], "invalid_usage")
+        self.assertIn("--scope-clean", report["error"]["message"])
+        self.assertEqual(self.call("ledger", "log")["assessments"], [])
+        self.assertFalse(self.matrix.exists())
+        self.call(*command, "--scope-clean", "false")
+        self.call(*command, code=2)
+        self.assertEqual(len(self.call("ledger", "log")["assessments"]), 1)
+
+    def test_legacy_assessment_with_unknown_scope_replays_without_flag(self):
+        attempt = self.assign("work")["attempt_id"]
+        command = ("ledger", "assess", "--attempt-id", attempt, "--outcome", "pass")
+        record = ledger.record
+
+        def legacy_record(db, kind, binding_id, at, **payload):
+            if kind == "assessment":
+                payload["scope_clean"] = None
+            return record(db, kind, binding_id, at, **payload)
+
+        with patch.object(ledger, "record", side_effect=legacy_record):
+            receipt = self.call(*command, "--scope-clean", "true")
+        self.assertEqual(self.call(*command), receipt)
+        self.call(*command, "--rework", "1", code=2)
+        assessment, = self.call("ledger", "log")["assessments"]
+        self.assertIsNone(assessment["scope_clean"])
+
+    def test_matrix_current_routes_and_snapshot(self):
+        old = self.assign("old", "--model", "old-model")["attempt_id"]
+        self.assertEqual(self.rows()[0]["route"], "default")
+        self.call("config", "route", "--harness", "codex", "--route", "gateway")
+        self.call("config", "capabilities", "--harness", "codex", "--set", "browser")
+        current = self.call("ledger", "matrix", "--capability", "browser")
+        self.assertEqual((current["routes"], current["rows"]), ("current", []))
+
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["ledger", "matrix", "--home", str(self.home), "--color", "always"]), 0)
+        self.assertIn("1 row hidden on other routes. Use --all-routes.", out.getvalue().splitlines())
+
+        self.assign("new", "--model", "new-model")
+        self.assign("other", "--role", "implementation", "--harness", "claude")
+        self.assertEqual({row["model"] for row in self.rows()}, {"example", "new-model"})
+        current = self.call("ledger", "matrix", "--role", "code-review")
+        self.assertEqual([row["model"] for row in current["rows"]], ["new-model"])
+        all_routes = self.call("ledger", "matrix", "--all-routes", "--role", "code-review", "--refresh")
+        self.assertEqual(all_routes["routes"], "all")
+        self.assertEqual({row["model"] for row in all_routes["rows"]}, {"old-model", "new-model"})
+        snapshot = self.matrix.read_bytes()
+        self.assertNotIn(b"old-model", snapshot)
+        self.assertIn(b"new-model", snapshot)
+        self.assertIn(b"implementation", snapshot)
+        self.call("ledger", "assess", "--attempt-id", old, "--outcome", "pass", "--scope-clean", "true")
+        self.assertEqual(self.matrix.read_bytes(), snapshot)
+        self.matrix.unlink()
+        self.call("apply")
+        self.assertEqual(self.matrix.read_bytes(), snapshot)
+
+    def test_all_routes_rejects_capability_before_refresh(self):
+        report = self.call("ledger", "matrix", "--all-routes", "--capability", "browser", "--refresh", code=2)
+        self.assertEqual(report["error"]["code"], "invalid_usage")
+        self.assertIn("--all-routes", report["error"]["message"])
+        self.assertIn("--capability", report["error"]["message"])
+        self.assertFalse(self.local.exists())
+
+    def test_snapshot_with_only_hidden_rows_blocks_database_creation(self):
+        self.assign("old")
+        self.call("config", "route", "--harness", "codex", "--route", "gateway")
+        self.call("ledger", "matrix", "--refresh")
+        self.path.unlink()
+        report = self.call("ledger", "matrix", "--refresh", code=1)
+        self.assertIn("routing history may be lost", report["error"]["message"])
+        self.assertFalse(self.path.exists())
 
     def test_only_new_identities_require_current_route(self):
         self.call("apply")
@@ -63,7 +150,7 @@ class LedgerTests(HostCase):
                 self.assertIn("gongyu config route", error["message"])
         self.assertEqual(self.assign("first", "--attempt-id", "original", *old), first)
         self.version_probe.assert_not_called()
-        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(len(self.rows("--all-routes")), 1)
         self.assertEqual(self.call("config", "show")["leads"], [])
         score = self.assess("original", "pass")
         self.assess("original", "inconclusive", "--supersedes", score["assessment_id"])
@@ -73,17 +160,17 @@ class LedgerTests(HostCase):
         self.assign("original")
         self.call("config", "route", "--harness", "codex", "--route", "gateway")
         self.assign("current")
-        decide = ("ledger", "decide", "--reason", "review", "--action")
+        decide = ("ledger", "decide", "--actor", "tech-lead", "--reason", "review", "--action")
         for scope, selector in (("binding", self.key), ("agent", self.key[:4])):
             with self.subTest(scope=scope):
                 cooldown = self.call(*decide, "cooldown", "--scope", scope, *selector,
                                      "--route", "default", "--effort", "default", "--expires-in", "1h")
                 self.assertEqual(cooldown[scope]["route"], "default")
-                self.assertEqual({row["route"]: row["cooldown"] for row in self.rows()},
+                self.assertEqual({row["route"]: row["cooldown"] for row in self.rows("--all-routes")},
                                  {"default": True, "gateway": False})
                 revoke = self.call(*decide, "revoke", "--decision-id", cooldown["decision_id"])
                 self.assertEqual(revoke["revoked_decision_id"], cooldown["decision_id"])
-                self.assertFalse(any(row["cooldown"] for row in self.rows()))
+                self.assertFalse(any(row["cooldown"] for row in self.rows("--all-routes")))
 
     def test_all_identity_writes_reject_malformed_identifiers(self):
         cases = (
@@ -202,14 +289,14 @@ class LedgerTests(HostCase):
         self.assertFalse(selected["binding_created"])
         self.assertEqual(selected["binding"], dict(identity, role="code-review"))
         cooldown = self.call("ledger", *decision, "--action", "cooldown", "--scope", "agent", "--expires-in", "1h",
-                             *selector)
+                             "--actor", "tech-lead", *selector)
         self.assertEqual(cooldown["agent"], identity)
 
         before = self.call("ledger", "log")["decisions"]
         for command in ((*retire, "--role", "implementation"),
                         (*retire, "--role", "code-review", "--model=other;model"),
                         (*decision, "--action", "cooldown", "--scope", "pool", "--expires-in", "1h",
-                         "--route", identity["route"])):
+                         "--actor", "tech-lead", "--route", identity["route"])):
             error = self.call("ledger", *command, code=2)["error"]
             self.assertEqual(error["code"], "invalid_usage")
         self.assertEqual(self.call("ledger", "log")["decisions"], before)
@@ -218,7 +305,8 @@ class LedgerTests(HostCase):
         self.assign("valid")
         error = self.call("ledger", "decide", "--action", "cooldown", "--scope", "agent",
                           "--harness", "codex", "--model", "legacy;model", "--route", "bad|route",
-                          "--effort", "very high", "--reason", "review", "--expires-in", "1h", code=1)["error"]
+                          "--effort", "very high", "--actor", "tech-lead", "--reason", "review",
+                          "--expires-in", "1h", code=1)["error"]
         self.assertEqual(error["code"], "unknown_agent")
         with ledger.read_database(self.path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 1)
@@ -227,7 +315,6 @@ class LedgerTests(HostCase):
 
     def test_log_includes_assessment_scope_and_breach(self):
         for expected, flags in (
-            ((None, False), ()),
             ((True, False), ("--scope-clean", "true")),
             ((False, True), ("--scope-clean", "false", "--guardrail-breach")),
         ):
@@ -310,7 +397,8 @@ class LedgerTests(HostCase):
     def test_log_decision_status_and_revocation(self):
         attempt = self.assign("work")["attempt_id"]
         original = self.decide("cooldown", "--attempt-id", attempt, "--expires-in", "1m")["decision_id"]
-        revoked = self.call("ledger", "decide", "--action", "revoke", "--decision-id", original, "--reason", "done")
+        revoked = self.call("ledger", "decide", "--action", "revoke", "--actor", "tech-lead",
+                           "--decision-id", original, "--reason", "done")
         self.decide("cooldown", "--expires-in", "1m")
         self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "exact",
                   "--expires-in", "1h", "--reason", "approved")
@@ -325,7 +413,8 @@ class LedgerTests(HostCase):
     def test_log_ignores_orphans_and_schema_blocks_duplicate_revocations(self):
         grant = self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "exact",
                           "--expires-in", "1h", "--reason", "approved")["decision_id"]
-        first = self.call("ledger", "decide", "--action", "revoke", "--decision-id", grant, "--reason", "done")["decision_id"]
+        first = self.call("ledger", "decide", "--action", "revoke", "--actor", "tech-lead",
+                          "--decision-id", grant, "--reason", "done")["decision_id"]
         with closing(sqlite3.connect(self.path)) as db, db:
             at = ledger.timestamp(self.clock.return_value)
             with self.assertRaises(sqlite3.IntegrityError):
@@ -419,7 +508,7 @@ class LedgerTests(HostCase):
         expected = dict(harness="codex", route="fast", model="example", effort="high", role="code-review")
         self.assertEqual({key: row[key] for key in ledger.KEY}, expected)
         self.assertEqual(self.decide("retire", *flags)["binding"], expected)
-        self.assertEqual(len(self.rows()), 3)
+        self.assertEqual(len(self.rows("--all-routes")), 3)
 
     def test_prefix_resolution_and_exact_assignment(self):
         prefix = "review%_"
@@ -464,7 +553,7 @@ class LedgerTests(HostCase):
         self.assertEqual([d["expires_at"] for d in active],
                          ["2026-01-01T00:15:00.000000Z", "2026-01-01T02:00:00.000000Z"])
         self.assertTrue(self.rows()[0]["cooldown"])
-        revoke = ("ledger", "decide", "--action", "revoke", "--reason", "ended", "--decision-id")
+        revoke = ("ledger", "decide", "--action", "revoke", "--actor", "tech-lead", "--reason", "ended", "--decision-id")
         for key, actor, remaining in ((grant, "tech-lead", [cooldown]), (cooldown, "owner", [])):
             result = self.call(*revoke, key, "--actor", actor)
             self.assertEqual(result["revoked_decision_id"], key)
@@ -486,7 +575,8 @@ class LedgerTests(HostCase):
     def test_revoking_one_cooldown_keeps_an_overlapping_cooldown(self):
         self.assign("task")
         ids = [self.decide("cooldown", "--expires-in", duration)["decision_id"] for duration in ("1d", "2h")]
-        self.call("ledger", "decide", "--action", "revoke", "--decision-id", ids[0], "--reason", "duplicate")
+        self.call("ledger", "decide", "--action", "revoke", "--actor", "tech-lead",
+                  "--decision-id", ids[0], "--reason", "duplicate")
         self.assertEqual([d["decision_id"] for d in self.call("ledger", "open")["decisions"]], ids[1:])
         self.assertTrue(self.rows()[0]["cooldown"])
         self.clock.return_value += timedelta(hours=2)
@@ -495,7 +585,7 @@ class LedgerTests(HostCase):
     def test_usage_validation_before_database_creation(self):
         decide = ("decide", "--reason", "test", "--action")
         cooldown = (*decide, "cooldown", *self.key)
-        assess = ("assess", "--attempt-id", "unknown", "--outcome", "pass")
+        assess = ("assess", "--attempt-id", "unknown", "--outcome", "pass", "--scope-clean", "true")
         invalid = [(*decide, "retire"), (*decide, "revoke"), (*decide, "retire", *self.key, "--decision-id", "1"),
                    (*decide, "revoke", "--decision-id", "1", *self.key),
                    (*decide, "approve-grant", "--actor", "owner", "--target", "*", "--expires-in", "5m"),
@@ -509,6 +599,8 @@ class LedgerTests(HostCase):
         for timed in (cooldown, grant):
             invalid.extend((*timed, "--expires-at", v) for v in ("bad", "2025-01-01", "2026-01-01T01:00:00+01:00"))
         for args in invalid:
+            if args[0] == "decide" and "--actor" not in args:
+                args = (*args, "--actor", "tech-lead")
             with self.subTest(args=args):
                 self.assertTrue(self.call("ledger", *args, code=2)["error"]["message"])
                 self.assertFalse(self.local.exists())
@@ -538,12 +630,13 @@ class LedgerTests(HostCase):
         self.assertIn(b"example", self.matrix.read_bytes())
 
     def test_ledger_report_subcommand(self):
+        assess = ("--outcome", "pass", "--scope-clean", "true")
         for command, flags, code in (
-            ("assign", (), 2), ("assess", ("--attempt-id", "absent", "--outcome", "pass"), 1),
+            ("assign", (), 2), ("assess", ("--attempt-id", "absent", *assess), 1),
             ("decide", (), 2), ("matrix", (), 0), ("open", (), 0),
             ("assign", (*self.key, "--task-id", "task", "--attempt-id", "one", "--trust-level", "trusted", "--effort", "default"), 0),
-            ("assess", ("--attempt-id", "one", "--outcome", "pass"), 0),
-            ("decide", (*self.key, "--action", "retire", "--reason", "fixture"), 0),
+            ("assess", ("--attempt-id", "one", *assess), 0),
+            ("decide", (*self.key, "--action", "retire", "--actor", "tech-lead", "--reason", "fixture"), 0),
         ):
             with self.subTest(command=command):
                 self.assertEqual(self.call("ledger", command, *flags, code=code)["subcommand"], command)
@@ -636,9 +729,9 @@ class LedgerTests(HostCase):
         self.assertFalse(self.local.exists())
 
     def test_failed_first_assessment_or_decision_leaves_no_ledger(self):
-        for flags in (("assess", "--attempt-id", "unknown", "--outcome", "pass"),
-                      ("decide", "--action", "retire", *self.key),
-                      ("decide", "--action", "revoke", "--decision-id", "1"),
+        for flags in (("assess", "--attempt-id", "unknown", "--outcome", "pass", "--scope-clean", "true"),
+                      ("decide", "--action", "retire", "--actor", "tech-lead", *self.key),
+                      ("decide", "--action", "revoke", "--actor", "tech-lead", "--decision-id", "1"),
                       ("decide", "--action", "retire", "--attempt-id", "unknown", "--actor", "owner"),
                       ("decide", "--action", "promote-primary", *self.key, "--actor", "owner",
                        "--route", "default", "--effort", "default", "--evidence-ids", "1")):
@@ -656,8 +749,9 @@ class LedgerTests(HostCase):
         commands = (
             ("apply",), ("apply", "--dry-run"), ("apply", "--check"),
             ("ledger", "assign", *self.key, "--task-id", "another", "--trust-level", "trusted"),
-            ("ledger", "assess", "--attempt-id", pending, "--outcome", "pass"),
-            ("ledger", "decide", "--attempt-id", pending, "--action", "retire", "--reason", "Example"),
+            ("ledger", "assess", "--attempt-id", pending, "--outcome", "pass", "--scope-clean", "true"),
+            ("ledger", "decide", "--attempt-id", pending, "--action", "retire", "--actor", "tech-lead",
+             "--reason", "Example"),
             ("ledger", "matrix", "--refresh"),
         )
         for command in commands:
@@ -861,13 +955,12 @@ class LedgerTests(HostCase):
         flags = ("--attempt-id", attempt, "--reason", "reviewed scope")
         self.call("ledger", "decide", "--action", "promote-primary", "--actor", "owner", *flags)
         expiry = "2026-01-02T03:00:00+03:00"
-        self.assertIn("--expires-at", self.call("ledger", "decide", "--action", "cooldown", *flags, code=2)["error"]["message"])
-        self.call("ledger", "decide", "--action", "cooldown", "--expires-at", expiry, *flags)
+        cooldown = ("ledger", "decide", "--action", "cooldown", "--actor", "tech-lead")
+        self.assertIn("--expires-at", self.call(*cooldown, *flags, code=2)["error"]["message"])
+        self.call(*cooldown, "--expires-at", expiry, *flags)
         grant = ("ledger", "decide", "--action", "approve-grant", "--reason", "approved")
-        for actor in ((), ("--actor", "tech-lead")):
-            with self.subTest(actor=actor):
-                result = self.call(*grant, "--target", "read:fixture", "--expires-at", expiry, *actor, code=2)
-                self.assertIn("owner", result["error"]["message"])
+        result = self.call(*grant, "--target", "read:fixture", "--expires-at", expiry, "--actor", "tech-lead", code=2)
+        self.assertIn("requires --actor owner", result["error"]["message"])
         self.assertIn("--expires-at", self.call(*grant, "--actor", "owner", "--target", "read:fixture", code=2)["error"]["message"])
         self.assertIn("--target", self.call(*grant, "--actor", "owner", "--expires-at", expiry, code=2)["error"]["message"])
         self.call(*grant, "--actor", "owner", "--target", "read:fixture", "--expires-at", expiry, "--evidence-ids", assessment)

@@ -86,7 +86,7 @@ class AssetTests(unittest.TestCase):
             with self.subTest(asset=key):
                 self.assertIn("matrix --refresh", assets.read(key).decode())
         methodology = assets.read("docs/methodology.md").decode()
-        self.assertIn("--action revoke --decision-id", methodology)
+        self.assertIn("--action revoke --actor tech-lead --decision-id", methodology)
         for line in methodology.splitlines():
             if "gongyu ledger decide" in line and "--harness " in line:
                 self.assertIn("--effort ", line)

@@ -557,6 +557,8 @@ def matrix(view, args, report):
     score.append(f"{active} {'binding' if active == 1 else 'bindings'} with unassessed attempts")
     view.line("gongyu ledger matrix" + (f" | {args.role}" if args.role else ""), "bold")
     view.line(" | ".join(score), CYAN)
+    if notice := report.get("route_notice"):
+        view.show(view.text(notice), line=True)
     if not rows:
         return
 

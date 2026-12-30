@@ -1390,6 +1390,7 @@
       }
     ],
     "markdown": "# Routing Matrix\n\n| Role | Harness | Route | Model | Effort | State | Flags |\n|---|---|---|---|---|---|---|\n| custom | codex | edge | example | default | trial | cooldown |\n",
+    "routes": "current",
     "subcommand": "matrix",
     "next": "gongyu ledger open --home <home>"
   },
@@ -1425,7 +1426,7 @@
         "supersedes": null,
         "reason": "",
         "lesson": "",
-        "scope_clean": null,
+        "scope_clean": true,
         "guardrail_breach": false
       }
     ],

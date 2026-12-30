@@ -95,12 +95,13 @@ class LedgerV2Tests(HostCase):
                          "--effort", "default", "--trust-level", "trusted", *flags, code=code)
 
     def decide(self, action, *flags, code=0):
+        actor = () if "--actor" in flags else ("--actor", "tech-lead")
         return self.call("ledger", "decide", "--action", action, "--reason", "test decision",
-                         *flags, code=code)
+                         *actor, *flags, code=code)
 
     def assess(self, task, *flags, code=0):
         return self.call("ledger", "assess", "--attempt-id", task, "--outcome", "pass",
-                         *flags, code=code)
+                         "--scope-clean", "true", *flags, code=code)
 
     def test_assign_probes_once_before_the_ledger_write(self):
         def capture(argv):
@@ -416,11 +417,11 @@ class LedgerV2Tests(HostCase):
         self.assertEqual(self.assign("first")["assignment"], first)
         self.assertEqual(self.assign("second")["assignment"]["route"], "other")
         self.call("config", "capabilities", "--harness", "codex", "--set", "browser,image-input")
-        self.assertEqual(len(self.call("ledger", "matrix", "--capability", "browser",
-                                       "--capability", "image-input")["rows"]), 2)
+        self.assertEqual([row["route"] for row in self.call("ledger", "matrix", "--capability", "browser",
+                                                           "--capability", "image-input")["rows"]], ["other"])
         self.call("config", "capabilities", "--harness", "codex", "--set", "browser,missing", code=2)
         self.assertEqual(len(self.call("ledger", "matrix", "--capability", "web-search")["rows"]), 0)
-        self.assertEqual(len(self.call("ledger", "matrix", "--capability", "image-input")["rows"]), 2)
+        self.assertEqual(len(self.call("ledger", "matrix", "--capability", "image-input")["rows"]), 1)
         self.assertEqual(self.assign("bad", "--role", "implementatio", code=2)["error"]["code"], "unknown_role")
         self.assign("bad", "--effort", "unspecified", code=2)
         self.call("ledger", "assign", "--task-id", "bad", "--role", "implementation",
@@ -443,7 +444,7 @@ class LedgerV2Tests(HostCase):
             self.assign(task, "--harness", harness, "--route", route)
         agent = self.decide("cooldown", *agent_scope, *agent_key)
         self.assign("new-role", "--harness", "agy", "--role", "lead")
-        self.assertTrue(all(row["cooldown"] for row in self.call("ledger", "matrix")["rows"]))
+        self.assertTrue(all(row["cooldown"] for row in self.call("ledger", "matrix", "--all-routes")["rows"]))
         for subcommand in ("open", "log"):
             self.assertCountEqual([row["scope"] for row in self.call("ledger", subcommand)["decisions"]],
                                   ["agent", "pool", "pool"])
@@ -451,7 +452,7 @@ class LedgerV2Tests(HostCase):
             self.decide("revoke", "--decision-id", record["decision_id"])
             self.decide("revoke", "--decision-id", record["decision_id"], code=1)
         self.assertEqual({(r["harness"], r["route"]): r["cooldown"]
-                          for r in self.call("ledger", "matrix")["rows"]},
+                          for r in self.call("ledger", "matrix", "--all-routes")["rows"]},
                          {(h, r): r == "edge" for h in ("codex", "agy") for r in ("default", "edge")})
 
     def test_corrections_and_authority(self):

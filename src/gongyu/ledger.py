@@ -1182,6 +1182,11 @@ def write_worker(db, args, command):
                            (*key, args.permission_mode))
         if saved.rowcount == 0:
             raise LedgerError("invalid_state", "Worker already exists. Remove the entry before replacing it.")
+        try:
+            herdr.render_template(*key, args.permission_mode)
+        except ValueError as exc:
+            raise LedgerError("invalid_state", "Herdr cannot run a template for this worker identity.",
+                              "Choose a model name without a colon followed by a space or at the end.") from exc
         rows = workers(db)
         filename = herdr.template_filename_key(herdr.template_name(*key))
         keys = (tuple(row[field] for field in ("harness", "model", "effort")) for row in rows)

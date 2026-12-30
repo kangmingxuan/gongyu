@@ -1,0 +1,23 @@
+{
+  "source": "hc 0.1.23 / herdr-app 0.1.21, macOS, 2026-12-30; template run by name with hc run",
+  "cases": [
+    {
+      "case": "plain",
+      "command": "printf '[%s]' plain \"a b\" '#x' 'Bash(hc exec *)'",
+      "output": "[plain][a b][#x][Bash(hc exec *)]",
+      "exit": 0
+    },
+    {
+      "case": "dq",
+      "command": "\"printf '[%s]' dq \\\"a b\\\"\"",
+      "output": "sh: printf '[%s]' dq \"a b\": command not found",
+      "exit": 127
+    },
+    {
+      "case": "sq",
+      "command": "'printf [%s] sq ''a b'''",
+      "output": "sh: printf [%s] sq a b: command not found",
+      "exit": 127
+    }
+  ]
+}

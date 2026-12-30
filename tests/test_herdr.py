@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from tests import HostCase, OVERLAY
@@ -21,7 +22,7 @@ COPILOT_GUARDS = f"{EXCLUSION} --model x {shlex.join(DENIES)}"
 
 
 def template(command):
-    return f"---\nname: custom\ncommand: {json.dumps(command)}\n---\n"
+    return f"---\nname: custom\ncommand: {command}\n---\n"
 
 
 class HerdrTests(HostCase):
@@ -112,15 +113,47 @@ class HerdrTests(HostCase):
                         self.assertIn(value.removeprefix("--deny-tool="), str(caught.exception))
 
     def test_canonical_guards_match_literal_tokens(self):
-        for command in (rf'"C:\Program Files\Claude.EXE" {CLAUDE_GUARDS}', f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
+        for command in (f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
                         rf"C:\Tools\copilot.bat {COPILOT_GUARDS}", f"VAR=1 copilot.com {COPILOT_GUARDS}",
                         f"claude --agent tech-lead {CLAUDE_GUARDS} -- prompt", f"claude -p {CLAUDE_GUARDS}",
                         f'claude --model "$MODEL" {CLAUDE_GUARDS}', f"copilot {COPILOT_GUARDS} {EXCLUSION}",
                         f"copilot {EXCLUSION} --model=x {shlex.join(reversed(DENIES))}"):
             with self.subTest(command=command):
                 self.assertIsNone(herdr.check_template(template(command)))
-                scalar = "'" + command.replace("'", "''") + "'"
-                self.assertIsNone(herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n"))
+                for scalar in ("'" + command.replace("'", "''") + "'", json.dumps(command)):
+                    with self.assertRaisesRegex(ValueError, "runs as one program name"):
+                        herdr.check_template(f"---\nname: worker\ncommand: {scalar} # note\n---\n")
+
+    def test_command_quoting_matches_captured_herdr_runs(self):
+        fixture = Path(__file__).with_name("fixtures") / "herdr-0.1.23-command-quoting.json"
+        for case in json.loads(fixture.read_text(encoding="utf-8"))["cases"]:
+            with self.subTest(case=case["case"]):
+                text = f"---\nname: probe\ncommand: {case['command']}\n---\n"
+                if case["exit"] == 0:
+                    self.assertIsNone(herdr.check_template(text))
+                else:
+                    self.assertIn("command not found", case["output"])
+                    with self.assertRaisesRegex(ValueError, "runs as one program name"):
+                        herdr.check_template(text)
+
+    def test_only_a_quoted_value_with_whitespace_is_a_quoted_command(self):
+        for command in ('"codex"', "'codex'"):
+            with self.subTest(command=command):
+                self.assertIsNone(herdr.check_template(template(command)))
+        for command in ('"codex --no-daemon"', "'codex --no-daemon' # note", '"/opt/My Tools/worker"',
+                        '"codex\\t--flag"'):
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "runs as one program name"):
+                herdr.check_template(template(command))
+
+    def test_rendered_templates_use_unquoted_values(self):
+        for name in harnesses.REGISTRY:
+            with self.subTest(harness=name):
+                header = herdr.render_template(name, "vendor/model:tag", "high").split("\n---\n", 1)[0]
+                for line in header.splitlines()[1:]:
+                    self.assertNotIn(line.split(": ", 1)[1][:1], ("\"", "'"), line)
+        for value in ("", " x", "x ", '"x"', "'x'", "a: b", "a:", "a #b", "-x", "a\nb", "a\rb"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                herdr.plain_scalar(value)
 
     def test_legacy_five_command_guards_remain_accepted(self):
         commands = ("hc run", "hc exec", "hc kill", "hc rm", "hc send --force")
@@ -215,8 +248,8 @@ class HerdrTests(HostCase):
     def test_unverifiable_commands_warn_without_changing_convergence(self):
         commands = ("claude && other", "copilot | other", "claude > file", "$BIN --model x",
                     "claude $(other)", "claude *.txt", "claude %MODEL%", "sh -c 'claude'",
-                    "claude # --disallowedTools Agent", "echo starting && claude",
-                    "claude 'unfinished", "copilot\n--model example",
+                    "echo starting && claude",
+                    "claude 'unfinished",
                     f"claude {CLAUDE_GUARDS} -- prompt && claude --model x",
                     f"copilot {COPILOT_GUARDS} -- prompt | sh", f"claude {CLAUDE_GUARDS} -- 'unterminated",
                     f'claude {CLAUDE_GUARDS} -- "$(other)"', "codex --no-daemon && claude --model x",
@@ -330,8 +363,8 @@ class HerdrTests(HostCase):
             self.assertFalse((self.home / ".agents").exists())
         config.unlink()
         core = self.root / "core-home"
-        path = self.put(core / "templates/worker.md", '---\nname: worker\ncommand: "copilot shell(hc send:*)"\n---\n')
-        self.assertTrue(self.call("doctor", "--herdr-core-home", core, code=1)["herdr"]["issues"])
+        path = self.put(core / "templates/worker.md", '---\nname: worker\ncommand: copilot shell(hc send:*)\n---\n')
+        self.assertIn("wildcard", str(self.call("doctor", "--herdr-core-home", core, code=1)["herdr"]["issues"]))
         self.assertIsNone(self.call("doctor", "--herdr-core-home", core, "--runtime", "none")["herdr"])
         path.write_text("---\nname: worker\ncommand: codex\n---\nUse <parent> in the task.\n", encoding="utf-8")
         self.assertFalse(self.call("doctor", "--herdr-core-home", core)["herdr"]["issues"])

@@ -66,6 +66,12 @@ Explicit mode choices carry forward. To preserve earlier launch arguments for wo
 
 Existing Claude `dontAsk` registrations remain readable and removable. `gongyu config show` warns about them. Before dispatching one of these workers, use `gongyu config worker remove` and re-register it with a supported mode. New `dontAsk` registrations fail. Preview the changes with `gongyu apply --dry-run`. After the approved apply, read the generated commands again.
 
+### Upgrade generated worker templates
+
+Earlier releases wrote template values in YAML double quotes. Herdr passes the `command` text to `sh` as written, so a quoted command line runs as one program name and exits with "command not found". Preview with `gongyu apply --dry-run`, then run `gongyu apply`. Apply rewrites the generated templates it owns without quotes. Doctor and apply report a hand-written template whose whole `command` is one quoted value that contains whitespace after YAML decoding, and apply stops before it writes. This rule also rejects a quoted path to a single executable that contains spaces. Rewrite a reported line as a plain shell command line. For an executable path, prefer a path without spaces. Otherwise keep every shell escape the path needs, not only the escaped spaces. Remove the enclosing quotes and any YAML escapes such as `\"`, and keep each argument intact.
+
+Gongyu cannot write a template for a model name that contains a colon followed by a space or ends with a colon. `gongyu config worker add` rejects such a name. If an earlier release registered one, apply reports it. Remove it with `gongyu config worker remove` and register a supported name.
+
 ### Upgrade the Claude lead launcher
 
 The generated Claude Tech Lead command now includes `--allow-dangerously-skip-permissions`. The session still starts in the mode from your Claude settings. The flag adds `bypassPermissions` to the Shift+Tab cycle. It also removes Plan mode's blocks in interactive sessions. Step 1 restricts mode switching to the owner. See [Lead approval-mode switch](permissions-and-safety.md#lead-approval-mode-switch).

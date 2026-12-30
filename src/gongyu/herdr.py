@@ -226,14 +226,30 @@ def check_worker_guards(harness, args, command):
     return "Cannot verify nonstandard worker launch guards. Use the starter form."
 
 
+QUOTED_COMMAND = ("Herdr passes the command text to sh as written, so this quoted value runs as one "
+                  "program name. Write the command line without enclosing quotes.")
+
+
+def plain_scalar(value):
+    """Return value for frontmatter as written. Herdr passes the command text to sh without YAML decoding."""
+    if (not value or value != value.strip() or "\n" in value or "\r" in value or value[0] in "\"'#&*!|>%@`-?:,[]{}"
+            or value.endswith(":") or re.search(r":[ \t]|[ \t]#", value)):
+        raise ValueError(f"cannot write an unquoted template value: {value!r}")
+    return value
+
+
 def check_template(text):
     fields = parse_herdr_template_frontmatter(text)
     if fields is None:
         raise ValueError("malformed template frontmatter")
+    raw = fields.get("command", "")
     # Keep explicit YAML blocks intact for the existing field checks. Never interpret them as argv.
     fields = {k: v if "\n" in v else decode_herdr_scalar(v) for k, v in fields.items()}
     if None in fields.values() or not all((fields.get(k) or "").strip() for k in ("name", "command")):
         raise ValueError("invalid template name or command")
+    # Herdr 0.1.23 passes the command text to sh as written, so one quoted value is one program name.
+    if "\n" not in raw and raw[:1] in ("\"", "'") and re.search(r"\s", fields["command"]):
+        raise ValueError(QUOTED_COMMAND)
     check_fields(fields.values())
     try:
         harness, args = worker_command(fields["command"])
@@ -361,12 +377,12 @@ def render_template(harness, model, effort, permission_mode=None):
     for key, value in (("model", model), ("effort", effort), ("mode-desc", mode_desc)):
         description = description.replace(f"<{harness}-{key}>", value)
     if harness == "kimi":
-        description += f" Expected effort: {effort}. Verify the displayed effort before scoring."
+        description += f" Expected effort is {effort}. Verify the displayed effort before scoring."
     argv = harnesses.worker_argv(harness, model, effort, permission_mode)
     values = {"name": Path(template_name(harness, model, effort)).stem, "description": description,
               "command": shlex.join(argv)}
     for field, value in values.items():
-        header = header.replace(f"{field}: {fields[field]}", f"{field}: {json.dumps(value, ensure_ascii=False)}", 1)
+        header = header.replace(f"{field}: {fields[field]}", f"{field}: {plain_scalar(value)}", 1)
     return f"---\n{header}\n---\n{body}"
 
 

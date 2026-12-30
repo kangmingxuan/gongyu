@@ -552,6 +552,16 @@ class HerdrAssetTests(HostCase):
                 self.assertIn("same Herdr filename", error["message"])
         self.assertEqual([row["model"] for row in self.call("config", "show")["workers"]], ["vendor/example"])
 
+    def test_worker_add_rejects_models_herdr_cannot_run(self):
+        self.call("apply", "--harnesses", "codex", "--runtime", "none")
+        for model in ("Model: Preview", "vendor/model:"):
+            with self.subTest(model=model):
+                error = self.worker("add", model=model, code=1)["error"]
+                self.assertEqual(error["code"], "invalid_state")
+                self.assertIn("Herdr cannot run", error["message"])
+        self.worker("add", model="vendor/model:tag preview")
+        self.assertEqual([row["model"] for row in self.call("config", "show")["workers"]], ["vendor/model:tag preview"])
+
     def test_worker_add_rejects_canonically_equivalent_filenames(self):
         composed, decomposed = "\uac00", "\u1100\u1161"
         for order, (first, second) in enumerate(((decomposed, composed), (composed, decomposed))):
@@ -617,7 +627,7 @@ class HerdrAssetTests(HostCase):
                   for effort in ("high", "low")]
         self.assertEqual(fields[0]["command"], fields[1]["command"])
         for effort, row in zip(("high", "low"), fields):
-            self.assertIn(f"Expected effort: {effort}. Verify the displayed effort before scoring.", row["description"])
+            self.assertIn(f"Expected effort is {effort}. Verify the displayed effort before scoring.", row["description"])
 
     def test_failed_receipt_write_rolls_back_stale_template_deletion(self):
         self.call("apply", "--runtime", "herdr", *self.flags)

@@ -113,7 +113,7 @@ class HerdrTests(HostCase):
                         self.assertIn(value.removeprefix("--deny-tool="), str(caught.exception))
 
     def test_canonical_guards_match_literal_tokens(self):
-        for command in (rf'"C:\Program Files\Claude.EXE" {CLAUDE_GUARDS}', f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
+        for command in (f"/opt/bin/claude.cmd {CLAUDE_GUARDS}",
                         rf"C:\Tools\copilot.bat {COPILOT_GUARDS}", f"VAR=1 copilot.com {COPILOT_GUARDS}",
                         f"claude --agent tech-lead {CLAUDE_GUARDS} -- prompt", f"claude -p {CLAUDE_GUARDS}",
                         f'claude --model "$MODEL" {CLAUDE_GUARDS}', f"copilot {COPILOT_GUARDS} {EXCLUSION}",
@@ -136,19 +136,13 @@ class HerdrTests(HostCase):
                     with self.assertRaisesRegex(ValueError, "runs as one program name"):
                         herdr.check_template(text)
 
-    def test_quoted_executables_keep_shell_meaning(self):
-        tool = self.root / "My Tools" / "worker"
-        tool.parent.mkdir(parents=True)
-        tool.write_text("", encoding="utf-8")
-        tool.chmod(0o755)
-        self.which.side_effect = lambda name: name if name in ("codex", str(tool)) else None
-        for command in (json.dumps(str(tool)), "'codex' --no-daemon", f"{shlex.quote(str(tool))} --flag"):
+    def test_only_a_quoted_value_with_whitespace_is_a_quoted_command(self):
+        for command in ('"codex"', "'codex'"):
             with self.subTest(command=command):
                 self.assertIsNone(herdr.check_template(template(command)))
-        with self.assertRaisesRegex(ValueError, "--disallowedTools"):
-            herdr.check_template(template('"/opt/bin/claude" --model x'))
-        for command in ('"unterminated', "'codex --x"):
-            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "unmatched quote"):
+        for command in ('"codex --no-daemon"', "'codex --no-daemon' # note", '"/opt/My Tools/worker"',
+                        '"codex\\t--flag"'):
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "runs as one program name"):
                 herdr.check_template(template(command))
 
     def test_rendered_templates_use_unquoted_values(self):

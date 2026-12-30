@@ -1,10 +1,8 @@
 """Render and inspect Herdr launch configurations without starting a session."""
 
 import json
-import os
 import re
 import shlex
-import shutil
 import stat
 import tomllib
 from decimal import Decimal, InvalidOperation
@@ -229,7 +227,7 @@ def check_worker_guards(harness, args, command):
 
 
 QUOTED_COMMAND = ("Herdr passes the command text to sh as written, so this quoted value runs as one "
-                  "program name, and no such program exists. Write the command line without enclosing quotes.")
+                  "program name. Write the command line without enclosing quotes.")
 
 
 def plain_scalar(value):
@@ -247,22 +245,12 @@ def check_template(text):
     raw = fields.get("command", "")
     # Keep explicit YAML blocks intact for the existing field checks. Never interpret them as argv.
     fields = {k: v if "\n" in v else decode_herdr_scalar(v) for k, v in fields.items()}
-    quoted = "\n" not in raw and raw[:1] in ("\"", "'") and fields.get("command") is not None
-    if "\n" not in raw and raw[:1] in ("\"", "'") and fields.get("command") is None:
-        # A quoted executable followed by arguments is ordinary shell text.
-        try:
-            shlex.split(raw)
-        except ValueError:
-            raise ValueError("unmatched quote in command") from None
-        fields["command"] = raw
     if None in fields.values() or not all((fields.get(k) or "").strip() for k in ("name", "command")):
         raise ValueError("invalid template name or command")
+    # Herdr 0.1.23 passes the command text to sh as written, so one quoted value is one program name.
+    if "\n" not in raw and raw[:1] in ("\"", "'") and re.search(r"\s", fields["command"]):
+        raise ValueError(QUOTED_COMMAND)
     check_fields(fields.values())
-    if quoted and re.search(r"\s", fields["command"].strip()):
-        # Herdr 0.1.23 passes the command text to sh as written, so one quoted value is one program name.
-        if not shutil.which(os.path.expanduser(fields["command"])):
-            raise ValueError(QUOTED_COMMAND)
-        fields["command"] = shlex.quote(fields["command"])
     try:
         harness, args = worker_command(fields["command"])
     except ValueError as exc:

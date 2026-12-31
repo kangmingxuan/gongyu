@@ -495,7 +495,7 @@ class HerdrAssetTests(HostCase):
         self.assertEqual(json.loads(self.programs.read_bytes()), {"programs": {"custom": {"run": ["owner-program"]}}})
         self.assertEqual(len(self.call("worker", "list")["workers"]), 1)
         self.assertEqual(self.worker("remove", "claude", model, "default")["workers"], [])
-        self.assertNotIn("warnings", self.call("harness", "list"))
+        self.assertNotIn("warnings", self.call("worker", "list"))
 
     def test_template_command_preview_lifecycle(self):
         self.install()

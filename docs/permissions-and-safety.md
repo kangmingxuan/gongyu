@@ -15,7 +15,7 @@ Harness review filters routine actions. It can approve an action the brief descr
 
 Command and path rules match literal prefixes and tool patterns. They do not cover every wrapper, script, credential location, or nested-agent mechanism. Prefix rules cannot reliably distinguish branch pushes from tag pushes, force pushes, or remote deletes. Use additional isolation when the task requires it. Examples include a verified native sandbox, disposable container, WSL2 distribution, or VM.
 
-Run `gongyu config show` to see which worker guards the starter templates supply at launch. Run `gongyu doctor --runtime herdr --strict` after editing templates. Doctor recognizes guards only in the starter form. For Claude, keep the `--disallowedTools` sequence together in starter order. Existing five-command starter guards remain accepted. For Copilot, put the exact `--excluded-tools=...` argument before `--model` and keep each `--deny-tool=...` argument separate.
+Run `gongyu harness list -v` to see which worker guards the starter templates supply at launch. Run `gongyu doctor --runtime herdr --strict` after editing templates. Doctor recognizes guards only in the starter form. For Claude, keep the `--disallowedTools` sequence together in starter order. Existing five-command starter guards remain accepted. For Copilot, put the exact `--excluded-tools=...` argument before `--model` and keep each `--deny-tool=...` argument separate.
 
 Clear omissions and misplaced Copilot exclusions block convergence and `apply`. Other forms and unverifiable commands produce warnings. Doctor checks owned launchers for drift but does not inspect the guards in unowned Copilot Tech Lead entries. An unchanged old owned launcher needs `apply` to receive the new denies. Doctor checks templates on disk for omissions and drift. It cannot detect deliberately disguised templates or verify runtime enforcement. For example, another option can consume a guard as its value even when all the starter arguments appear in the command.
 
@@ -39,7 +39,7 @@ Native `plan` and read-only mode behaviors are **harness- and version-specific**
 1. **Harness-specific prompt framing**: in harnesses where plan mode injects implementation-planning instructions, agents can drift toward roadmaps instead of falsification-first review or primary-source verification.
 2. **Harness-specific tool blocks**: in harnesses where read-only mode restricts local shell checks (`python -B tests/test_hygiene.py`, `git diff`), writes outside the workspace (`~/.agents/local/runs/`), or `hc send <parent_id>` callbacks, workers cannot complete verification and reporting cleanly.
 
-Instead, Gongyu runs read-only workers in normal executable mode under explicit brief scope boundaries (writes restricted to one external result file). **The Tech Lead** must run `git status --porcelain` in the worker's checkout before accepting the run and passing `--scope-clean true` to `gongyu ledger assess` (`gongyu ledger assess` records the submitted `--scope-clean` value and does not check Git itself).
+Instead, Gongyu runs read-only workers in normal executable mode under explicit brief scope boundaries (writes restricted to one external result file). **The Tech Lead** must run `git status --porcelain` in the worker's checkout before accepting the run and passing `--scope-clean true` to `gongyu assess` (`gongyu assess` records the submitted `--scope-clean` value and does not check Git itself).
 
 ---
 
@@ -102,7 +102,7 @@ For Codex, put a native CLI with `execpolicy check` support in an absolute direc
 Doctor checks only the listed settings. Claude `auto`, Codex `auto_review` (including `guardian_subagent`), and Copilot `assisted` require no ledger grant. Each reported unreviewed setting blocks strict doctor until you change the setting or record an active host-wide owner grant with the exact target `permission-mode: <harness> <key>=<value>`. A doctor grant never makes an unreviewed mode eligible for worker dispatch. Obtain the owner's explicit approval before recording a grant. Use the exact target from doctor and substitute the approved duration and reason:
 
 ```sh
-gongyu ledger decide --action approve-grant --actor owner \
+gongyu grant add --actor owner \
   --target "permission-mode: claude permissions.defaultMode=bypassPermissions" --expires-in <dur> --reason "<why>"
 ```
 

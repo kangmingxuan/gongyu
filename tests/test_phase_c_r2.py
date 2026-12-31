@@ -24,10 +24,10 @@ class PhaseCContinuationTests(HostCase):
         self.home = self.root / 'home with spaces'
         self.home.mkdir()
         for extra, tty in (([], True), ([], False), (['--json'], False)):
-            code, out, err = self.capture(['ledger', 'acceptance', 'list', *extra], tty=tty)
+            code, out, err = self.capture(['acceptance', 'list', *extra], tty=tty)
             self.assertEqual((code, err), (0, ''))
             step = json.loads(out)['next'] if extra else out.split('Next: ')[1].strip()
-            self.assertIn('ledger open', step)
+            self.assertIn('status', step)
             self.assertIn('--home', step)
             from gongyu.guidance import quote
             self.assertIn(quote(str(self.home)), step)
@@ -36,26 +36,26 @@ class PhaseCContinuationTests(HostCase):
     def test_ledger_error_categories_include_recovery(self):
         for category in ('unsupported_schema', 'invalid_ledger'):
             with self.subTest(category=category), patch('gongyu.ledger.run', side_effect=ledger.LedgerError(category, 'fixture')):
-                report = self.call('ledger', 'open', code=1)
+                report = self.call('status', code=1)
             self.assertEqual(report['error']['code'], category)
             for part in (str(self.home / '.agents/local/ledger.db'), 'back up', 'Restore', '--home'):
                 self.assertIn(part, report['error']['hint'])
 
     def test_unsupported_schema_preserves_upgrade_hint(self):
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'attempt', '--effort', 'default', '--trust-level', 'trusted')
         path = self.home / '.agents/local/ledger.db'
         with closing(sqlite3.connect(path)) as db, db:
             db.execute('PRAGMA user_version=999')
         before = path.read_bytes()
-        report = self.call('ledger', 'open', code=1)
+        report = self.call('status', code=1)
         self.assertEqual(report['error']['code'], 'unsupported_schema')
         for part in ('Upgrade from 0.12', str(path), 'back up', 'Restore', '--home'):
             self.assertIn(part, report['error']['hint'])
         self.assertEqual(path.read_bytes(), before)
 
     def test_invalid_ledger_reports_recovery_after_rollback(self):
-        base = ('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        base = ('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                 '--task-id', 'task', '--attempt-id', 'attempt', '--effort', 'default', '--trust-level', 'trusted')
         self.call(*base)
         write_report = ledger.write_report
@@ -68,14 +68,14 @@ class PhaseCContinuationTests(HostCase):
         self.assertEqual(report['error']['code'], 'invalid_ledger')
         self.assertIn(str(self.home / '.agents/local/ledger.db'), report['error']['hint'])
         self.assertIn('back up', report['error']['hint'])
-        self.assertEqual([r['attempt_id'] for r in self.call('ledger', 'open')['assignments']], ['attempt'])
+        self.assertEqual([r['attempt_id'] for r in self.call('status')['assignments']], ['attempt'])
 
     def test_preview_uses_labeled_human_output(self):
         selector = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
-        self.call('ledger', 'assign', *selector, '--role', 'code-review', '--task-id', 'task',
+        self.call('assign', *selector, '--role', 'code-review', '--task-id', 'task',
                   '--attempt-id', 'attempt', '--trust-level', 'trusted')
-        self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
-        code, out, err = self.capture(['ledger', 'remove-agent', *selector, '--actor', 'owner',
+        self.call('assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
+        code, out, err = self.capture(['agent', 'remove', *selector, '--actor', 'owner',
                                        '--reason', 'retired', '--dry-run'], tty=True)
         self.assertEqual((code, err), (0, ''))
         self.assertIn('attempt', out)
@@ -83,9 +83,9 @@ class PhaseCContinuationTests(HostCase):
         self.assertIn('Assignments:', out)
 
     def test_log_next_is_not_split(self):
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'attempt', '--effort', 'default', '--trust-level', 'trusted')
-        code, out, err = self.capture(['ledger', 'log'], tty=True)
+        code, out, err = self.capture(['log'], tty=True)
         self.assertEqual((code, err), (0, ''))
         line = next(line for line in out.splitlines() if line.startswith('Next: '))
         self.assertIn('--home', line)
@@ -93,10 +93,10 @@ class PhaseCContinuationTests(HostCase):
 
     def test_preview_blocks_lead_and_surviving_evidence(self):
         selector = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
-        remove = ('ledger', 'remove-agent', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
-        self.call('ledger', 'assign', *selector, '--role', 'code-review', '--task-id', 'task',
+        remove = ('agent', 'remove', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
+        self.call('assign', *selector, '--role', 'code-review', '--task-id', 'task',
                   '--attempt-id', 'attempt', '--trust-level', 'trusted')
-        score = self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')['assessment_id']
+        score = self.call('assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')['assessment_id']
         path = self.home / '.agents/local/ledger.db'
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("INSERT INTO leads SELECT harness,id,'now' FROM agents WHERE model='example'")
@@ -105,7 +105,7 @@ class PhaseCContinuationTests(HostCase):
         self.assertIn('Tech Lead', error['message'])
         with closing(sqlite3.connect(path)) as db, db:
             db.execute('DELETE FROM leads')
-        grant = self.call('ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner',
+        grant = self.call('grant', 'add', '--actor', 'owner',
                           '--target', 'exact operation', '--expires-in', '2h', '--reason', 'approved',
                           '--evidence-ids', str(score))['decision_id']
         before = {p: p.read_bytes() if p.is_file() else None for p in self.home.rglob('*')}
@@ -116,26 +116,26 @@ class PhaseCContinuationTests(HostCase):
 
     def test_preview_includes_revoke_and_preserves_pool(self):
         selector = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
-        self.call('ledger', 'assign', *selector, '--role', 'code-review', '--task-id', 'task',
+        self.call('assign', *selector, '--role', 'code-review', '--task-id', 'task',
                   '--attempt-id', 'attempt', '--trust-level', 'trusted')
-        self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
-        cooldown = self.call('ledger', 'decide', '--action', 'cooldown', '--actor', 'tech-lead', '--attempt-id', 'attempt',
+        self.call('assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
+        cooldown = self.call('cooldown', 'add', '--actor', 'tech-lead', '--attempt-id', 'attempt',
                              '--expires-in', '1h', '--reason', 'review')['decision_id']
-        revoke = self.call('ledger', 'decide', '--action', 'revoke', '--actor', 'tech-lead', '--decision-id', str(cooldown),
+        revoke = self.call('cooldown', 'revoke', '--actor', 'tech-lead', '--decision-id', str(cooldown),
                            '--reason', 'reviewed')['decision_id']
-        pool = self.call('ledger', 'decide', '--action', 'cooldown', '--actor', 'tech-lead', '--scope', 'pool', '--route', 'default',
+        pool = self.call('cooldown', 'add', '--actor', 'tech-lead', '--scope', 'pool', '--route', 'default',
                          '--harness', 'codex', '--expires-in', '1h', '--reason', 'review')['decision_id']
-        preview = self.call('ledger', 'remove-agent', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
+        preview = self.call('agent', 'remove', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
         ids = {event['id'] for event in preview['events']}
         self.assertTrue({cooldown, revoke} <= ids)
         self.assertNotIn(pool, ids)
 
     def test_verbose_help_is_specific(self):
-        for name, text in (('matrix', 'Show routes.'), ('open', 'Show full IDs, expiry, evidence'),
+        for name, text in (('matrix', 'Show routes.'), ('status', 'Show full IDs, expiry, evidence'),
                            ('log', 'Show full reasons and details.')):
             out = io.StringIO()
             with redirect_stdout(out), self.assertRaises(SystemExit) as caught:
-                main(['ledger', name, '--help'])
+                main([name, '--help'])
             self.assertEqual(caught.exception.code, 0)
             self.assertIn(text, ' '.join(out.getvalue().split()))
 
@@ -170,10 +170,10 @@ class PhaseCContinuationTests(HostCase):
         self.home = self.root / ('custom-' + 'x' * 75)
         self.home.mkdir()
         selector = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
-        self.call('ledger', 'assign', *selector, '--role', 'code-review', '--task-id', 'task',
+        self.call('assign', *selector, '--role', 'code-review', '--task-id', 'task',
                   '--attempt-id', 'attempt', '--trust-level', 'trusted')
-        self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
-        command = ('ledger', 'remove-agent', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
+        self.call('assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
+        command = ('agent', 'remove', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
         report = self.call(*command)
         self.assertGreater(len(report['archive_directory']), 80)
         with patch.dict(os.environ, {'COLUMNS': '80', 'NO_COLOR': '1'}):
@@ -218,27 +218,28 @@ class PhaseCViewModesTests(HostCase):
         from tests.test_ui import SGR
 
         selector = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
-        assigned = self.call('ledger', 'assign', *selector, '--role', 'code-review', '--task-id', 'task',
+        assigned = self.call('assign', *selector, '--role', 'code-review', '--task-id', 'task',
                              '--attempt-id', 'attempt', '--trust-level', 'trusted')
-        assessed = self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
-        decided = self.call('ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner',
+        assessed = self.call('assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
+        decided = self.call('grant', 'add', '--actor', 'owner',
                             '--target', 'exact operation', '--expires-in', '1h', '--reason', 'approved')
-        record = self.call('ledger', 'acceptance', 'record', '--harness', 'codex', '--harness-version', 'v1',
+        record = self.call('acceptance', 'add', '--harness', 'codex', '--harness-version', 'v1',
                            '--launch-mode', 'worker', '--result', 'fail', '--report', 'drill.md', '--actor', 'owner')
-        preview = self.call('ledger', 'remove-agent', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
+        preview = self.call('agent', 'remove', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run')
         cases = (
             (['show'], self.call('show'), ('docs/usage.md',)),
-            (['ledger', 'matrix'], self.call('ledger', 'matrix'), ('example', 'code-review')),
-            (['ledger', 'open'], self.call('ledger', 'open'), ('exact operation',)),
-            (['ledger', 'log'], self.call('ledger', 'log'), ('attempt', 'Assessment')),
-            (['config', 'show'], self.call('config', 'show'), ('Tech Lead', 'codex')),
-            (['ledger', 'acceptance', 'list'], self.call('ledger', 'acceptance', 'list'), ('drill.md', 'owner')),
-            (['ledger', 'acceptance', 'record', '--harness', 'codex', '--launch-mode', 'worker',
+            (['matrix'], self.call('matrix'), ('example', 'code-review')),
+            (['status'], self.call('status'), ('exact operation',)),
+            (['log'], self.call('log'), ('attempt', 'Assessment')),
+            (['harness', 'list'], self.call('harness', 'list'), ('route default', 'codex')),
+            (['lead', 'list'], self.call('lead', 'list'), ('Tech Lead: unset',)),
+            (['acceptance', 'list'], self.call('acceptance', 'list'), ('drill.md', 'owner')),
+            (['acceptance', 'add', '--harness', 'codex', '--launch-mode', 'worker',
               '--result', 'fail', '--report', 'drill.md'], record, ('drill.md', 'owner')),
-            (['ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true'], assessed, ('attempt', 'trial')),
-            (['ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner', '--target', 'exact operation',
+            (['assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true'], assessed, ('attempt', 'trial')),
+            (['grant', 'add', '--actor', 'owner', '--target', 'exact operation',
               '--expires-in', '1h', '--reason', 'approved'], decided, ('exact operation', 'owner')),
-            (['ledger', 'remove-agent', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run'],
+            (['agent', 'remove', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run'],
              preview, ('Removal preview', 'attempt')),
             (['doctor', '--harnesses', 'codex', '--runtime', 'none'],
              self.call('doctor', '--harnesses', 'codex', '--runtime', 'none'), ('Status',)),
@@ -282,9 +283,9 @@ class PhaseCViewModesTests(HostCase):
                 ui.render(parsed, report, redirected)
             text = redirected.getvalue()
             self.assertNotIn('\x1b', text)
-            if command[:2] == ['ledger', 'matrix']:
+            if command[:2] == ['matrix']:
                 self.assertEqual(text, report['markdown'])
-            elif command[:2] == ['ledger', 'acceptance']:
+            elif command[:2] == ['acceptance']:
                 self.assertIn('ID  Harness  Route', text)
                 self.assertIn('Next: ', text)
             else:

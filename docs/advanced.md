@@ -4,14 +4,50 @@ Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with dire
 
 ## CLI Output Modes and Redirection
 
-- Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, `ledger open`, `ledger log`, or `ledger matrix` for more detail, such as full paths and records.
+- Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, `status`, `log`, or `matrix` for more detail, such as full paths and records.
 - Each command that accepts `--json` also accepts `--color auto|always|never`.
 - `--json` writes ASCII-escaped JSON so non-ASCII paths survive shell piping across Windows code pages.
 - On Windows, printed `Next:` and `Launch:` commands (and commands in JSON `next` and `launch_commands`) use PowerShell quoting. Replace any `<...>` placeholders and run those commands in PowerShell, not `cmd.exe`. If a legacy code-page terminal escapes characters in a path, read the command from parsed JSON (for example, `--json | ConvertFrom-Json`).
 - A nonempty `NO_COLOR` selects plain output.
 - Redirect `show ASSET` or use `show ASSET --raw` on a terminal to read the original file.
-- Redirect `ledger matrix` to render Markdown from the ledger without changing `matrix.md`. Use `ledger matrix --refresh` to write the snapshot for all roles on current routes.
-- An explicit `ledger matrix --color=always` selects the table in a pipe, with no ANSI escapes.
+- Redirect `matrix` to render Markdown from the ledger without changing `matrix.md`. Use `matrix --refresh` to write the snapshot for all roles on current routes.
+- An explicit `matrix --color=always` selects the table in a pipe, with no ANSI escapes.
+
+## Upgrade to the New Command Tree
+
+Update scripts and saved commands using this table. Old commands exit with code 2 and a migration hint. Use `gongyu --help` to see the current tree.
+
+| Previous command | Current command |
+| --- | --- |
+| `ledger open` | `status` |
+| `ledger matrix` | `matrix` |
+| `ledger assign` | `assign` |
+| `ledger assess` | `assess` |
+| `ledger log` | `log` |
+| `doctor`, `apply`, `uninstall`, `show [ASSET]` | Same commands |
+| Grants in `ledger open -v` | `grant list` |
+| `ledger decide --action approve-grant` | `grant add` |
+| `ledger decide --action revoke` (grant ID) | `grant revoke` |
+| Cooldowns in `ledger open` | `cooldown list` |
+| `ledger decide --action cooldown` | `cooldown add` |
+| `ledger decide --action revoke` (cooldown ID) | `cooldown revoke` |
+| `ledger decide --action promote-primary` | `binding promote` |
+| `ledger decide --action clear-primary` | `binding clear-primary` |
+| `ledger decide --action retire` | `binding retire` |
+| `ledger decide --action retest` | `binding retest` |
+| `ledger agent` / `ledger remove-agent` | `agent show` / `agent remove` |
+| Harnesses in `config show` | `harness list` |
+| `config route` / `config capabilities --set` | `harness set` |
+| `ledger acceptance list` / `ledger acceptance record` | `acceptance list` / `acceptance add` |
+| Leads in `config show` | `lead list` |
+| `config lead add` / `config lead remove` | `lead set` / `lead remove` |
+| Workers in `config show` | `worker list` |
+| `config worker add` / `config worker remove` | `worker add` / `worker remove` |
+| `ledger note list` / `ledger note set` / `ledger note clear` | `note list` / `note set` / `note remove` |
+| `ledger role list` / `ledger role add NAME` | `role list` / `role add NAME` |
+| `config capability list` / `config capability add NAME` | `capability list` / `capability add NAME` |
+
+For `harness set`, pass `--route`, repeat `--capability` for each tag in the replacement set, or use `--clear-capabilities` to empty the set. You can change both the route and the set in one call. Use `grant list` or `cooldown list` to find the full decision ID for revocation.
 
 ## 1. Herdr GUI Integration (`herdr-app` + `hc`)
 
@@ -24,8 +60,8 @@ Gongyu targets the **Herdr GUI** app (`herdr-app` together with its bundled `hc`
 
 1. Read `gongyu show herdr/config.toml`. Copy the setting (`restore_screen = true`) into `<herdr-core-dir>/config.toml` (only if not already present or after owner-approved merge).
 2. In `<herdr-app-dir>/settings.json`, leave `worktrees.directory` unset (defaults to `~/.herdr/worktrees`) or set a machine-appropriate absolute path.
-3. Complete the initial apply from the [installation checklist](setup.md#installation-checklist). Include the lead and worker harnesses in the approved scope. Register each Tech Lead with `gongyu config lead add`. Read back the owner-approved launch identities with `gongyu config show`.
-4. Register the Herdr workers with `gongyu config worker add --harness <harness> --model "<model>" --effort <effort>`. To retire an entry, use `gongyu config worker remove` with the same harness, model, and effort. Read back the worker list with `gongyu config show`.
+3. Complete the initial apply from the [installation checklist](setup.md#installation-checklist). Include the lead and worker harnesses in the approved scope. Register each Tech Lead with `gongyu lead set`. Read back the owner-approved launch identities with `gongyu lead list`.
+4. Register the Herdr workers with `gongyu worker add --harness <harness> --model "<model>" --effort <effort>`. To retire an entry, use `gongyu worker remove` with the same harness, model, and effort. Read back the worker list with `gongyu worker list`.
 5. Preview and run `gongyu apply --runtime herdr` with the approved home flags. Supply `--herdr-core-home` or `--herdr-app-home` on apply, doctor, and uninstall when overriding the directories above.
 6. Verify the launchers and worker templates with `gongyu doctor --runtime herdr --strict`. Before using any launcher entry, check its `run` array against the owner-approved launch identity and verify [effective permissions](permissions-and-safety.md#pre-launch-effective-permission-gate).
 
@@ -33,7 +69,7 @@ Apply plans one update for all selected, launchable Tech Leads in `<herdr-app-di
 
 The receipt records each launcher key and a SHA-256 digest of its JSON entry. Changes to indentation or object key order do not affect ownership. Apply adopts an unrecorded entry when it matches the generated entry. If a different unrecorded entry uses the same key, remove or rename it with the owner's approval, then rerun apply. Apply also blocks if a recorded entry with a digest has been edited, even if the lead was removed. Restore the original entry or move the edited entry to a different key before applying.
 
-To retire a lead, run `gongyu config lead remove --harness <harness> --actor owner`. Verify the remaining leads with `gongyu config show`. Preview and run apply. Apply removes a recorded launcher only when its harness has no registered lead and its digest matches. It preserves the file, unrelated entries, and keys without a digest. Narrowing the installation scope alone does not unregister a lead. If the receipt contains launcher digests, apply requires agent, routing, or acceptance history. Restore a missing or empty ledger before applying.
+To retire a lead, run `gongyu lead remove --harness <harness> --actor owner`. Verify the remaining leads with `gongyu lead list`. Preview and run apply. Apply removes a recorded launcher only when its harness has no registered lead and its digest matches. It preserves the file, unrelated entries, and keys without a digest. Narrowing the installation scope alone does not unregister a lead. If the receipt contains launcher digests, apply requires agent, routing, or acceptance history. Restore a missing or empty ledger before applying.
 
 Schema-3 receipts list launcher keys without digests. Apply compares each managed lead's existing launcher with the entry it would generate. If any entry differs, apply reports a conflict and makes no changes. Otherwise, apply adopts the matching entries and records their digests in a schema-4 receipt. Other launcher keys can still lack a digest until apply adopts them. Uninstall warns and preserves launcher entries with no recorded digest.
 
@@ -43,19 +79,19 @@ Apply writes `<harness>-<model>-<effort>.md` for each registered worker in `<her
 
 Apply and doctor report registered workers whose harnesses are outside the selected scope. Apply blocks before writing and does not generate their templates. Remove those workers or add their harnesses to the installation scope. Doctor runs permission checks for the selected harnesses only.
 
-`gongyu config worker add` and apply planning compare filenames in Unicode NFC with case folding. If an older worker list already contains a collision, remove one entry before applying.
+`gongyu worker add` and apply planning compare filenames in Unicode NFC with case folding. If an older worker list already contains a collision, remove one entry before applying.
 
 Apply preserves read-only templates and reports a conflict if removal is pending. If the receipt records templates, apply requires a worker list. An empty list requires recorded agent, routing, or acceptance history. If you removed the last worker from an otherwise empty ledger, apply keeps the template because the empty ledger can indicate lost state. Once you confirm the removal was deliberate and the ledger is intact, register an approved Tech Lead in a selected harness and rerun apply. If ledger loss is possible, restore the ledger or worker list from a backup before applying.
 
-- Use `--effort default` for the harness default. The worker command omits the effort flag in this case. Check `gongyu config show` for captured effort choices. A new worker registration with an unlisted value fails when Gongyu has captured choices. Check the installed CLI and selected model for supported values.
-- Run `gongyu config worker add --help` or `gongyu config show` for supported worker permission modes. When you omit the option, Claude uses `--permission-mode auto` and Antigravity uses `--mode auto`. Choose Antigravity `--permission-mode inherit` to omit `--mode`. Verify the inherited mode and sandbox before dispatch.
+- Use `--effort default` for the harness default. The worker command omits the effort flag in this case. Check `gongyu harness list -v` for captured effort choices. A new worker registration with an unlisted value fails when Gongyu has captured choices. Check the installed CLI and selected model for supported values.
+- Run `gongyu worker add --help` or `gongyu harness list -v` for supported worker permission modes. When you omit the option, Claude uses `--permission-mode auto` and Antigravity uses `--mode auto`. Choose Antigravity `--permission-mode inherit` to omit `--mode`. Verify the inherited mode and sandbox before dispatch.
 - Copilot templates use `--mode interactive`. Never add `--allow-tool="shell(hc send:*)"` to a template. Copilot prompts once per callback send in manual permission mode.
 - Kimi is worker-only. It uses the default `~/.kimi-code` home and Ask When Needed mode (`--yolo`). Gongyu offers no Kimi permission-mode option. Verify model approval review separately. For Kimi, `--effort` records the expected `[thinking] effort` value for the Kimi config. Gongyu does not change the Kimi config. The template description shows the expected value. The worker launch argv stays the same for a given model. The Tech Lead confirms the displayed effort matches the assigned effort before scoring.
 - Template command tokenization is unverified on Windows. Check the worker's argv after its first template launch.
 
 ### Upgrade worker permission defaults
 
-Before applying an upgrade, run `gongyu config show` and check Claude and Antigravity workers with a null `permission_mode`. Use `gongyu apply --dry-run` or `gongyu apply --check` to show their commands before and after the upgrade. Review each command with the owner before running `gongyu apply`.
+Before applying an upgrade, run `gongyu worker list` and check Claude and Antigravity workers with a null `permission_mode`. Use `gongyu apply --dry-run` or `gongyu apply --check` to show their commands before and after the upgrade. Review each command with the owner before running `gongyu apply`.
 
 | Worker with no saved mode | Previous permission argument | New permission argument |
 | --- | --- | --- |
@@ -64,13 +100,13 @@ Before applying an upgrade, run `gongyu config show` and check Claude and Antigr
 
 Explicit mode choices carry forward. To preserve earlier launch arguments for workers with no saved mode, remove and re-register the Claude worker with `--permission-mode manual` or the Antigravity worker with `--permission-mode inherit`. Antigravity `inherit` uses the effective harness settings, so verify them before dispatch.
 
-Existing Claude `dontAsk` registrations remain readable and removable. `gongyu config show` warns about them. Before dispatching one of these workers, use `gongyu config worker remove` and re-register it with a supported mode. New `dontAsk` registrations fail. Preview the changes with `gongyu apply --dry-run`. After the approved apply, read the generated commands again.
+Existing Claude `dontAsk` registrations remain readable and removable. `gongyu worker list` warns about them. Before dispatching one of these workers, use `gongyu worker remove` and re-register it with a supported mode. New `dontAsk` registrations fail. Preview the changes with `gongyu apply --dry-run`. After the approved apply, read the generated commands again.
 
 ### Upgrade generated worker templates
 
 Earlier releases wrote template values in YAML double quotes. Herdr passes the `command` text to `sh` as written, so a quoted command line runs as one program name and exits with "command not found". Use `gongyu apply --dry-run` or `gongyu apply --check` to review the commands before and after each generated worker template change. After review, run `gongyu apply`. Apply rewrites the generated templates it owns without quotes. Doctor and apply report a hand-written template whose whole `command` is one quoted value that contains whitespace after YAML decoding, and apply stops before it writes. This rule also rejects a quoted path to a single executable that contains spaces. Rewrite a reported line as a plain shell command line. For an executable path, prefer a path without spaces. Otherwise keep every shell escape the path needs, not only the escaped spaces. Remove the enclosing quotes and any YAML escapes such as `\"`, and keep each argument intact.
 
-Gongyu cannot write a template for a model name that contains a colon followed by a space or ends with a colon. `gongyu config worker add` rejects such a name. If an earlier release registered one, apply reports it. Remove it with `gongyu config worker remove` and register a supported name.
+Gongyu cannot write a template for a model name that contains a colon followed by a space or ends with a colon. `gongyu worker add` rejects such a name. If an earlier release registered one, apply reports it. Remove it with `gongyu worker remove` and register a supported name.
 
 ### Upgrade the Claude lead launcher
 
@@ -80,7 +116,7 @@ This release also changes the core Tech Lead policy. Review it with `gongyu show
 
 ## 2. Optional Shell Shortcuts (`cltl` / `atl` / `ctl` / `cxtl`)
 
-Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `gongyu config show`. Include the effort option when the configured effort differs from `default`. Leads inherit harness permission settings except where a launch flag supplies an override. Verify the effective reviewed or stricter human-prompt mode before launch. See [effective permission checks](permissions-and-safety.md#pre-launch-effective-permission-gate).
+Add shortcuts only for approved harnesses if the owner wants quick Tech Lead launch commands. Replace `<...>` placeholders with verified local values from `gongyu lead list`. Include the effort option when the configured effort differs from `default`. Leads inherit harness permission settings except where a launch flag supplies an override. Verify the effective reviewed or stricter human-prompt mode before launch. See [effective permission checks](permissions-and-safety.md#pre-launch-effective-permission-gate).
 
 **Zsh / Bash (`~/.zshrc` or shell overlay):**
 

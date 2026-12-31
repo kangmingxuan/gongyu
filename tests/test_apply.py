@@ -36,7 +36,7 @@ class ApplyTests(HostCase):
                     self.assertIn("--runtime herdr", step)
                     self.assertIn(f"--codex-home {quote(custom_codex)}", step)
                 self.assertNotIn("launch_commands", diagnosed)
-        rejected = self.call("config", "lead", "add", "--actor", "owner", "--harness", "kimi",
+        rejected = self.call("lead", "set", "--actor", "owner", "--harness", "kimi",
                              "--route", "default", "--model", "example", "--effort", "default", code=1)
         self.assertEqual(rejected["error"]["code"], "invalid_state")
         self.assertIn("Kimi is worker-only", rejected["error"]["message"])
@@ -91,8 +91,8 @@ class ApplyTests(HostCase):
         self.assertIn(overlay.read_bytes().decode().strip(), tomllib.loads(
             (self.home / ".codex/tech-lead.config.toml").read_text(encoding="utf-8"))["developer_instructions"])
         self.put(overlay, OVERLAY)
-        self.call("ledger", "decide", "--role", "code-review", "--harness", "agy", "--model", "example",
-                  "--action", "promote-primary", "--actor", "owner", "--route", "default", "--effort", "default",
+        self.call("binding", "promote", "--role", "code-review", "--harness", "agy", "--model", "example",
+                  "--actor", "owner", "--route", "default", "--effort", "default",
                   "--reason", "owner choice")
         matrix = local / "matrix.md"
         expected = matrix.read_bytes()

@@ -38,11 +38,11 @@ class JsonContractTests(HostCase):
         capture("show error", "show", "invalid-asset", code=2)
         capture("uninstall", "uninstall", "--dry-run")
         capture("uninstall error", "uninstall", "--home", "relative", code=2)
-        capture("ledger open missing", "ledger", "open")
-        capture("ledger log missing", "ledger", "log")
-        capture("ledger role list", "ledger", "role", "list")
-        capture("config capability list", "config", "capability", "list")
-        capture("config show", "config", "show")
+        capture("status missing", "status")
+        capture("log missing", "log")
+        capture("role list", "role", "list")
+        capture("capability list", "capability", "list")
+        capture("harness list", "harness", "list")
 
         capture("apply", "apply", *scope)
         capture("apply dry-run existing ledger", "apply", "--dry-run", *scope)
@@ -50,18 +50,19 @@ class JsonContractTests(HostCase):
         with patch.object(sqlite3, "sqlite_version_info", (3, 26, 0)):
             capture("apply existing ledger old sqlite", "apply", *scope)
         lead = ("--harness", "codex", "--route", "default", "--model", "example", "--effort", "high")
-        capture("config lead refusal", "config", "lead", "add", *lead, "--actor", "tech-lead", code=2)
-        capture("config lead add", "config", "lead", "add", *lead, "--actor", "owner")
-        capture("config show with lead", "config", "show")
-        capture("ledger agent", "ledger", "agent", "--harness", "codex", "--model", "example")
+        capture("lead refusal", "lead", "set", *lead, "--actor", "tech-lead", code=2)
+        capture("lead set", "lead", "set", *lead, "--actor", "owner")
+        capture("lead list", "lead", "list")
+        capture("worker list", "worker", "list")
+        capture("agent show", "agent", "show", "--harness", "codex", "--model", "example")
         self.put(".agents/local/tech-lead.md", "## Active Matrix\n")
         capture("doctor strict legacy overlay", "doctor", "--strict", code=1)
         self.put(".agents/local/tech-lead.md", "## Owner-Approved Deviations\n### Decision\n- Scope and date.\n")
         self.call("apply")
         capture("doctor strict ready", "doctor", "--strict")
-        capture("ledger acceptance record", "ledger", "acceptance", "record", "--harness", "codex",
+        capture("acceptance add", "acceptance", "add", "--harness", "codex",
                 "--launch-mode", "worker", "--result", "pass", "--report", "drill.md")
-        capture("ledger acceptance list", "ledger", "acceptance", "list")
+        capture("acceptance list", "acceptance", "list")
         probed = self.call("doctor", "--probe-versions", "--strict")
         command_reports["doctor probed acceptances"] = {
             "clis": {name: {key: info[key] for key in ("acceptances", "current_route", "route_verified", "route_hint")}
@@ -74,48 +75,49 @@ class JsonContractTests(HostCase):
                  "Dated approval in paragraph form.\n")
         self.call("apply")
         capture("doctor strict overlay warnings", "doctor", "--strict")
-        capture("config lead remove", "config", "lead", "remove", "--harness", "codex", "--actor", "owner")
+        capture("lead remove", "lead", "remove", "--harness", "codex", "--actor", "owner")
         capture("doctor strict unset lead", "doctor", "--strict", code=1)
-        capture("ledger role add", "ledger", "role", "add", "custom", "--definition", "Review contracts",
+        capture("role add", "role", "add", "custom", "--definition", "Review contracts",
                 "--verification", "Run contract checks")
-        capture("config capability add", "config", "capability", "add", "evidence", "--description", "Read evidence")
-        capture("config route", "config", "route", "--harness", "codex", "--route", "edge")
-        capture("config capabilities", "config", "capabilities", "--harness", "codex", "--set", "evidence")
-        assign = ("ledger", "assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "custom",
+        capture("capability add", "capability", "add", "evidence", "--description", "Read evidence")
+        capture("harness set", "harness", "set", "--harness", "codex", "--route", "edge", "--capability", "evidence")
+        assign = ("assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "custom",
                   "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
-        capture("ledger assign", *assign)
-        capture("ledger assign error", *assign, "--role", "implementatio", "--attempt-id", "bad", code=2)
-        capture("ledger note set", "ledger", "note", "set", "--harness", "codex", "--note", "Check test output")
-        capture("ledger note list", "ledger", "note", "list")
-        capture("ledger open", "ledger", "open")
-        capture("ledger note clear", "ledger", "note", "clear", "--harness", "codex")
-        capture("ledger remove-agent error", "ledger", "remove-agent", "--actor", "owner", "--reason", "Withdrawn",
+        capture("assign", *assign)
+        capture("assign error", *assign, "--role", "implementatio", "--attempt-id", "bad", code=2)
+        capture("note set", "note", "set", "--harness", "codex", "--note", "Check test output")
+        capture("note list", "note", "list")
+        capture("status", "status")
+        capture("note remove", "note", "remove", "--harness", "codex")
+        capture("agent remove error", "agent", "remove", "--actor", "owner", "--reason", "Withdrawn",
                 "--harness", "codex", "--model", "example", "--route", "edge", "--effort", "default", code=1)
-        capture("ledger assess", "ledger", "assess", "--attempt-id", "attempt", "--outcome", "pass",
+        capture("assess", "assess", "--attempt-id", "attempt", "--outcome", "pass",
                 "--scope-clean", "true")
-        capture("ledger decide", "ledger", "decide", "--action", "cooldown", "--actor", "tech-lead",
+        capture("cooldown add", "cooldown", "add", "--actor", "tech-lead",
                 "--scope", "agent",
                 "--harness", "codex", "--model", "example", "--route", "edge", "--effort", "default",
                 "--expires-in", "1h", "--reason", "Rate limit")
-        capture("ledger matrix", "ledger", "matrix", "--capability", "evidence")
-        capture("ledger log", "ledger", "log")
-        capture("ledger remove-agent", "ledger", "remove-agent", "--actor", "owner", "--reason", "Withdrawn",
+        capture("cooldown list", "cooldown", "list")
+        capture("grant list", "grant", "list")
+        capture("matrix", "matrix", "--capability", "evidence")
+        capture("log", "log")
+        capture("agent remove", "agent", "remove", "--actor", "owner", "--reason", "Withdrawn",
                 "--harness", "codex", "--model", "example", "--route", "edge", "--effort", "default")
 
         # Confirm nested usage failures use the leaf help topic.
         with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
-            code = main(["config", "capability", "add", "--json"])
+            code = main(["capability", "add", "--json"])
         self.assertEqual(code, 2)
         error = json.loads(out.getvalue())
         # argparse wording can vary by Python version.
         error["error"]["message"] = "<parser-message>"
-        command_reports["config nested error"] = error
+        command_reports["nested usage error"] = error
         return command_reports
 
     def normalized_reports(self):
         with patch.object(ledger, "now", return_value=datetime(2026, 1, 1, tzinfo=timezone.utc)):
             reports = self.exercise()
-        reports["ledger remove-agent"]["archive"] = "<verified-archive>"
+        reports["agent remove"]["archive"] = "<verified-archive>"
         for report in reports.values():
             report["version"] = "<release>" if report["version"] == __version__ else report["version"]
             if "next" in report:
@@ -171,3 +173,68 @@ class JsonContractTests(HostCase):
         for command, report in expected.items():
             with self.subTest(command=command):
                 self.assert_contract(report, actual[command])
+
+    def test_root_help_groups(self):
+        with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
+            main(["--help"])
+        self.assertEqual(stop.exception.code, 0)
+        labels = {
+            "Daily": "status, matrix, assign, assess, log",
+            "Decisions": "grant, cooldown, binding, agent",
+            "Settings": "harness, acceptance, lead, worker, note, role, capability",
+            "Install": "doctor, apply, uninstall, show",
+        }
+        for section, names in labels.items():
+            self.assertRegex(out.getvalue(), rf"(?m)^ +{section} +{names}$")
+
+    def test_legacy_commands_return_migration_hints_without_dispatching(self):
+        commands = {
+            "ledger open": "status",
+            "ledger assign": "assign",
+            "ledger assess": "assess",
+            "ledger matrix": "matrix",
+            "ledger log": "log",
+            "ledger agent": "agent show",
+            "ledger remove-agent": "agent remove",
+            "ledger note": "note",
+            "ledger note list": "note list",
+            "ledger note set": "note set",
+            "ledger note clear": "note remove",
+            "ledger acceptance": "acceptance",
+            "ledger acceptance list": "acceptance list",
+            "ledger acceptance record": "acceptance add",
+            "ledger role": "role",
+            "ledger role list": "role list",
+            "ledger role add": "role add",
+            "ledger decide --action approve-grant": "grant add",
+            "ledger decide --action=cooldown": "cooldown add",
+            "ledger decide --action revoke": "grant revoke or gongyu cooldown revoke, according to the decision kind",
+            "ledger decide --action promote-primary": "binding promote",
+            "ledger decide --action clear-primary": "binding clear-primary",
+            "ledger decide --action retire": "binding retire",
+            "ledger decide --action retest": "binding retest",
+            "config show": "harness list, gongyu lead list, and gongyu worker list",
+            "config route": "harness set",
+            "config capabilities": "harness set",
+            "config lead": "lead",
+            "config lead add": "lead set",
+            "config lead remove": "lead remove",
+            "config worker": "worker",
+            "config worker add": "worker add",
+            "config worker remove": "worker remove",
+            "config capability": "capability",
+            "config capability list": "capability list",
+            "config capability add": "capability add",
+        }
+        with patch("gongyu.cli.run") as dispatch:
+            for old, current in commands.items():
+                with self.subTest(old=old), redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main([*old.split(), "--home", str(self.home), "--json", "--help"]), 2)
+                    report = json.loads(out.getvalue())
+                    self.assertEqual(report["error"]["code"], "invalid_usage")
+                    self.assertEqual(report["error"]["hint"], f"Use gongyu {current}.")
+            dispatch.assert_not_called()
+        for group in ("ledger", "config"):
+            with self.subTest(group=group), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main([group]), 2)
+                self.assertIn("gongyu --help", err.getvalue())

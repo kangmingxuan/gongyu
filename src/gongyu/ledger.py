@@ -148,7 +148,7 @@ def require_catalog_name(db, table, name, *, args):
     is_role = table == "roles"
     kind = "role" if is_role else "capability"
     matches = get_close_matches(name, rows, n=1, cutoff=0 if is_role else 0.6)
-    query = "ledger role list" if is_role else "config capability list"
+    query = "role list" if is_role else "capability list"
     suggestion = f"Did you mean {matches[0]!r}? " if matches else ""
     raise LedgerError("unknown_role" if is_role else "unknown_capability", f"Unknown {kind}: {name!r}.",
                       f"{suggestion}Run {follow(args, query)}.")
@@ -156,7 +156,7 @@ def require_catalog_name(db, table, name, *, args):
 
 def require_new_catalog_use(row, table):
     if row.get("collision"):
-        query = "ledger role list" if table == "roles" else "config capability list"
+        query = "role list" if table == "roles" else "capability list"
         raise LedgerError("catalog_collision", f"Local catalog name {row['name']!r} conflicts with a packaged name.",
                           f"Choose a different name with 'gongyu {query}'.")
 
@@ -500,7 +500,7 @@ def resolve_attempt(db, args):
         if matches:
             raise LedgerError("ambiguous_attempt", f"Ambiguous attempt ID {attempt_id!r}. Use a full ID: " + ", ".join(map(repr, matches)))
     raise LedgerError("unknown_attempt", f"Unknown attempt ID: {attempt_id!r}. Use an exact ID or at least {MIN_PREFIX} characters. "
-                     f"Run {follow(args, 'ledger open -v')} or use --json for full pending IDs. "
+                     f"Run {follow(args, 'status -v')} or use --json for full pending IDs. "
                      "For closed attempts, check the original assign receipt.")
 
 
@@ -729,8 +729,6 @@ def assess(db, args, at):
 
 def decision_expiry(args, current):
     if args.action not in ("approve-grant", "cooldown"):
-        if args.expires_at is not None or args.expires_in is not None:
-            raise UsageError("Only approve-grant and cooldown accept --expires-at or --expires-in")
         return None
     if args.expires_in is not None:
         match = re.fullmatch(r"([0-9]+)([mhd])", args.expires_in)
@@ -741,8 +739,6 @@ def decision_expiry(args, current):
             return timestamp(current + timedelta(minutes=minutes))
         except (ValueError, OverflowError) as exc:
             raise UsageError("--expires-in exceeds the supported time range") from exc
-    if args.expires_at is None:
-        raise UsageError(f"{args.action} requires --expires-at or --expires-in")
     try:
         value = datetime.fromisoformat(args.expires_at)
         if value.tzinfo is None:
@@ -760,20 +756,13 @@ def validate_decision(args):
         raise UsageError("A decision requires a reason")
     if args.action == "approve-grant":
         if args.actor != "owner":
-            raise UsageError("approve-grant requires --actor owner")
+            raise UsageError("grant add requires --actor owner")
         if not (args.target or "").strip() or "*" in args.target:
             raise UsageError("An approval requires an exact --target")
-    elif args.target is not None:
-        raise UsageError("--target is only valid for approve-grant")
-    selected = any(getattr(args, key) is not None for key in KEY)
-    if args.scope is not None and args.action != "cooldown":
-        raise UsageError("--scope is only valid for cooldown")
     if args.action == "revoke":
-        if args.decision_id is None or args.attempt_id is not None or selected:
-            raise UsageError("revoke requires --decision-id without an attempt or binding selector")
-    elif args.decision_id is not None:
-        raise UsageError("--decision-id is only valid for revoke")
-    elif args.scope == "pool":
+        return
+    selected = any(getattr(args, key) is not None for key in KEY)
+    if args.scope == "pool":
         if (args.route is None or bool(args.harness) != (args.route == "default")
                 or any((args.attempt_id, args.model, args.effort, args.role))):
             raise UsageError("Pool cooldown requires --route and accepts --harness only for route default, "
@@ -802,11 +791,15 @@ def decide(db, args, at):
     attempt_id = None
     target = {}
     if args.action == "revoke":
-        original = db.execute(f"""SELECT d.event_id FROM decisions d JOIN events e ON e.id=d.event_id
+        original = db.execute(f"""SELECT d.action FROM decisions d JOIN events e ON e.id=d.event_id
             WHERE d.event_id=:id AND {ACTIVE_DECISIONS}""", {"id": args.decision_id, "at": at}).fetchone()
         if not original:
             raise LedgerError("inactive_decision", f"Decision {args.decision_id} is not an active grant or cooldown.",
-                              f"Run {follow(args, 'ledger open -v')}.")
+                              f"Run {follow(args, args.command + ' list')}.")
+        kind = "grant" if original["action"] == "approve-grant" else "cooldown"
+        if kind != args.command:
+            raise LedgerError("decision_kind_mismatch", f"Decision {args.decision_id} is an active {kind}.",
+                              f"Use {follow(args, kind + ' revoke')}.")
         target["revokes"] = args.decision_id
     elif args.scope == "pool":
         target.update(pool_route=args.route, pool_harness=args.harness)
@@ -1020,7 +1013,7 @@ def validate_args(args, command):
     text_fields = {"task_id", "attempt_id", "harness", "model", "role", "route", "effort", "mode", "trust_level",
                    "reason", "harness_version", "brief", "terminal_id", "worktree", "outcome", "assessor",
                    "evidence", "target_rev", "scope_clean", "lesson", "actor", "target", "expires_at",
-                   "expires_in", "evidence_ids", "scope", "name", "definition", "verification", "description", "set",
+                   "expires_in", "evidence_ids", "scope", "name", "definition", "verification", "description",
                    "report", "note", "permission_mode"}
     required_text = {"task_id", "attempt_id", "model", "role", "route", "effort", "assessor", "harness_version",
                      "definition", "verification", "description", "report", "note"}
@@ -1038,16 +1031,16 @@ def validate_args(args, command):
             setattr(args, key, value.strip().lower())
     if getattr(args, "harness", None) is not None and args.harness not in HARNESSES:
         raise UsageError("Choose a supported --harness: " + ", ".join(HARNESSES))
-    if command in ("lead_add", "lead_remove") and args.actor != "owner":
-        raise UsageError("config lead requires --actor owner")
+    if command in ("lead_set", "lead_remove") and args.actor != "owner":
+        raise UsageError("lead changes require --actor owner")
     if command == "note_set" and len(args.note) > NOTE_LIMIT:
         raise UsageError(f"--note must be at most {NOTE_LIMIT} characters")
-    lead_operation = (command == "lead_add"
-                      or command == "acceptance_record" and args.launch_mode == "lead")
+    lead_operation = (command == "lead_set"
+                      or command == "acceptance_add" and args.launch_mode == "lead")
     if lead_operation and args.harness is not None and args.harness not in harnesses.LEAD_HARNESSES:
         raise LedgerError("invalid_state", f"{args.harness.capitalize()} is worker-only.",
-                          "Run gongyu config show to find a lead-capable harness.")
-    if command in ("route", "lead_add", "worker_add", "note_set", "acceptance_record"):
+                          "Run gongyu harness list -v to find a lead-capable harness.")
+    if command in ("harness_set", "lead_set", "worker_add", "note_set", "acceptance_add"):
         validate_identity(model=getattr(args, "model", None), route=getattr(args, "route", None),
                           effort=getattr(args, "effort", None))
     for key in ("decision_id", "supersedes"):
@@ -1063,7 +1056,12 @@ def validate_args(args, command):
             raise UsageError("Use nonnegative 64-bit counts and finite nonnegative elapsed time")
     elif command == "decide":
         validate_decision(args)
-    elif command == "matrix":
+    elif command in ("harness_set", "matrix"):
+        if command == "harness_set":
+            if args.route is None and args.capability is None and not args.clear_capabilities:
+                raise UsageError("Specify --route, --capability, or --clear-capabilities")
+            if args.capability is not None and len(set(args.capability)) != len(args.capability):
+                raise UsageError("--capability requires distinct capability names")
         for name in args.capability or ():
             if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", name):
                 raise UsageError("--capability requires a lowercase catalog name")
@@ -1071,7 +1069,7 @@ def validate_args(args, command):
         raise UsageError("--limit requires a positive 64-bit integer")
     elif command in ("role_add", "capability_add") and not re.fullmatch(r"[a-z][a-z0-9-]*", args.name):
         raise UsageError("Catalog names must start with a lowercase letter and use lowercase letters, digits or hyphens")
-    elif command == "agent":
+    elif command == "agent_show":
         if args.attempt_id is not None:
             if any(getattr(args, key) is not None for key in AGENT_KEY):
                 raise UsageError("Use --attempt-id without --harness, --model, --route, or --effort")
@@ -1081,11 +1079,11 @@ def validate_args(args, command):
         validate_worker_mode(args.harness, args.permission_mode)
         if warning := harnesses.effort_warning(args.harness, args.effort):
             raise UsageError(warning)
-    elif command == "remove-agent":
+    elif command == "agent_remove":
         if args.actor != "owner":
-            raise UsageError("remove-agent requires --actor owner")
+            raise UsageError("agent remove requires --actor owner")
         if not args.reason.strip():
-            raise UsageError("remove-agent requires a reason")
+            raise UsageError("agent remove requires a reason")
 
 
 def configured_routes(db):
@@ -1096,7 +1094,7 @@ def current_route(db, args):
     route = default_route(db, args.harness) if db is not None else "default"
     if args.route is not None and args.route != route:
         raise UsageError(f"--route must match the current route for {args.harness} ({route!r}). "
-                         "Use gongyu config route to change it after configuring the harness.")
+                         "Use gongyu harness set to change it after configuring the harness.")
     validate_identity(route=route)
     return route
 
@@ -1137,10 +1135,10 @@ def leads(db):
 
 def write_lead(db, args, at):
     report = {}
-    if args.lead_command == "remove":
+    if args.subcommand == "remove":
         if db is None or not db.execute("DELETE FROM leads WHERE harness=?", (args.harness,)).rowcount:
             raise LedgerError("invalid_state", f"No Tech Lead is registered for {args.harness}.",
-                              f"Run {follow(args, 'config show')}.")
+                              f"Run {follow(args, 'lead list')}.")
     else:
         args.route = current_route(db, args)
         agent = agent_for(db, args, create=True)
@@ -1214,35 +1212,37 @@ def write_worker(db, args, command):
         other_keys = (other for other in keys if other != key)
         if any(herdr.template_filename_key(herdr.template_name(*other)) == filename for other in other_keys):
             raise LedgerError("invalid_state", "Worker identities map to the same Herdr filename.",
-                              f"Choose another identity or remove the existing worker. Run {follow(args, 'config show')}.")
+                              f"Choose another identity or remove the existing worker. Run {follow(args, 'worker list')}.")
         return {"workers": rows}
     elif not db.execute("DELETE FROM workers WHERE harness=? AND model=? AND effort=?", key).rowcount:
-        raise LedgerError("invalid_state", "Worker not found. Run gongyu config show to see the current list.")
+        raise LedgerError("invalid_state", "Worker not found. Run gongyu worker list to see the current list.")
     return {"workers": workers(db)}
 
 
-def config_show(db):
+def harness_settings(db):
     routes, capabilities = {}, {}
     if db is not None:
         routes = configured_routes(db)
         for row in db.execute("SELECT * FROM harness_capabilities ORDER BY capability"):
             capabilities.setdefault(row["harness"], []).append(row["capability"])
+    return [
+        {"harness": key, "default_route": routes.get(key, "default"),
+         "capabilities": capabilities.get(key, []), "can_lead": descriptor.lead is not None,
+         "worker_permission_modes": list(harnesses.WORKER_PERMISSION_MODES.get(key, ())),
+         "effort_choices": harnesses.effort_choices(key),
+         "launch_guards": {"nested_delegation": descriptor.nested_delegation, "hc_lifecycle": descriptor.hc_lifecycle}}
+        for key, descriptor in harnesses.REGISTRY.items()
+    ]
+
+
+def worker_report(db):
     registered = workers(db)
     warnings = [
         f"Claude worker {row['model']} ({row['effort']}) uses legacy dontAsk. "
         "Remove and re-register the worker before dispatch."
         for row in registered if (row["harness"], row["permission_mode"]) == ("claude", "dontAsk")
     ]
-    return {"leads": leads(db), "workers": registered, **({"warnings": warnings} if warnings else {}),
-            "harnesses": [
-                {"harness": key, "default_route": routes.get(key, "default"),
-                 "capabilities": capabilities.get(key, []), "can_lead": descriptor.lead is not None,
-                 "worker_permission_modes": list(harnesses.WORKER_PERMISSION_MODES.get(key, ())),
-                 "effort_choices": harnesses.effort_choices(key),
-                 "launch_guards": {"nested_delegation": descriptor.nested_delegation,
-                                   "hc_lifecycle": descriptor.hc_lifecycle}}
-                for key, descriptor in harnesses.REGISTRY.items()
-            ]}
+    return {"workers": registered, **({"warnings": warnings} if warnings else {})}
 
 
 def matches_decision(row, identity):
@@ -1268,11 +1268,11 @@ def agent_cards(db, args):
         ORDER BY effort""", (harness, route, model, effort, effort)).fetchall()
     if not agents:
         raise LedgerError("unknown_agent", "No agent matches the selector.",
-                          f"Run {follow(args, 'config show')} to check registered workers and default routes.")
+                          f"Run {follow(args, 'worker list')} for registered workers and {follow(args, 'harness list')} for default routes.")
 
     at = timestamp(now())
-    config = config_show(db)
-    settings = next((row for row in config["harnesses"] if row["harness"] == harness), None)
+    registered_leads, registered_workers = leads(db), workers(db)
+    settings = next((row for row in harness_settings(db) if row["harness"] == harness), None)
     notes = worker_notes(db, harness, model=model)
     acceptances = [row for row in latest_acceptances(db) if (row["harness"], row["route"]) == (harness, route)]
     decisions = event_log(db, at, active_only=True)["decisions"]
@@ -1280,8 +1280,8 @@ def agent_cards(db, args):
     cards = []
     for agent in agents:
         identity = {key: agent[key] for key in AGENT_KEY}
-        is_lead = identity in config["leads"]
-        worker = next((row for row in config["workers"]
+        is_lead = identity in registered_leads
+        worker = next((row for row in registered_workers
                        if all(row[k] == identity[k] for k in ("harness", "model", "effort"))), None)
         if worker:
             worker = dict(worker, shared_across_routes=True,
@@ -1299,12 +1299,10 @@ def agent_cards(db, args):
     return {"cards": cards}
 
 
-def config_write(db, args, command, at):
+def set_harness(db, args, at):
     report = {}
-    if command == "capabilities":
-        capabilities = [v.strip() for v in args.set.split(",")] if args.set.strip() else []
-        if len(set(capabilities)) != len(capabilities):
-            raise UsageError("--set requires distinct capability names")
+    if args.capability is not None or args.clear_capabilities:
+        capabilities = args.capability or []
         for name in capabilities:
             row = require_catalog_name(db, "capabilities", name, args=args)
             require_new_catalog_use(row, "capabilities")
@@ -1312,7 +1310,7 @@ def config_write(db, args, command, at):
             ON CONFLICT (harness) DO UPDATE SET updated_at=excluded.updated_at""", (args.harness, at))
         db.execute("DELETE FROM harness_capabilities WHERE harness=?", (args.harness,))
         db.executemany("INSERT INTO harness_capabilities VALUES (?,?)", ((args.harness, v) for v in capabilities))
-    else:
+    if args.route is not None:
         previous = default_route(db, args.harness)
         if previous != args.route:
             report["warnings"] = [
@@ -1322,7 +1320,7 @@ def config_write(db, args, command, at):
         db.execute("""INSERT INTO harness_settings(harness,default_route,updated_at) VALUES (?,?,?)
             ON CONFLICT (harness) DO UPDATE SET default_route=excluded.default_route, updated_at=excluded.updated_at""",
             (args.harness, args.route, at))
-    report["settings"] = next(row for row in config_show(db)["harnesses"] if row["harness"] == args.harness)
+    report["settings"] = next(row for row in harness_settings(db) if row["harness"] == args.harness)
     return report
 
 
@@ -1345,11 +1343,16 @@ def matrix_report(db, rows, args):
     notice = ""
     if not args.all_routes:
         rows, notice = select_current_routes(db, rows, show_notice=not capabilities)
+    tags = {row["harness"]: row["capabilities"] for row in harness_settings(db)} if capabilities or args.json else {}
     if capabilities:
-        tagged = {row["harness"] for row in config_show(db)["harnesses"]
-                  if set(capabilities).issubset(row["capabilities"])}
-        rows = [row for row in rows if row["harness"] in tagged]
+        required = set(capabilities)
+        rows = [row for row in rows if required.issubset(tags.get(row["harness"], ()))]
     report = {"rows": rows, "markdown": render(rows, notice), "routes": "all" if args.all_routes else "current"}
+    if args.json:
+        roles = {args.role} if args.role is not None else {row["role"] for row in rows}
+        report["roles"] = [{key: row[key] for key in ("name", "definition", "verification")}
+                           for row in catalog(db, "roles") if row["name"] in roles]
+        report["capabilities"] = {key: tags.get(key, []) for key in sorted({row["harness"] for row in rows})}
     if notice and not args.json:
         report["route_notice"] = notice
     return report
@@ -1442,9 +1445,13 @@ def read_report(db, args, command):
             query += " WHERE harness=?"
             params = (args.harness,)
         return {"acceptances": [dict(row) for row in db.execute(query + " ORDER BY id DESC", params)]}
-    if command == "show":
-        return config_show(db)
-    if command == "agent":
+    if command == "harness_list":
+        return {"harnesses": harness_settings(db)}
+    if command == "lead_list":
+        return {"leads": leads(db)}
+    if command == "worker_list":
+        return worker_report(db)
+    if command == "agent_show":
         return agent_cards(db, args)
     if command in ("role_list", "capability_list"):
         table = "roles" if command == "role_list" else "capabilities"
@@ -1452,6 +1459,10 @@ def read_report(db, args, command):
     at = timestamp(now())
     if command == "matrix":
         return matrix_report(db, matrix_rows(db, at) if db is not None else [], args)
+    if command in ("grant_list", "cooldown_list"):
+        action = "approve-grant" if command == "grant_list" else "cooldown"
+        decisions = event_log(db, at, active_only=True)["decisions"] if db is not None else []
+        return {"decisions": [row for row in decisions if row["action"] == action]}
     if command == "log" and args.role is not None:
         require_catalog_name(db, "roles", args.role, args=args)
     if db is None:
@@ -1459,7 +1470,7 @@ def read_report(db, args, command):
         if command == "log":
             report.update(assessments=[], transitions=[])
         return report
-    if command == "open":
+    if command == "status":
         return open_items(db, at, abbreviate=not (args.json or args.verbose))
     return history(db, args, at)
 
@@ -1493,9 +1504,9 @@ def remove_agent(db, args, at, path, matrix, info):
 def write_report(db, args, command, at):
     if command == "note_set":
         return set_worker_note(db, args, at)
-    if command == "note_clear":
+    if command == "note_remove":
         return clear_worker_note(db, args)
-    if command == "acceptance_record":
+    if command == "acceptance_add":
         route = current_route(db, args)
         row = dict(harness=args.harness, harness_version=args.harness_version,
                    route=route, launch_mode=args.launch_mode,
@@ -1508,12 +1519,12 @@ def write_report(db, args, command, at):
         return assess(db, args, at)
     if command == "decide":
         return decide(db, args, at)
-    if command in ("lead_add", "lead_remove"):
+    if command in ("lead_set", "lead_remove"):
         return write_lead(db, args, at)
     if command in ("worker_add", "worker_remove"):
         return write_worker(db, args, command)
-    if command in ("route", "capabilities"):
-        return config_write(db, args, command, at)
+    if command == "harness_set":
+        return set_harness(db, args, at)
     if command in ("role_add", "capability_add"):
         table = "roles" if command == "role_add" else "capabilities"
         key = "role" if command == "role_add" else "capability"
@@ -1522,14 +1533,15 @@ def write_report(db, args, command, at):
 
 
 def run(home, args):
-    command = (getattr(args, "catalog_command", None) or getattr(args, "config_command", None)
-               or getattr(args, "note_command", None) or args.ledger_command)
-    if command in ("worker", "lead"):
-        command += "_" + getattr(args, command + "_command")
+    command = args.command
+    if getattr(args, "action", None) is not None:
+        command = "decide"
+    elif getattr(args, "subcommand", None) is not None:
+        command += "_" + args.subcommand
     validate_args(args, command)
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"
-    if command == "remove-agent" and args.dry_run:
+    if command == "agent_remove" and args.dry_run:
         if database_info(path) is None:
             raise LedgerError("unknown_agent", "No agent matches the removal selector.")
         with read_database(path) as db:
@@ -1549,7 +1561,7 @@ def run(home, args):
             return {"dry_run": True, "agent": {k: agent[k] for k in AGENT_KEY}, "bindings": bindings,
                     "events": events, "details": details, "worker_notes": notes,
                     "archive_directory": str(path.parent / "archive"), "matrix": str(matrix)}
-    if command in ("open", "log", "show", "agent", "role_list", "capability_list", "acceptance_list", "note_list") or (
+    if command.endswith("_list") or command in ("status", "log", "agent_show") or (
             command == "matrix" and not args.refresh):
         if database_info(path) is None:
             return read_report(None, args, command)
@@ -1557,26 +1569,26 @@ def run(home, args):
             return read_report(db, args, command)
 
     with paths.installation_lock(home, timeout=5):
-        if command == "note_clear" and database_info(path) is None:
+        if command == "note_remove" and database_info(path) is None:
             return clear_worker_note(None, args)
         if command == "lead_remove" and database_info(path) is None:
             return write_lead(None, args, None)
-        if command in ("worker_add", "lead_add"):
+        if command in ("worker_add", "lead_set"):
             receipt = saved_record(home / ".agents/gongyu.json")
             selected = receipt["harnesses"] if receipt else []
             if args.harness not in selected:
-                if command == "lead_add":
+                if command == "lead_set":
                     raise LedgerError("invalid_state", f"Tech Lead harness {args.harness} is not selected in the installation receipt.",
-                                      "Run gongyu apply to select the harness, then retry gongyu config lead add.")
+                                      "Run gongyu apply to select the harness, then retry gongyu lead set.")
                 expanded = ",".join([*selected, args.harness])
                 raise LedgerError("invalid_state", f"Worker harness {args.harness} is not selected in the installation receipt.",
                                   f"Run {follow(args, f'apply --harnesses {expanded}')} with the intended runtime "
-                                  "and installation home flags, then retry gongyu config worker add.")
+                                  "and installation home flags, then retry gongyu worker add.")
         require_writer_sqlite()
         database = check_database_creation(path)
         if command == "assign" and args.harness_version is None:
             observe_new_attempt(path, database, args)
-        elif command == "acceptance_record":
+        elif command == "acceptance_add":
             if args.route is not None:
                 with read_database(path) if database else nullcontext() as db:
                     current_route(db, args)
@@ -1590,7 +1602,7 @@ def run(home, args):
                 sync_catalogs(empty)
                 if command == "matrix":
                     matrix_report(empty, [], args)
-                elif command == "remove-agent":
+                elif command == "agent_remove":
                     prepare_removal(empty, args)
                 else:
                     write_report(empty, copy(args), command, timestamp(now()))
@@ -1600,13 +1612,14 @@ def run(home, args):
             at = timestamp(now())
             after = high_water(db)
             sync_catalogs(db)
-            rebuild = command in ("assess", "decide", "matrix", "remove-agent", "route")
+            route_update = command == "harness_set" and args.route is not None
+            rebuild = command in ("assess", "decide", "matrix", "agent_remove") or route_update
             info = paths.regular(matrix) if rebuild else None
-            if command == "route" and info is None:
+            if route_update and info is None:
                 rebuild = False  # A route change refreshes an existing snapshot; it does not create one.
             if info and info.st_nlink != 1:
                 raise ValueError("Expected an independent matrix file")
-            if command == "remove-agent":
+            if command == "agent_remove":
                 return remove_agent(db, args, at, path, matrix, info)
             report = write_report(db, args, command, at)
             check_payloads(db, after)

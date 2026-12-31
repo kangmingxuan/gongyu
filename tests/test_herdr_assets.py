@@ -32,7 +32,7 @@ class HerdrAssetTests(HostCase):
         self.put(".agents/local/tech-lead.md", OVERLAY)
 
     def worker(self, operation, harness="codex", model="vendor/example:preview", effort="high", *options, code=0):
-        return self.call("config", "worker", operation, "--harness", harness,
+        return self.call("worker", operation, "--harness", harness,
                          f"--model={model}", f"--effort={effort}", *options, code=code)
 
     def install(self, *, worker=False, lead="codex"):
@@ -113,18 +113,18 @@ class HerdrAssetTests(HostCase):
         self.call("doctor", "--strict", *self.flags)
 
     def test_worker_list_and_captured_permission_modes(self):
-        self.assertEqual(self.call("config", "show")["workers"], [])
+        self.assertEqual(self.call("worker", "list")["workers"], [])
         self.call("apply", "--harnesses", "all", "--runtime", "none")
         expected = dict(harness="codex", model="vendor/example:preview", effort="high", permission_mode=None)
         self.worker("add")
-        self.assertEqual(self.call("config", "show")["workers"], [expected])
+        self.assertEqual(self.call("worker", "list")["workers"], [expected])
         duplicate = self.worker("add", effort="HIGH", code=1)
         self.assertIn("already exists", duplicate["error"]["message"])
         with redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(main(["config", "show", "--home", str(self.home), "--color=never"]), 0)
+            self.assertEqual(main(["worker", "list", "--home", str(self.home), "--color=never"]), 0)
         self.assertIn(expected["model"], out.getvalue())
         self.worker("remove")
-        self.assertEqual(self.call("config", "show")["workers"], [])
+        self.assertEqual(self.call("worker", "list")["workers"], [])
         self.assertIn("not found", self.worker("remove", code=1)["error"]["message"])
         for value in ("-bad", "bad;model"):
             self.worker("add", model=value, code=2)
@@ -146,7 +146,7 @@ class HerdrAssetTests(HostCase):
                         args = harnesses.worker_argv(harness, mode, "default", mode)
                         self.assertEqual(args[args.index(flag) + 1], mode)
         self.worker("add", "agy", "inherited", "default", "--permission-mode", "inherit")
-        self.assertEqual({w["permission_mode"] for w in self.call("config", "show")["workers"]},
+        self.assertEqual({w["permission_mode"] for w in self.call("worker", "list")["workers"]},
                          {"acceptEdits", "accept-edits", "auto", "manual", "inherit"})
 
     def test_programs_create_update_and_preserve_other_keys(self):
@@ -212,7 +212,7 @@ class HerdrAssetTests(HostCase):
         self.assertEqual(len(parse_record(self.receipt.read_bytes())["herdr_assets"]["program_digests"]), 2)
         self.worker("add")
         for harness in ("codex", "agy"):
-            self.call("config", "lead", "remove", "--harness", harness, "--actor", "owner")
+            self.call("lead", "remove", "--harness", harness, "--actor", "owner")
             report = self.call("apply", *self.flags)
             self.assertEqual([a["status"] for a in report["actions"] if a["group"] == "herdr-programs"], ["update"])
             del data["programs"][herdr.PROGRAM_KEYS[harness]]
@@ -226,7 +226,7 @@ class HerdrAssetTests(HostCase):
         self.call("apply", *self.flags, "--harnesses", "agy")
         self.assertEqual(self.programs.read_bytes(), before)
         self.assertIn("codex-tech-lead", parse_record(self.receipt.read_bytes())["herdr_assets"]["program_digests"])
-        self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")
+        self.call("lead", "remove", "--harness", "codex", "--actor", "owner")
         self.programs.unlink()
         self.call("apply", *self.flags)
         self.assertFalse(self.programs.exists())
@@ -248,8 +248,8 @@ class HerdrAssetTests(HostCase):
 
     def test_registered_worker_permits_pruning_after_last_agent_removal(self):
         self.install(worker=True)
-        self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")
-        self.call("ledger", "remove-agent", "--harness", "codex", "--route", "default", "--model", "example",
+        self.call("lead", "remove", "--harness", "codex", "--actor", "owner")
+        self.call("agent", "remove", "--harness", "codex", "--route", "default", "--model", "example",
                   "--effort", "default", "--actor", "owner", "--reason", "retire lead")
         report = self.call("apply", *self.flags)
         self.assertEqual([a["status"] for a in report["actions"] if a["group"] == "herdr-programs"], ["update"])
@@ -329,7 +329,7 @@ class HerdrAssetTests(HostCase):
         receipt = self.receipt.read_bytes()
         for lead in ("codex", "claude", None):
             if lead is None:
-                self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner")
+                self.call("lead", "remove", "--harness", "codex", "--actor", "owner")
             else:
                 self.set_lead(lead, model="another example")
             for command in ("apply", "doctor"):
@@ -347,7 +347,7 @@ class HerdrAssetTests(HostCase):
         self.set_lead()
         self.call("apply", *self.flags)
         receipt = json.loads(self.receipt.read_bytes())
-        self.call("config", "lead", "remove", "--harness", "claude", "--actor", "owner")
+        self.call("lead", "remove", "--harness", "claude", "--actor", "owner")
         receipt["schema_version"] = 3
         keys = ["claude-tech-lead", "codex-tech-lead"]
         receipt["herdr_assets"] = {"templates": {}, "programs": keys}
@@ -390,7 +390,7 @@ class HerdrAssetTests(HostCase):
                 self.assertEqual(report["error"]["code"], "invalid_state")
                 self.assertIn("codex", report["error"]["message"])
                 self.assertIn("gongyu apply --harnesses", report["error"]["hint"])
-                self.assertEqual(self.call("config", "show")["workers"], [])
+                self.assertEqual(self.call("worker", "list")["workers"], [])
                 self.assertEqual(self.database.read_bytes() if self.database.exists() else None, original)
 
     def test_legacy_out_of_scope_worker_blocks_apply_and_doctor(self):
@@ -409,7 +409,7 @@ class HerdrAssetTests(HostCase):
                     self.assertNotIn("codex", {row["harness"] for row in report["permissions"]["issues"]})
                 issue, = report["issues"]
                 self.assertIn("codex", issue)
-                self.assertIn("gongyu config worker remove", issue)
+                self.assertIn("gongyu worker remove", issue)
                 self.assertIn("gongyu apply --harnesses claude,codex", issue)
                 self.assertNotIn(str(self.template), [a["path"] for a in report["actions"]])
                 self.assertFalse(self.template.exists())
@@ -458,7 +458,7 @@ class HerdrAssetTests(HostCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO workers VALUES (?, ?, ?, ?)", ("claude", model, "default", "dontAsk"))
         self.worker("add", "copilot", "example", "high")
-        report = self.call("config", "show")
+        report = self.call("worker", "list")
         self.assertIn(dict(harness="claude", model=model, effort="default", permission_mode="dontAsk"),
                       report["workers"])
         self.assertIn("uses legacy dontAsk", report["warnings"][0])
@@ -493,9 +493,9 @@ class HerdrAssetTests(HostCase):
         self.assertFalse(claude.exists())
         self.assertTrue(custom.exists())
         self.assertEqual(json.loads(self.programs.read_bytes()), {"programs": {"custom": {"run": ["owner-program"]}}})
-        self.assertEqual(len(self.call("config", "show")["workers"]), 1)
+        self.assertEqual(len(self.call("worker", "list")["workers"]), 1)
         self.assertEqual(self.worker("remove", "claude", model, "default")["workers"], [])
-        self.assertNotIn("warnings", self.call("config", "show"))
+        self.assertNotIn("warnings", self.call("harness", "list"))
 
     def test_template_command_preview_lifecycle(self):
         self.install()
@@ -657,11 +657,11 @@ class HerdrAssetTests(HostCase):
         with closing(sqlite3.connect(path)) as db:
             db.execute("DROP TABLE workers")
         previous = path.read_bytes()
-        self.assertEqual(self.call("config", "show")["workers"], [])
+        self.assertEqual(self.call("worker", "list")["workers"], [])
         self.assertEqual(path.read_bytes(), previous)
         self.assertFalse(path.with_suffix(".db-wal").exists())
         self.worker("add")
-        self.assertEqual(len(self.call("config", "show")["workers"]), 1)
+        self.assertEqual(len(self.call("worker", "list")["workers"]), 1)
 
     def test_two_identities_mapping_to_one_template_block_before_writes(self):
         self.call("apply", "--runtime", "herdr", *self.flags)
@@ -682,7 +682,7 @@ class HerdrAssetTests(HostCase):
                 error = self.worker("add", model=model, code=1)["error"]
                 self.assertEqual(error["code"], "invalid_state")
                 self.assertIn("same Herdr filename", error["message"])
-        self.assertEqual([row["model"] for row in self.call("config", "show")["workers"]], ["vendor/example"])
+        self.assertEqual([row["model"] for row in self.call("worker", "list")["workers"]], ["vendor/example"])
 
     def test_worker_add_rejects_models_herdr_cannot_run(self):
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
@@ -692,7 +692,7 @@ class HerdrAssetTests(HostCase):
                 self.assertEqual(error["code"], "invalid_state")
                 self.assertIn("Herdr cannot run", error["message"])
         self.worker("add", model="vendor/model:tag preview")
-        self.assertEqual([row["model"] for row in self.call("config", "show")["workers"]], ["vendor/model:tag preview"])
+        self.assertEqual([row["model"] for row in self.call("worker", "list")["workers"]], ["vendor/model:tag preview"])
 
     def test_worker_add_rejects_canonically_equivalent_filenames(self):
         composed, decomposed = "\uac00", "\u1100\u1161"
@@ -702,12 +702,12 @@ class HerdrAssetTests(HostCase):
             with self.subTest(first=first), patch.object(self, "home", home):
                 self.call("apply", "--harnesses", "codex", "--runtime", "none")
                 self.worker("add", model=first)
-                before = self.call("config", "show")["workers"]
+                before = self.call("worker", "list")["workers"]
                 self.assertEqual([row["model"] for row in before], [first])
                 error = self.worker("add", model=second, code=1)["error"]
                 self.assertEqual(error["code"], "invalid_state")
                 self.assertIn("same Herdr filename", error["message"])
-                self.assertEqual(self.call("config", "show")["workers"], before)
+                self.assertEqual(self.call("worker", "list")["workers"], before)
 
     def test_apply_preflight_rejects_existing_canonically_equivalent_filenames(self):
         self.install()
@@ -729,7 +729,7 @@ class HerdrAssetTests(HostCase):
         captures = {"claude": claude.partition("(")[2].partition(")")[0].split(", "),
                     "agy": agy.partition("(")[2].partition(")")[0].split("|"),
                     "copilot": copilot.partition("[possible values: ")[2].partition("]")[0].split(", ")}
-        settings = {row["harness"]: row for row in self.call("config", "show")["harnesses"]}
+        settings = {row["harness"]: row for row in self.call("harness", "list")["harnesses"]}
         for key in harnesses.REGISTRY:
             self.assertEqual(settings[key]["worker_permission_modes"], list(harnesses.WORKER_PERMISSION_MODES.get(key, ())))
             choices = ["default", *captures[key]] if key in captures else None
@@ -740,18 +740,18 @@ class HerdrAssetTests(HostCase):
             self.worker("add", key, "example", "high")
             error = self.worker("add", key, "example", "unlisted", code=2)["error"]
             self.assertEqual(error["code"], "invalid_usage")
-            report = self.call("ledger", "assign", "--task-id", key, "--role", "code-review", "--harness", key,
+            report = self.call("assign", "--task-id", key, "--role", "code-review", "--harness", key,
                                "--model", "example", "--effort", "unlisted", "--trust-level", "trusted")
             self.assertIn("Known choices:", report["warnings"][0])
-            decision = ("decide", "--action", "retire", "--actor", "owner", "--reason", "Review",
+            decision = ("binding", "retire", "--actor", "owner", "--reason", "Review",
                         "--role", "code-review", "--harness", key, "--model", "other",
                         "--route", "default", "--effort", "unlisted")
-            self.assertEqual(self.call("ledger", *decision)["warnings"], report["warnings"])
-            self.assertNotIn("warnings", self.call("ledger", *decision))
+            self.assertEqual(self.call(*decision)["warnings"], report["warnings"])
+            self.assertNotIn("warnings", self.call(*decision))
             self.assertEqual(self.set_lead(key, effort="unlisted")["warnings"], report["warnings"])
             with closing(sqlite3.connect(self.database)) as db, db:
                 db.execute("INSERT INTO workers VALUES (?, 'legacy', 'unlisted', NULL)", (key,))
-            self.assertIn("unlisted", [row["effort"] for row in self.call("config", "show")["workers"]])
+            self.assertIn("unlisted", [row["effort"] for row in self.call("worker", "list")["workers"]])
             self.worker("remove", key, "legacy", "unlisted")
 
     def test_kimi_templates_label_expected_effort_even_with_identical_argv(self):
@@ -888,8 +888,8 @@ class HerdrAssetTests(HostCase):
         self.install(worker=True)
         previous = self.template.read_bytes()
         self.database.rename(self.database.with_suffix(".backup"))
-        self.call("config", "route", "--harness", "codex", "--route", "example")
-        self.assertEqual(self.call("config", "show")["workers"], [])
+        self.call("harness", "set", "--harness", "codex", "--route", "example")
+        self.assertEqual(self.call("worker", "list")["workers"], [])
         with closing(sqlite3.connect(self.database)) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM agents").fetchone()[0], 0)
         for command in ("doctor", "apply"):
@@ -1165,7 +1165,7 @@ class HerdrAssetTests(HostCase):
                     before = db.execute(f"SELECT {column} FROM workers").fetchone()[0]
                     db.execute(f"UPDATE workers SET {column}=?", (value,))
                 try:
-                    self.assertEqual(self.call("config", "show", code=1)["error"]["code"], "invalid_ledger")
+                    self.assertEqual(self.call("worker", "list", code=1)["error"]["code"], "invalid_ledger")
                     self.assertEqual(self.worker("add", model="other", code=1)["error"]["code"], "invalid_ledger")
                     report = self.call("doctor", *self.flags, code=1)
                     self.assertIn("worker row", " ".join(report["issues"]).lower())
@@ -1179,7 +1179,7 @@ class HerdrAssetTests(HostCase):
         self.install(worker=True)
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE workers SET model=?", (b"example",))
-        report = self.call("config", "lead", "remove", "--harness", "codex", "--actor", "owner", code=1)
+        report = self.call("lead", "remove", "--harness", "codex", "--actor", "owner", code=1)
         self.assertEqual(report["error"]["code"], "invalid_ledger")
         with ledger.read_database(self.database) as db:
             self.assertEqual(ledger.leads(db)[0]["model"], "example")

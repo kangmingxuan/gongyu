@@ -11,17 +11,17 @@ from gongyu import harnesses
 
 class AcceptanceTests(HostCase):
     def record(self, *args, code=0):
-        return self.call("ledger", "acceptance", "record", "--harness", "codex", "--launch-mode", "worker",
+        return self.call("acceptance", "add", "--harness", "codex", "--launch-mode", "worker",
                          "--result", "pass", "--report", "drill.md", *args, code=code)
 
     def listing(self, *args):
-        return self.call("ledger", "acceptance", "list", *args)["acceptances"]
+        return self.call("acceptance", "list", *args)["acceptances"]
 
     def test_acceptance_rejects_other_routes_before_version_probe(self):
         for result in ("pass", "fail"):
             error = self.record("--route", "other", "--result", result, code=2)["error"]
             self.assertIn("default", error["message"])
-            self.assertIn("gongyu config route", error["message"])
+            self.assertIn("gongyu harness set", error["message"])
         self.version_probe.assert_not_called()
         self.assertEqual(list(self.home.iterdir()), [])
 
@@ -30,16 +30,16 @@ class AcceptanceTests(HostCase):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
         self.set_lead()
-        self.call("config", "capabilities", "--harness", "codex", "--set", "browser")
+        self.call("harness", "set", "--harness", "codex", "--capability", "browser")
         old = self.record()["acceptance"]
-        change = ("config", "route", "--harness", "codex", "--route", "edge")
+        change = ("harness", "set", "--harness", "codex", "--route", "edge")
         changed = self.call(*change)
         self.assertEqual(changed["settings"]["capabilities"], ["browser"])
         self.assertIn("harness-probe", changed["warnings"][0])
         self.assertNotIn("warnings", self.call(*change))
         problem = self.call("doctor", "--strict", code=1)
         self.assertEqual(problem["summary"]["state"], "needs-onboarding")
-        self.assertIn("config lead add", problem["lead_problems"][0]["message"])
+        self.assertIn("lead set", problem["lead_problems"][0]["message"])
         self.assertNotIn("launch_commands", problem)
         self.set_lead(route="edge")
         doctor = ("doctor", "--strict", "--probe-versions")
@@ -64,7 +64,7 @@ class AcceptanceTests(HostCase):
             first = self.record()["acceptance"]
             probe.assert_called_once_with("codex")
         self.assertEqual((first["route"], first["actor"], first["harness_version"]), ("default", "tech-lead", "1.2.3"))
-        self.call("config", "route", "--harness", "codex", "--route", "edge")
+        self.call("harness", "set", "--harness", "codex", "--route", "edge")
         with patch.object(harnesses, "probe_version") as probe:
             second = self.record("--harness-version", "historic", "--result", "fail", "--actor", "owner")["acceptance"]
             probe.assert_not_called()
@@ -87,7 +87,7 @@ class AcceptanceTests(HostCase):
     def test_failed_probe_writes_nothing(self):
         for existing in (False, True):
             if existing:
-                self.call("config", "route", "--harness", "codex", "--route", "edge")
+                self.call("harness", "set", "--harness", "codex", "--route", "edge")
             with patch.object(harnesses, "probe_version", side_effect=harnesses.VersionProbeError("not found")):
                 for flags in ((), ("--result", "fail"), ("--harness-version", "1.2.3")):
                     error = self.record(*flags, code=1)["error"]
@@ -175,7 +175,7 @@ class AcceptanceTests(HostCase):
         self.record()
         failed = self.record("--result", "fail")["acceptance"]
         lead = self.record("--launch-mode", "lead")["acceptance"]
-        self.call("config", "route", "--harness", "codex", "--route", "edge")
+        self.call("harness", "set", "--harness", "codex", "--route", "edge")
         with patch.object(harnesses, "probe_version", return_value="1.2.3"):
             stale = self.record("--route", "edge")["acceptance"]
         scope = ("--harnesses", "codex", "--runtime", "none", "--strict")

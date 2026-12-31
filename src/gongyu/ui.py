@@ -304,9 +304,8 @@ class Display:
                 self.line(subtitle)
 
 
-def overview(view):
-    commands = [("Installation", "doctor, apply, uninstall"), ("Routing", "ledger assign, assess, decide, matrix, open, log"),
-                ("Settings", "config"), ("Guides", "show [ASSET]")]
+def overview(view, groups):
+    commands = [(label, ", ".join(names)) for label, names in groups.items()]
     view.panel(f"gongyu v{__version__}", [view.table([], commands)], CYAN)
     view.line("Quick Start", "bold cyan")
     for step in ("gongyu doctor", "gongyu show docs/setup.md", "gongyu apply --dry-run", "gongyu apply"):
@@ -555,7 +554,7 @@ def matrix(view, args, report):
     score.extend(f"{n} {state}" + (f" ({primary} primary)" if state == "qualified" else "")
                  for state, n in states.items())
     score.append(f"{active} {'binding' if active == 1 else 'bindings'} with unassessed attempts")
-    view.line("gongyu ledger matrix" + (f" | {args.role}" if args.role else ""), "bold")
+    view.line("gongyu matrix" + (f" | {args.role}" if args.role else ""), "bold")
     view.line(" | ".join(score), CYAN)
     if notice := report.get("route_notice"):
         view.show(view.text(notice), line=True)
@@ -662,8 +661,6 @@ def worker_note_receipt(view, report):
 
 def open_work(view, args, report):
     current = datetime.now(timezone.utc)
-    if current.tzinfo is None:
-        current = current.replace(tzinfo=timezone.utc)
     assignments, decisions = report["assignments"], report["decisions"]
     if not assignments and not decisions:
         view.line("0 unassessed assignments, 0 active grants or cooldowns")
@@ -683,6 +680,10 @@ def open_work(view, args, report):
                 else:
                     view.line(f"    Worktree: {row['worktree'] or '-'} | Terminal: {row['terminal_id'] or '-'} | Created: {row['created_at']}")
 
+    active_decisions(view, decisions, current=current, verbose=args.verbose, fold_grants=not args.verbose)
+
+
+def active_decisions(view, decisions, *, current, verbose, fold_grants=False):
     def decision_key(row):
         expiry = display_time(row["expires_at"])
         return expiry is not None, expiry or current, row["decision_id"]
@@ -692,7 +693,7 @@ def open_work(view, args, report):
     width = view.console.width if view.console else shutil.get_terminal_size().columns
 
     def show_decision(row):
-        expiry = expiry_text(row["expires_at"], args.verbose, now=current)
+        expiry = expiry_text(row["expires_at"], verbose, now=current)
         view.line(f"  #{row['decision_id']} {row['action']} | {row['actor']} | {expiry}", "bold")
         if row["target"]:
             if view.stream.isatty():
@@ -710,7 +711,7 @@ def open_work(view, args, report):
             view.line("    Pool: " + pool_label(row["pool"]))
         if row["attempt_id"]:
             view.line("    Attempt: " + row["attempt_id"])
-        if args.verbose:
+        if verbose:
             view.line(f"    Created: {row['created_at']} | Evidence: {', '.join(map(str, row['evidence_ids'])) or '-'} | Reason: {row['reason']}")
 
     if cooldowns:
@@ -722,7 +723,7 @@ def open_work(view, args, report):
         visible, folded = [], []
         for row in grants:
             expiry = display_time(row["expires_at"])
-            if not args.verbose and expiry is not None and expiry - current > timedelta(days=7):
+            if fold_grants and expiry is not None and expiry - current > timedelta(days=7):
                 folded.append((row, expiry))
             else:
                 visible.append(row)
@@ -834,7 +835,7 @@ def history(view, args, report):
 
 
 def receipt(view, args, report):
-    if args.ledger_command == "assign":
+    if args.command == "assign":
         row = report["assignment"]
         heading = f"Assignment {row['attempt_id']} | task {row['task_id']}"
         if view.stream.isatty() and cell_width(heading) > shutil.get_terminal_size((80, 24)).columns:
@@ -845,7 +846,7 @@ def receipt(view, args, report):
             view.line(heading, "bold green")
         view.line(f"  {row['role']} | {binding(row)} | {row['mode']} | {row['trust_level']}")
         note_lines(view, report["notes"], indent="  ")
-    elif args.ledger_command == "assess":
+    elif args.command == "assess":
         view.line(f"Assessment {report['assessment_id']} | state: {report['state']} (matrix.md updated)", "bold green")
         if view.stream.isatty():
             view.field("  Attempt: ", report["attempt_id"])
@@ -1059,7 +1060,7 @@ def render(args, report, stream):
         mode = "never"  # An explicit table in a pipe still carries no terminal controls.
     view = Display(stream, mode)
     protect_paths(view, args, report)
-    if args.command == "ledger" and args.ledger_command == "log":
+    if args.command == "log":
         history(view, args, report)
         return
     home = custom_home(args)
@@ -1071,7 +1072,7 @@ def render(args, report, stream):
         changes(view, args, report)
     elif args.command == "show":
         catalog(view, report)
-    elif args.command == "config":
+    elif args.command in ("harness", "lead", "worker", "capability"):
         if "leads" in report:
             for lead in report["leads"] or [None]:
                 view.line("Tech Lead: " + (binding(lead) if lead else "unset"))
@@ -1081,7 +1082,7 @@ def render(args, report, stream):
             catalog_rows(view, [report["capability"]])
         elif "harnesses" in report or "settings" in report:
             harness_rows(view, report["harnesses"] if "harnesses" in report else [report["settings"]],
-                         compact=stream.isatty() and args.config_command == "show" and not args.verbose)
+                         compact=stream.isatty() and args.command == "harness" and args.subcommand == "list" and not args.verbose)
         if "workers" in report:
             workers = report["workers"]
             view.line("Herdr workers" if workers else "Herdr workers: none configured")
@@ -1089,14 +1090,14 @@ def render(args, report, stream):
                 view.records(("Harness", "Model", "Effort", "Permission mode"),
                              [(row["harness"], printable(row["model"]), row["effort"], row["permission_mode"] or "—")
                               for row in workers], wrap_column="Model")
-    elif args.ledger_command == "agent":
+    elif args.command == "agent" and args.subcommand == "show":
         for card in report["cards"]:
             agent_card(view, card)
-    elif args.ledger_command == "role":
+    elif args.command == "role":
         catalog_rows(view, report["roles"] if "roles" in report else [report["role"]])
-    elif args.ledger_command == "note":
+    elif args.command == "note":
         worker_note_receipt(view, report)
-    elif args.ledger_command in ("acceptance_record", "acceptance_list"):
+    elif args.command == "acceptance":
         rows = [report["acceptance"]] if "acceptance" in report else report["acceptances"]
         if rows:
             if stream.isatty():
@@ -1109,7 +1110,7 @@ def render(args, report, stream):
                                    r["result"]) for r in rows]))
         else:
             view.line("No acceptance records.")
-    elif args.ledger_command == "remove-agent":
+    elif args.command == "agent" and args.subcommand == "remove":
         if report.get("dry_run"):
             view.line("Removal preview")
             for key in ("harness", "route", "model", "effort"):
@@ -1147,25 +1148,30 @@ def render(args, report, stream):
         else:
             view.line("Removed agent: " + binding(report["agent"]), "bold green")
             view.field("Verified archive: ", report["archive"])
-    elif args.ledger_command == "matrix":
+    elif args.command == "matrix":
         matrix(view, args, report)
-    elif args.ledger_command == "open":
+    elif args.command == "status":
         open_work(view, args, report)
+    elif args.command in ("grant", "cooldown") and args.subcommand == "list":
+        if report["decisions"]:
+            active_decisions(view, report["decisions"], current=datetime.now(timezone.utc), verbose=True)
+        else:
+            view.line(f"No active {args.command}s.")
     else:
         receipt(view, args, report)
-    if args.command in ("ledger", "config"):
+    if args.command not in ("doctor", "apply", "uninstall", "show"):
         for warning in report.get("warnings", ()):
             view.line("Warning: " + warning, "bold yellow")
     step = report["next"]
-    if stream.isatty() and args.command == "config" and args.config_command == "show":
-        step = ""
-    if stream.isatty() and args.command == "ledger":
+    if stream.isatty():
         from .guidance import follow
-        if args.ledger_command == "note" and args.note_command == "note_list":
-            step = follow(args, "ledger open")
-        elif args.ledger_command == "open" and report.get("assignments") and not args.verbose:
+        if args.command in ("harness", "lead", "worker") and args.subcommand == "list":
+            step = ""
+        elif args.command == "note" and args.subcommand == "list":
+            step = follow(args, "status")
+        elif args.command == "status" and report.get("assignments") and not args.verbose:
             view.line("Use -v to show full assignment details.")
-            step = follow(args, "ledger open -v")
+            step = follow(args, "status -v")
     if "overlay" in report:
         path = report["overlay"]["path"]
         step = step.replace(f" in {path}, then run ", f" in {display_path(path, args)}, then run ", 1)

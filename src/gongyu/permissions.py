@@ -336,7 +336,7 @@ def inspect(homes, scope, grants):
         for key, value in check.automated.items():
             target = f"permission-mode: {harness} {key}={value}"
             if target not in grants:
-                command = ('gongyu ledger decide --action approve-grant --actor owner '
+                command = ('gongyu grant add --actor owner '
                            f'--target "{target}" --expires-in <dur> --reason "<why>" --home {quote(str(homes.home))}')
                 issue("unacknowledged_mode", f"{key}={value} requires an active owner grant.",
                       target=target, command=command)

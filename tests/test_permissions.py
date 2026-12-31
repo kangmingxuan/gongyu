@@ -116,7 +116,7 @@ class PermissionDoctorTests(HostCase):
         self.set_lead()
 
     def grant(self, target, *scope, duration="1h"):
-        return self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner",
+        return self.call("grant", "add", "--actor", "owner",
                          "--target", target, "--expires-in", duration, "--reason", "Fixture", *scope)
 
     def test_codex_checks_both_command_vectors_with_resolved_executable(self):
@@ -513,7 +513,7 @@ class PermissionDoctorTests(HostCase):
         self.install_codex()
         self.put(".codex/config.toml", 'approval_policy = "never"\n')
         binding = ("--harness", "codex", "--model", "example", "--role", "code-review")
-        attempt = self.call("ledger", "assign", *binding, "--task-id", "fixture", "--effort", "default",
+        attempt = self.call("assign", *binding, "--task-id", "fixture", "--effort", "default",
                             "--trust-level", "trusted")["assignment"]["attempt_id"]
         for scope in (("--attempt-id", attempt), binding):
             self.grant(self.approval_target, *scope)
@@ -525,7 +525,7 @@ class PermissionDoctorTests(HostCase):
     def test_damaged_grant_with_only_attempt_scope_still_blocks(self):
         self.install_codex()
         self.put(".codex/config.toml", 'approval_policy = "never"\n')
-        attempt = self.call("ledger", "assign", "--harness", "codex", "--model", "example",
+        attempt = self.call("assign", "--harness", "codex", "--model", "example",
                             "--role", "code-review", "--task-id", "fixture", "--effort", "default",
                             "--trust-level", "trusted")["assignment"]["attempt_id"]
         grant = self.grant(self.approval_target, "--attempt-id", attempt)
@@ -615,7 +615,7 @@ class PermissionDoctorTests(HostCase):
         self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
         stream = io.StringIO()
         with redirect_stdout(stream):
-            self.assertEqual(main(["ledger", "open", "--color=never", "--home", str(self.home)]), 0)
+            self.assertEqual(main(["status", "--color=never", "--home", str(self.home)]), 0)
         self.assertIn("permission-mode (2) | expires in", stream.getvalue())
 
     def test_agy_always_proceed_requires_a_grant(self):
@@ -715,7 +715,7 @@ class PermissionDoctorTests(HostCase):
         self.assertEqual(issue["target"], target)
         self.assertEqual(issue["path"], str(config))
         self.assertEqual(issue["code"], "unacknowledged_mode")
-        command = ('gongyu ledger decide --action approve-grant --actor owner '
+        command = ('gongyu grant add --actor owner '
                    f'--target "{target}" --expires-in <dur> --reason "<why>" --home {quote(str(self.home))}')
         self.assertEqual(issue["command"], command)
         stream = io.StringIO()
@@ -725,16 +725,16 @@ class PermissionDoctorTests(HostCase):
         self.assertIn(command, stream.getvalue().splitlines())
 
         at = datetime(2026, 12, 27, tzinfo=timezone.utc)
-        selector = ("--action", "approve-grant", "--actor", "owner", "--expires-in", "1m", "--reason", "Fixture")
+        selector = ("--actor", "owner", "--expires-in", "1m", "--reason", "Fixture")
         with patch.object(ledger, "now", return_value=at):
-            self.call("ledger", "decide", *selector, "--target", target + "-wrong")
+            self.call("grant", "add", *selector, "--target", target + "-wrong")
             self.call("doctor", "--strict", *flags, code=1)
-            grant = self.call("ledger", "decide", *selector, "--target", target)
+            grant = self.call("grant", "add", *selector, "--target", target)
             self.assertTrue(self.call("doctor", "--strict", *flags)["summary"]["converged"])
         with patch.object(ledger, "now", return_value=at + timedelta(minutes=1)):
             self.call("doctor", "--strict", *flags, code=1)
         with patch.object(ledger, "now", return_value=at + timedelta(seconds=1)):
-            self.call("ledger", "decide", "--action", "revoke", "--actor", "owner",
+            self.call("grant", "revoke", "--actor", "owner",
                       "--decision-id", grant["decision_id"], "--reason", "Fixture")
             self.call("doctor", "--strict", *flags, code=1)
         self.assertEqual(config.read_bytes(), b'{"defaultMode":"autopilot"}')

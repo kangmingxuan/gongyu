@@ -20,7 +20,7 @@ Native tools, plugins, extensions, and MCP servers qualify when the operation pa
 
 ## Check the route first
 
-Read the route in `gongyu config show`. Confirm the expected account, provider, gateway, or proxy with the owner. Use the same harness home, model, effort, and flags as the planned launch. Herdr launches use the harness's own configuration. Shell profile functions and shell-only environment variables do not apply. Gongyu cannot launch a channel that requires a wrapper.
+Read the route in `gongyu harness list`. Confirm the expected account, provider, gateway, or proxy with the owner. Use the same harness home, model, effort, and flags as the planned launch. Herdr launches use the harness's own configuration. Shell profile functions and shell-only environment variables do not apply. Gongyu cannot launch a channel that requires a wrapper.
 
 Start a fresh session in the intended launch mode. Send no message before the readback.
 
@@ -56,8 +56,8 @@ Mark the drill `pass` only if those checks pass.
 The Tech Lead records the result in the probe file and the ledger for the configured route and tested mode. Use the same installation home for all commands. Replace the uppercase values.
 
 ```sh
-gongyu ledger acceptance record --harness HARNESS --route ROUTE --launch-mode MODE --result RESULT --report FILE
-gongyu ledger acceptance list --harness HARNESS
+gongyu acceptance add --harness HARNESS --route ROUTE --launch-mode MODE --result RESULT --report FILE
+gongyu acceptance list --harness HARNESS
 ```
 
 Check the latest route, mode, version, result, and report path. Stop on failure. Continue with capability probes only in the confirmed worker session.
@@ -107,10 +107,10 @@ Open `https://example.com/` in a fresh browser tab. Read the rendered page and c
 Record `no-tool` if the harness lacks native-app capture (whole-desktop or window-scoped across arbitrary native OS apps) or native input. The owner approves the first probe grant for each harness and any renewal. Record that approval for 365 days. Use `computer-use probe: HARNESS` as the exact target and replace `HARNESS` with the harness name. For example, use this command after the owner approves a Codex probe grant.
 
 ```sh
-gongyu ledger decide --action approve-grant --actor owner --target "computer-use probe: codex" --expires-in 365d --reason "Owner approved the Codex calculator probe"
+gongyu grant add --actor owner --target "computer-use probe: codex" --expires-in 365d --reason "Owner approved the Codex calculator probe"
 ```
 
-Before each probe, the Tech Lead checks `gongyu ledger open --json` for an active `approve-grant` from the owner with the exact target for that harness. Use a matching grant without asking again. If the tool exists and there is no active grant, record `blocked`. Revoke the grant with `gongyu ledger decide --action revoke --actor tech-lead --decision-id ID --reason "End the computer-use probe grant"`. Use the decision ID from `ledger open -v` or `ledger open --json` and verify that the ID disappears from the active list.
+Before each probe, the Tech Lead checks `gongyu grant list --json` for an active grant from the owner with the exact target for that harness. Use a matching grant without asking again. If the tool exists and there is no active grant, record `blocked`. Revoke the grant with `gongyu grant revoke --actor tech-lead --decision-id ID --reason "End the computer-use probe grant"`. Use the decision ID from `status -v` or `status --json` and verify that the ID disappears from the active list.
 
 The grant covers only the native-app captures and calculator actions below. Open a fresh system calculator window and take a first capture (whole desktop or the calculator window) showing `0` before input; if the probe cannot open its own calculator window showing `0`, record `blocked` without modifying the owner's existing window. Enter `7` with a native input action. Take a second capture of the same window to confirm the calculator displays `7`. Pass if the tool targets the native calculator app and the captures confirm the display changed from `0` to `7`. Clear the display and close the calculator you opened. Do not save the captures. From the captures, report only the capture scope (whole-desktop or window-scoped) and calculator state (`0` to `7`) as evidence (plus the interactive confirmation note when applicable). Browser-tab-only tools, single-app-locked tools that cannot target other native OS apps, and screenshot-only tools do not qualify.
 
@@ -124,7 +124,7 @@ Use an image generation tool to generate a red circle on a white background. If 
 
 ## Local connector probe
 
-The owner installs the connector or MCP server and registers it with `gongyu config capability add`. Use the `connector-` prefix followed by the service name. State the account scope and the writes the connector can perform in the description. Registration gives standing consent for reads and the non-destructive writes listed in the registration description within the registered account scope. Delivery actions still require owner authorization.
+The owner installs the connector or MCP server and registers it with `gongyu capability add`. Use the `connector-` prefix followed by the service name. State the account scope and the writes the connector can perform in the description. Registration gives standing consent for reads and the non-destructive writes listed in the registration description within the registered account scope. Delivery actions still require owner authorization.
 
 Scope connectors using the judgment in `dispatch-brief`.
 
@@ -154,6 +154,6 @@ Write one record per probe to a unique file per harness and launch shape in the 
 | --- | --- | --- | --- |
 | | | | |
 
-The owner records the complete verified set for each harness. The Tech Lead does this only on explicit owner instruction. Pass the comma-separated set to `gongyu config capabilities --harness HARNESS --set browser,image-input`, using the actual harness and verified names. The command replaces the previous set. Read back the harness capability tags with `gongyu config show`. Treat `gongyu ledger matrix --capability NAME` as a candidate list; compare the recorded identity and launch flags with the planned dispatch before relying on a tag.
+The owner records the complete verified set for each harness. The Tech Lead does this only on explicit owner instruction. Pass one flag per name to `gongyu harness set --harness HARNESS --capability browser --capability image-input`, using the actual harness and verified names. The command replaces the previous set. Read back the harness capability tags with `gongyu harness list`. Treat `gongyu matrix --capability NAME` as a candidate list; compare the recorded identity and launch flags with the planned dispatch before relying on a tag.
 
 State the required capabilities in dispatch briefs. Tell the worker to report `blocked` at once if the tool is unavailable. Do not substitute. Reroute a blocked dispatch. Remove a tag only after a re-probe fails. Use tags only for the route confirmed in the same probe. Re-probe after a harness update or a change to the route, login, or launch flags.

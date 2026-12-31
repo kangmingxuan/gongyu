@@ -60,7 +60,7 @@ EFFORT_LEVELS = {
     "agy": ("none", "low", "medium", "high", "xhigh", "max"),
     "copilot": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
 }
-EFFORT_HELP = ("Use default for the harness default. Run gongyu config show for captured choices. "
+EFFORT_HELP = ("Use default for the harness default. Run gongyu harness list -v for captured choices. "
                "For Kimi this is the expected configuration value. Verify the displayed effort before scoring.")
 VERSION_TIMEOUT = 5
 VERSION_OUTPUT_LIMIT = 4096

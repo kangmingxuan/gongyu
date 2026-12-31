@@ -132,11 +132,11 @@ class WheelTests(unittest.TestCase):
             report("apply", "--dry-run")
             self.assertEqual(set(home.rglob("*")), initial)
             version_flags = ("--harness-version", "0.177.4") if os.name == "nt" else ()
-            assignment = report("ledger", "assign", "--harness", "codex", "--role", "code-review",
+            assignment = report("assign", "--harness", "codex", "--role", "code-review",
                                 "--task-id", "fixture", "--model", "example", "--effort", "default",
                                 "--trust-level", "trusted", *version_flags)["assignment"]
             self.assertEqual(assignment["harness_version"], "0.177.4")
-            self.assertEqual(report("ledger", "open")["assignments"][0]["attempt_id"], assignment["attempt_id"])
+            self.assertEqual(report("status")["assignments"][0]["attempt_id"], assignment["attempt_id"])
             self.assertEqual(report("doctor")["ledger"]["open_attempts"], 1)
             self.assertEqual(report("apply")["legacy_manuals"], [])
             self.assertEqual((home / ".agents/skills/harness-probe/SKILL.md").read_bytes(), probe.read_bytes())
@@ -148,9 +148,9 @@ class WheelTests(unittest.TestCase):
             self.assertEqual(report("doctor")["summary"]["state"], "needs-apply")
             report("apply")
             self.assertEqual(report("apply", "--check")["summary"]["planned_writes"], 0)
-            lead = report("config", "lead", "add", "--actor", "owner", "--harness", "codex",
+            lead = report("lead", "set", "--actor", "owner", "--harness", "codex",
                           "--route", "default", "--model", "example", "--effort", "default")["leads"]
-            self.assertEqual(report("config", "show")["leads"], lead)
+            self.assertEqual(report("lead", "list")["leads"], lead)
             self.assertTrue(report("doctor", "--strict")["summary"]["converged"])
             role = home / ".codex/tech-lead.config.toml"
             preview = report("uninstall", "--dry-run")

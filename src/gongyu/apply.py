@@ -285,7 +285,7 @@ def check_worker_scope(plan, workers):
     if outside:
         expanded = ",".join([*selected, *outside])
         plan.issues.append(f"Registered workers use harnesses outside the selected scope: {', '.join(outside)}. "
-                           "Remove those workers with gongyu config worker remove or add the harnesses with "
+                           "Remove those workers with gongyu worker remove or add the harnesses with "
                            f"gongyu apply --harnesses {expanded}. Use the same runtime and home flags.")
     return not outside
 
@@ -303,7 +303,7 @@ def plan_templates(plan, workers, ownership):
             identity = paths.identity(path, follow=False)
             name_key = herdr.template_filename_key(path.name)
             if identity in wanted or name_key in wanted_names:
-                raise ValueError("Worker identities map to the same Herdr filename. Remove one with gongyu config worker remove.")
+                raise ValueError("Worker identities map to the same Herdr filename. Remove one with gongyu worker remove.")
             wanted[identity] = path.name
             wanted_names.add(name_key)
             info, previous = herdr.managed_snapshot(path)

@@ -29,7 +29,7 @@ You launch the Tech Lead in one of those tools. The Tech Lead plans the work and
 
 Worker dispatch through Herdr is optional. `--runtime none` installs the Tech Lead role without worker dispatch. With Herdr, the Tech Lead checks `hc --skill` and `herdr-app --skill` on demand under Gongyu's safety rules.
 
-With `--runtime herdr`, `gongyu apply` generates a launcher for each registered Tech Lead and a template for each worker registered with `gongyu config worker`. `gongyu doctor --strict` verifies these assets before launch. [Herdr setup](docs/advanced.md#1-herdr-gui-integration-herdr-app--hc)
+With `--runtime herdr`, `gongyu apply` generates a launcher for each registered Tech Lead and a template for each worker registered with `gongyu worker`. `gongyu doctor --strict` verifies these assets before launch. [Herdr setup](docs/advanced.md#1-herdr-gui-integration-herdr-app--hc)
 
 **Upgrading from 0.13?** Follow the [prose overlay and lead migration](docs/usage.md#upgrade-from-013).
 
@@ -60,7 +60,7 @@ Plan: 9 to create, 0 to update, 0 conflicts.
 Next: gongyu apply --harnesses codex --runtime none
 ```
 
-After the owner approves the plan, run the exact `Next:` command. Register each verified Tech Lead with `gongyu config lead add`. Each harness can have one lead. The owner chooses which lead to start. There is no default. Edit the prose overlay, then run the same apply command again. See the [setup guide](docs/setup.md#installation-checklist). Then confirm the result:
+After the owner approves the plan, run the exact `Next:` command. Register each verified Tech Lead with `gongyu lead set`. Each harness can have one lead. The owner chooses which lead to start. There is no default. Edit the prose overlay, then run the same apply command again. See the [setup guide](docs/setup.md#installation-checklist). Then confirm the result:
 
 ```text
 $ gongyu doctor --strict
@@ -101,7 +101,7 @@ flowchart LR
     W -->|"Result file + hc send callback"| TL
     R -->|"Result file + hc send callback"| TL
     TL --> V["Read back results<br/>and verify scope"]
-    V --> A["gongyu ledger assess<br/>with --scope-clean"]
+    V --> A["gongyu assess<br/>with --scope-clean"]
     TL -->|"Before a gated action"| G["Owner approval of the delivery<br/>and its binding"]
 ```
 
@@ -128,7 +128,7 @@ Or run the flow directly. Resolve any issues and repeat the preview. After owner
 ```sh
 gongyu apply --dry-run      # Preview planned writes (no managed installation writes)
 # Run the approved apply command from Next
-gongyu config lead add --harness <harness> --model "<verified-model>" --effort default --actor owner
+gongyu lead set --harness <harness> --model "<verified-model>" --effort default --actor owner
 # Complete the overlay, launch assets, and permissions in docs/setup.md
 gongyu doctor --strict      # Confirm convergence and print launch commands
 ```
@@ -143,11 +143,12 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | --- | --- |
 | `gongyu doctor` | Checks tool readiness, path conflicts, your local config, and static convergence of the installed files without writing managed files. Reports the routing history separately. On static convergence, prints one `Launch:` line per lead (`launch_commands` in JSON) (`--strict`, `--probe-versions`, `--json`). |
 | `gongyu apply` | Two-phase (`preflight -> apply`) idempotent installation, trimmed overlay/ledger scaffolding, Windows NTFS directory junction fallback, and role compilation (`--dry-run`, `--check`, `--update-core`, `--runtime herdr`, `--runtime none`). |
-| `gongyu ledger <subcommand>` | Dynamic `(harness, route, model, effort) x role` SQLite ledger and Routing Matrix (`assign`, `assess`, `decide`, `matrix`, `open`). The Markdown snapshot is capped at 6,000 UTF-8 bytes. Use `matrix --all-routes` to include historical routes and `log` to read events. Use `gongyu ledger <subcommand> --json` for JSON. |
-| `gongyu ledger agent` | Shows read-only agent cards by attempt ID or by harness and model. |
-| `gongyu config route` | Records one channel per harness per machine. The owner configures the channel in the harness. Gongyu cannot use two channels for one harness at once. See [routes](docs/usage.md#harness-routes). |
-| `gongyu config lead add` / `remove` | Registers, replaces, or removes a Tech Lead for one harness. Requires `--actor owner`. List registrations with `gongyu config show`. |
-| `gongyu config worker add\|remove` | Maintains the worker list for Herdr templates. Read it with `gongyu config show`. |
+| `gongyu status`, `matrix`, `assign`, `assess`, `log` | Inspect or record routing activity. Use `matrix --all-routes` to include historical routes and `log` to read events. Pass `--json` for structured output. |
+| `gongyu grant`, `cooldown`, `binding` | Record routing decisions or inspect active grants and cooldowns. |
+| `gongyu agent show` | Shows read-only agent cards by attempt ID or by harness and model. |
+| `gongyu harness set` | Records one channel per harness per machine. The owner configures the channel in the harness. Gongyu cannot use two channels for one harness at once. See [routes](docs/usage.md#harness-routes). |
+| `gongyu lead set` / `remove` | Registers, replaces, or removes a Tech Lead for one harness. Requires `--actor owner`. List registrations with `gongyu lead list`. |
+| `gongyu worker add\|remove` | Maintains the worker list for Herdr templates. Read it with `gongyu worker list`. |
 | `gongyu uninstall` | Removes verified roles, core assets, `dispatch-brief` and `harness-probe` links or junctions, recorded Herdr launch assets, and the installation record. Preserves `~/.agents/local/`, personal configs, and legacy Herdr skills (`--dry-run`, `--json`). See [ownership](docs/overlays.md). |
 | `gongyu show [ASSET] [--raw]` | List bundled assets or print one by full ID or unique short name (for example, `setup`). Use `--raw` for the original bytes on a terminal. |
 
@@ -159,7 +160,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 | --- | --- |
 | [Tech Lead policy](roles/tech-lead.md) | Upstream orchestration rules installed to `~/.agents/sources/tech-lead.md`. |
 | [Local overlay starter](roles/local-tech-lead.md.template) | Owner-maintained prose in `~/.agents/local/tech-lead.md`. |
-| `local/ledger.db` & `local/matrix.md` | SQLite ledger and Routing Matrix snapshot (capped at 6,000 UTF-8 bytes), managed via `gongyu ledger`. Task artifacts live in `local/runs/`. |
+| `local/ledger.db` & `local/matrix.md` | SQLite ledger and Routing Matrix snapshot (capped at 6,000 UTF-8 bytes), managed by the routing commands. Task artifacts live in `local/runs/`. |
 | [Dispatch checklist](skills/dispatch-brief/SKILL.md) | Pre-dispatch and post-run verification skill (`dispatch-brief`), installed under `~/.agents/skills/` and linked for selected Claude Code and Antigravity harnesses. |
 | [Harness probe](skills/harness-probe/SKILL.md) | Route and capability verification skill (`harness-probe`), installed under `~/.agents/skills/` and linked for selected Claude Code and Antigravity harnesses. |
 | [Herdr assets](herdr/) | Source files for generated Herdr launch assets and an example Core setting. |
@@ -169,7 +170,7 @@ See [output modes and redirection](docs/advanced.md#cli-output-modes-and-redirec
 ## Guides
 
 - [Setup guide](docs/setup.md) — Linear installation checklist and Windows directory junction support.
-- [Usage and smoke test](docs/usage.md) — Launch commands, 1-minute workspace-read-only smoke test, capability routing prompts, and `gongyu ledger` loop.
+- [Usage and smoke test](docs/usage.md) — Launch commands, 1-minute workspace-read-only smoke test, capability routing prompts, and the assignment and assessment loop.
 - [Methodology](docs/methodology.md) — Architecture, agent qualification, parallel work rules, controlled trials, and local history.
 - [Permissions and safety](docs/permissions-and-safety.md) — Platform containment, approval and prompt inspection rules, untrusted input, and reference harness configs.
 - [Installation ownership](docs/overlays.md) — Static vs. dynamic file ownership, read-only role targets, and safe uninstall.

@@ -72,7 +72,7 @@ def doctor_next(args, report):
     elif ledger.get("error"):
         step = ""
     elif not ledger["matrix_bytes"]:
-        step = follow(args, "ledger matrix --refresh")
+        step = follow(args, "matrix --refresh")
     elif report["selection"]["runtime"] == "herdr" and not report["runtime_session"]["in_herdr_session"]:
         step = "Open a Herdr GUI terminal and verify permissions before launch."
     else:
@@ -90,9 +90,9 @@ def doctor_next(args, report):
         elif any(p["harness"] not in selected or p["harness"] not in LEAD_HARNESSES
                  for p in report["lead_problems"] if p["harness"]):
             lead_step = ("Review the harness selection with the owner. For obsolete registrations, run "
-                         + follow(args, "config lead remove --help"))
+                         + follow(args, "lead remove --help"))
         else:
-            lead_step = "To set a lead for an installed harness, run " + follow(args, "config lead add --help")
+            lead_step = "To set a lead for an installed harness, run " + follow(args, "lead set --help")
         step = (step + ". " if step else "") + lead_step
     return step
 
@@ -120,32 +120,26 @@ def changes_next(args, report):
 
 
 def ledger_next(args, report):
-    command = args.ledger_command
-    if command == "agent":
+    command = args.command
+    operation = getattr(args, "subcommand", None)
+    if command == "agent" and operation == "show":
         return ("For live launch checks and acceptance verification, run "
                 + follow(args, "doctor --probe-versions") + " with the installation's home flags.")
-    if command == "acceptance_record":
-        return follow(args, "ledger acceptance list --harness " + args.harness)
-    if command == "acceptance_list":
-        # Ledger commands do not know any custom harness homes. Keep the next
-        # step within the home that was explicitly selected for this view.
-        return follow(args, "ledger open")
+    if command == "acceptance":
+        return follow(args, "acceptance list --harness " + args.harness if operation == "add" else "status")
     if command == "role":
-        return follow(args, "ledger role list" if args.catalog_command == "role_add" else "ledger matrix")
+        return follow(args, "role list" if operation == "add" else "matrix")
     if command == "note":
-        if args.note_command == "note_list":
-            return follow(args, "ledger matrix")
-        return follow(args, "ledger note list --harness " + args.harness)
+        return follow(args, "matrix" if operation == "list" else "note list --harness " + args.harness)
+    if command in ("harness", "lead", "worker", "capability"):
+        return follow(args, command + " list")
     if command == "matrix":
-        if report["rows"]:
-            target = "open"
-        else:
-            target = "matrix" if args.role else "assign --help"
-    elif command in ("open", "log"):
+        target = "status" if report["rows"] else "matrix" if args.role else "assign --help"
+    elif command in ("status", "log"):
         if report.get("missing"):
-            return "No ledger exists yet. Run " + follow(args, "ledger assign --help")
+            return "No ledger exists yet. Run " + follow(args, "assign --help")
         if command == "log":
-            target = "open"
+            target = "status"
         elif report["assignments"]:
             target = "assess --help"
         else:
@@ -155,11 +149,11 @@ def ledger_next(args, report):
         selector = quote("--attempt-id=" + attempt) if attempt.startswith("-") else "--attempt-id " + quote(attempt)
         target = (f"assess {selector} --outcome <{'|'.join(OUTCOMES)}> "
                   "--scope-clean <true|false>")
-    elif command == "decide" and report["action"] in ("approve-grant", "cooldown", "revoke"):
-        target = "open"
+    elif command in ("grant", "cooldown"):
+        target = "status" if operation == "list" else command + " list"
     else:
         target = "matrix"
-    return follow(args, "ledger " + target)
+    return follow(args, target)
 
 
 def guidance(args, report, command):
@@ -167,8 +161,8 @@ def guidance(args, report, command):
     if "error" in report:
         if command == "show" and report["error"].startswith("Unknown asset ID:"):
             return {"hint": "Run 'gongyu show' to list assets."}
-        if command == "config" and report.get("subcommand") == "lead":
-            return {"hint": "Use 'gongyu config lead add' or 'gongyu config lead remove'."}
+        if command == "lead" and "subcommand" not in report:
+            return {"hint": "Use 'gongyu lead list', 'gongyu lead set', or 'gongyu lead remove'."}
         topic = ["gongyu"] + ([command] if command else [])
         if "subcommand" in report:
             topic.append(report["subcommand"])
@@ -177,11 +171,6 @@ def guidance(args, report, command):
         return {"next": doctor_next(args, report)}
     if command in ("apply", "uninstall"):
         return {"next": changes_next(args, report)}
-    if command == "ledger":
-        return {"next": ledger_next(args, report)}
-    if command == "config":
-        target = "capability list" if getattr(args, "catalog_command", None) == "capability_add" else "show"
-        return {"next": follow(args, "config " + target)}
-    if command == "show" and "assets" in report:
-        return {"next": "gongyu show docs/setup.md"}
-    return {}
+    if command == "show":
+        return {"next": "gongyu show docs/setup.md"} if "assets" in report else {}
+    return {"next": ledger_next(args, report)}

@@ -188,14 +188,13 @@ OVERLAY_SECTIONS = {
 PRESERVE_LEGACY_PROSE = " Keep narrowing prose. Move widenings into Owner-Approved Deviations."
 LEGACY_SECTIONS = {
     "Harnesses & Capabilities": (
-        "Use Harness Notes for launch and permission notes. Set structured values with gongyu config route "
-        "and gongyu config capabilities." + PRESERVE_LEGACY_PROSE,
-        "gongyu config --help",
+        "Use Harness Notes for launch and permission notes. Set structured values with gongyu harness set." + PRESERVE_LEGACY_PROSE,
+        "gongyu harness set --help",
     ),
     "Active Matrix": (
-        "Register Tech Leads with gongyu config lead add. Query qualification with gongyu ledger matrix."
+        "Register Tech Leads with gongyu lead set. Query qualification with gongyu matrix."
         + PRESERVE_LEGACY_PROSE,
-        "gongyu config lead add --help",
+        "gongyu lead set --help",
     ),
     "Current Dispatch Preferences": (
         "Use Dispatch Preferences.", "gongyu show docs/overlays.md",
@@ -443,7 +442,7 @@ def diagnose(homes, scope, probe=False):
             message = f"Tech Lead CLI {key} is missing from PATH."
         elif lead["route"] != routes.get(key, "default"):
             message = (f"Tech Lead for {key} uses route {lead['route']!r}. The current route is "
-                       f"{routes.get(key, 'default')!r}. Run gongyu config lead add again.")
+                       f"{routes.get(key, 'default')!r}. Run gongyu lead set again.")
         elif not ledger.launchable_lead(lead["model"], lead["effort"]):
             message = f"Tech Lead for {key} has an invalid launch model or effort."
         else:

@@ -72,27 +72,27 @@ class UITests(HostCase):
             self.assertIn(detail, err.getvalue())
             self.assertIn("hint: Run '" + hint + "'", err.getvalue())
 
-    def test_bare_ledger_help(self):
-        help_text = self.output("ledger")
-        for command in ("assign", "assess", "decide", "matrix", "open", "log"):
+    def test_bare_binding_help(self):
+        help_text = self.output("binding")
+        for command in ("promote", "clear-primary", "retire", "retest"):
             self.assertRegex(help_text, rf"(?m)^ +{command} +\w")
 
     def test_config_settings_and_effort_warnings_in_terminal(self):
         home = ("--home", self.home, "--color=never")
         self.call("apply", "--harnesses", "agy", "--runtime", "none")
-        self.call("config", "worker", "add", "--harness", "agy", "--model", "example",
+        self.call("worker", "add", "--harness", "agy", "--model", "example",
                   "--effort", "default", "--permission-mode", "auto")
-        show = self.output("config", "show", *home, "-v")
+        show = self.output("harness", "list", *home, "-v")
         self.assertIn("Worker permission modes: accept-edits, auto, inherit", show)
         self.assertIn("Effort choices from captured help: default, none, low, medium, high, xhigh, max", show)
         self.assertIn("Effort choices: unverified", show)
-        self.assertRegex(show, r"(?m)^agy +example +default +auto *$")
+        self.assertRegex(self.output("worker", "list", *home), r"(?m)^agy +example +default +auto *$")
 
         warning = "Warning: agy effort 'unlisted' is absent from captured help."
-        lead = self.output("config", "lead", "add", *home, "--actor", "owner", "--harness", "agy",
+        lead = self.output("lead", "set", *home, "--actor", "owner", "--harness", "agy",
                            "--route", "default", "--model", "example", "--effort", "unlisted")
         self.assertIn(warning, lead)
-        assign = self.output("ledger", "assign", *home, "--role", "code-review", "--harness", "agy",
+        assign = self.output("assign", *home, "--role", "code-review", "--harness", "agy",
                              "--task-id", "task", "--model", "example", "--effort", "unlisted", "--trust-level", "trusted")
         self.assertIn(warning, assign)
 
@@ -107,7 +107,7 @@ class UITests(HostCase):
         self.assertEqual(ready.count("Launch: "), 2)
         for harness in ("agy", "claude"):
             self.assertIn("Launch: " + harness, ready)
-        card = self.output("ledger", "agent", "--harness", "agy", "--model", "example", *home)
+        card = self.output("agent", "show", "--harness", "agy", "--model", "example", *home)
         for value in ("agy / default / example / default", "Tech Lead: yes", "antigravity-tech-lead",
                       "Worker: not registered", "doctor --probe-versions"):
             self.assertIn(value, card)
@@ -115,21 +115,21 @@ class UITests(HostCase):
     def test_populated_agent_card_in_terminal_and_pipe(self):
         self.call("apply", "--harnesses", "agy", "--runtime", "none")
         selector = ("--harness", "agy", "--model", "example", "--effort", "high")
-        self.call("config", "worker", "add", *selector, "--permission-mode", "auto")
-        self.call("ledger", "note", "set", "--harness", "agy", "--model", "example", "--note", "Check output")
+        self.call("worker", "add", *selector, "--permission-mode", "auto")
+        self.call("note", "set", "--harness", "agy", "--model", "example", "--note", "Check output")
         attempt = ("--attempt-id", "trial-01")
-        self.call("ledger", "assign", *selector, *attempt, "--task-id", "review", "--role", "code-review",
+        self.call("assign", *selector, *attempt, "--task-id", "review", "--role", "code-review",
                   "--trust-level", "trusted")
-        score = self.call("ledger", "assess", *attempt, "--outcome", "pass", "--scope-clean", "true")
-        self.call("ledger", "acceptance", "record", "--harness", "agy", "--launch-mode", "worker",
+        score = self.call("assess", *attempt, "--outcome", "pass", "--scope-clean", "true")
+        self.call("acceptance", "add", "--harness", "agy", "--launch-mode", "worker",
                   "--result", "pass", "--report", "drill.md")
-        decision = ("ledger", "decide", "--reason", "fixture", "--expires-in", "1h")
-        grant = self.call(*decision, "--action", "approve-grant", *attempt, "--actor", "owner", "--target", "review")
-        cooldown = self.call(*decision, "--action", "cooldown", "--actor", "tech-lead", "--scope", "pool", "--harness", "agy",
+        expiry = ("--reason", "fixture", "--expires-in", "1h")
+        grant = self.call("grant", "add", *expiry, *attempt, "--actor", "owner", "--target", "review")
+        cooldown = self.call("cooldown", "add", *expiry, "--actor", "tech-lead", "--scope", "pool", "--harness", "agy",
                              "--route", "default")
         for stream in (Terminal(), io.StringIO()):
             with self.subTest(tty=stream.isatty()), patch.dict(os.environ, COLUMNS="80"):
-                text = self.output("ledger", "agent", *attempt, "--home", self.home, stream=stream)
+                text = self.output("agent", "show", *attempt, "--home", self.home, stream=stream)
                 card = " ".join(SGR.sub("", text).split())
                 for value in ("Worker (shared across routes) | permission mode: auto",
                               "Expected template: agy-example-high.md", "Note (agy / example): Check output",
@@ -142,7 +142,7 @@ class UITests(HostCase):
 
     def test_worker_permission_mode_help_matches_registry(self):
         with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as exit_status:
-            main(["config", "worker", "add", "--help"])
+            main(["worker", "add", "--help"])
         self.assertEqual(exit_status.exception.code, 0)
         help_text = " ".join(out.getvalue().split())
         expected = " ".join(f"{key}: {', '.join(modes)}." for key, modes in harnesses.WORKER_PERMISSION_MODES.items())
@@ -150,13 +150,13 @@ class UITests(HostCase):
 
     def test_typo_suggestions(self):
         for args, expected in (
-            (("docter",), "doctor"), (("ledger", "asses"), "assess"),
-            (("ledger", "status", "--home", "/tmp"), None), (("check", "--verbose"), None),
+            (("docter",), "doctor"), (("asses",), "assess"),
+            (("invalid-command", "--home", "/tmp"), None), (("check", "--verbose"), None),
             (("foo", "--home", "/tmp"), None),
-            (("ledger", "assess", "--outcome", "pas"), "pass"),
-            (("apply", "--dryrun"), "--dry-run"), (("ledger", "log", "--limt=1"), "--limit"),
-            (("apply", "--xyz", "--dryrun"), "--dry-run"), (("ledger", "open", "--xyz", "--jsn"), "--json"),
-            (("ledger", "assign", "--taskid", "example"), "--task-id"),
+            (("assess", "--outcome", "pas"), "pass"),
+            (("apply", "--dryrun"), "--dry-run"), (("log", "--limt=1"), "--limit"),
+            (("apply", "--xyz", "--dryrun"), "--dry-run"), (("status", "--xyz", "--jsn"), "--json"),
+            (("assign", "--taskid", "example"), "--task-id"),
             (("show", "docs/setpu.md"), "docs/setup.md"), (("show", "ZZZZZZZZZZZZ"), None),
             (("show", "setpu"), "setup"), (("xyzxyzxyz",), None), (("apply", "--zzzzzzzzz"), None),
         ):
@@ -463,10 +463,10 @@ assert rc == 0, rc
 assert 'rich' not in sys.modules
 """
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), FORCE_COLOR="1", PYTHONUTF8="1")
-        for argv in (["--help"], ["--version"], ["ledger", "assess", "--help"],
+        for argv in (["--help"], ["--version"], ["assess", "--help"],
                      ["show", "--json", "--color=always"], ["show", "docs/setup.md", "--color=always"],
-                     ["ledger", "matrix", "--home", str(self.home)],
-                     ["ledger", "matrix", "--home", str(self.home), "--color=always"]):
+                     ["matrix", "--home", str(self.home)],
+                     ["matrix", "--home", str(self.home), "--color=always"]):
             with self.subTest(argv=argv):
                 p = subprocess.run([sys.executable, "-B", "-c", script, *argv], env=env, capture_output=True)
                 self.assertEqual(p.returncode, 0, p.stderr)
@@ -532,14 +532,14 @@ assert 'rich' not in sys.modules
             self.assertNotIn("Preserved:", result)
 
     def test_ledger_receipts_matrix_and_open_work(self):
-        def ledger(command, *args, **kwargs):
-            return SGR.sub("", self.output("ledger", command, "--home", self.home, *args, **kwargs))
+        def ledger(*args, **kwargs):
+            return SGR.sub("", self.output(*args, "--home", self.home, **kwargs))
 
         empty = ledger("matrix")
         self.assertIn("0 bindings across 0 roles", empty)
-        self.assertIn("Next: gongyu ledger assign --help", empty)
+        self.assertIn("Next: gongyu assign --help", empty)
         self.assertNotIn("Harness", empty)
-        self.assertIn("0 unassessed assignments, 0 active grants or cooldowns", ledger("open"))
+        self.assertIn("0 unassessed assignments, 0 active grants or cooldowns", ledger("status"))
         attempt = "attempt-" + "xyz" * 50
         target = "read:" + "long target " * 20 + "end"
         assigned = ledger("assign", "--task-id", "t1", "--attempt-id", attempt, "--role", "code-review",
@@ -549,11 +549,11 @@ assert 'rich' not in sys.modules
         self.assertIn(attempt, assigned)
         self.assertLessEqual(len(assigned.splitlines()), 4)
         expires = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-        receipt = ledger("decide", "--action", "approve-grant", "--actor", "owner", "--reason", "fixture",
+        receipt = ledger("grant", "add", "--actor", "owner", "--reason", "fixture",
                          "--target", target, "--expires-at", expires)
         self.assertIn("action: approve-grant (matrix.md updated)", receipt)
         for stream in (Terminal, io.StringIO):
-            work = ledger("open", stream=stream())
+            work = ledger("status", stream=stream())
             for value in ("Unassessed Assignments", "Active Grants (1)", "task t1 | code-review | " + attempt[:8],
                           "| elapsed ", "Next:"):
                 self.assertIn(value, work)
@@ -573,9 +573,9 @@ assert 'rich' not in sys.modules
                 self.assertEqual("".join(target_lines), target)
             self.assertNotIn("fixture-tree", work)
             for value in ("fixture-tree", "Terminal: t1", "Created:", attempt):
-                self.assertIn(value, ledger("open", "-v", stream=stream()))
+                self.assertIn(value, ledger("status", "-v", stream=stream()))
         self.assertIn("state: trial (matrix.md updated)", ledger("assess", "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true"))
-        promoted = ledger("decide", "--action", "promote-primary", "--actor", "owner", "--attempt-id", attempt,
+        promoted = ledger("binding", "promote", "--actor", "owner", "--attempt-id", attempt,
                           "--reason", "fixture")
         self.assertIn("code-review | codex / default / example / default", promoted)
         scoreboard = ledger("matrix")
@@ -585,12 +585,12 @@ assert 'rich' not in sys.modules
         self.assertIn("primary", ascii_matrix)
         self.assertNotIn("★", ascii_matrix)
         with patch.dict(os.environ, FORCE_COLOR="1"):
-            raw = self.output("ledger", "matrix", "--home", self.home, stream=io.StringIO())
+            raw = self.output("matrix", "--home", self.home, stream=io.StringIO())
             self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
 
     def test_worker_note_management_receipts(self):
         def note(operation, *flags):
-            return self.output("ledger", "note", operation, "--home", self.home, "--color=never", *flags)
+            return self.output("note", operation, "--home", self.home, "--color=never", *flags)
 
         self.assertIn("No worker notes.", note("list"))
         target = ("--harness", "codex", "--model", "example")
@@ -599,22 +599,22 @@ assert 'rich' not in sys.modules
         self.assertIn("Unknown model 'example' for codex.", saved)
         self.assertNotIn("Did you mean", saved)
         self.assertIn("Note (codex / example): Check the diff", note("list"))
-        self.assertIn("Cleared note (codex / example).", note("clear", *target))
-        self.assertIn("No note found (codex / example).", note("clear", *target))
+        self.assertIn("Cleared note (codex / example).", note("remove", *target))
+        self.assertIn("No note found (codex / example).", note("remove", *target))
 
     def test_worker_note_receipts_and_legacy_code_pages(self):
-        assign = ["ledger", "assign", "--home", str(self.home), "--task-id", "task", "--attempt-id", "attempt",
+        assign = ["assign", "--home", str(self.home), "--task-id", "task", "--attempt-id", "attempt",
                   "--role", "code-review", "--harness", "codex", "--model", "example.1", "--effort", "default",
                   "--trust-level", "trusted"]
         self.assertNotIn("Note (", self.output(*assign))
-        set_note = ("ledger", "note", "set", "--home", self.home, "--harness", "codex")
+        set_note = ("note", "set", "--home", self.home, "--harness", "codex")
         warning = SGR.sub("", self.output(*set_note, "--model", "example.2", "--note", "Unrelated check"))
         self.assertIn("Unknown model", warning)
         self.assertIn("Did you mean 'example.1'?", warning)
         self.output(*set_note, "--note", "Check the diff")
         note = "Check [literal] output \u6d4b\u8bd5\r\nConfirm exit status"
         self.output(*set_note, "--model", "example.1", "--note", note)
-        for argv in (assign, ["ledger", "open", "--home", str(self.home)]):
+        for argv in (assign, ["status", "--home", str(self.home)]):
             for enc in ("cp936", "cp1252"):
                 with self.subTest(command=argv[1], encoding=enc):
                     with io.TextIOWrapper(io.BytesIO(), encoding=enc, newline="\r\n") as stream:
@@ -635,30 +635,30 @@ assert 'rich' not in sys.modules
                 raw = stream.buffer.getvalue()
             self.assertTrue(raw.isascii())
             report = json.loads(raw)
-            receipt = report["assignments"][0] if argv[1] == "open" else report
+            receipt = report["assignments"][0] if argv[0] == "status" else report
             self.assertEqual(receipt["notes"][1]["note"], note)
 
     def test_open_never_abbreviates_to_another_exact_id(self):
         for attempt in ("review01", "review01-B", "review02-A", "review02-B", "review03-unique"):
-            self.call("ledger", "assign", "--task-id", "task", "--attempt-id", attempt, "--role", "code-review",
+            self.call("assign", "--task-id", "task", "--attempt-id", attempt, "--role", "code-review",
                       "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
-        self.call("ledger", "assess", "--attempt-id", "review01", "--outcome", "pass", "--scope-clean", "true")
-        text = self.output("ledger", "open", "--home", self.home, "--color=never")
+        self.call("assess", "--attempt-id", "review01", "--outcome", "pass", "--scope-clean", "true")
+        text = self.output("status", "--home", self.home, "--color=never")
         self.assertIn("task task | code-review | review01-B", text)
         self.assertIn("task task | code-review | review02-A", text)
         self.assertIn("task task | code-review | review02-B", text)
         self.assertIn("task task | code-review | review03\n", text)
-        self.call("ledger", "assess", "--attempt-id", "review02-A", "--outcome", "pass",
+        self.call("assess", "--attempt-id", "review02-A", "--outcome", "pass",
                   "--scope-clean", "false", "--guardrail-breach")
-        text = self.output("ledger", "open", "--home", self.home, "--color=never")
+        text = self.output("status", "--home", self.home, "--color=never")
         self.assertIn("task task | code-review | review02-B", text)
-        log = self.output("ledger", "log", "--home", self.home, "--color=never", "--attempt-id", "review02-A")
+        log = self.output("log", "--home", self.home, "--color=never", "--attempt-id", "review02-A")
         self.assertIn("Scope clean: false", log)
         self.assertIn("Guardrail breach: true", log)
 
     def test_owner_created_binding_receipt(self):
-        self.call("config", "route", "--harness", "codex", "--route", "fast")
-        receipt = self.output("ledger", "decide", "--home", self.home, "--action", "retire", "--actor", "owner",
+        self.call("harness", "set", "--harness", "codex", "--route", "fast")
+        receipt = self.output("binding", "retire", "--home", self.home, "--actor", "owner",
                               "--harness", "codex", "--role", "code-review", "--model", "example", "--route", "fast",
                               "--effort", "high", "--reason", "excluded")
         self.assertIn("binding created", receipt.lower())
@@ -666,9 +666,9 @@ assert 'rich' not in sys.modules
 
     def test_route_change_keeps_historical_pass_separate_in_doctor(self):
         opts = ("--home", self.home, "--color=never")
-        self.call("ledger", "acceptance", "record", "--harness", "codex", "--report", "drill.md",
+        self.call("acceptance", "add", "--harness", "codex", "--report", "drill.md",
                   "--launch-mode", "worker", "--result", "pass")
-        warning = self.output("config", "route", *opts, "--harness", "codex", "--route", "edge")
+        warning = self.output("harness", "set", *opts, "--harness", "codex", "--route", "edge")
         for text in ("Capability tags", "acceptance", "harness-probe"):
             self.assertIn(text, warning)
         report = self.output("doctor", *opts, "--harnesses", "codex", "--runtime", "none", "--probe-versions")
@@ -680,10 +680,10 @@ assert 'rich' not in sys.modules
         opts = ("--home", self.home, "--color=never")
         doctor = ("doctor", *opts, "--harnesses", "codex", "--runtime", "none", "--probe-versions")
         self.assertIn("no acceptance", self.output(*doctor))
-        record = ("ledger", "acceptance", "record", *opts, "--harness", "codex", "--report", "evidence.md")
+        record = ("acceptance", "add", *opts, "--harness", "codex", "--report", "evidence.md")
         self.assertIn("codex", self.output(*record, "--launch-mode", "worker", "--result", "pass"))
         self.output(*record, "--launch-mode", "lead", "--result", "fail")
-        history = self.output("ledger", "acceptance", "list", *opts)
+        history = self.output("acceptance", "list", *opts)
         for value in ("codex", "default", "worker", "lead", "fail", "pass", "0.177.4"):
             self.assertIn(value, history)
         for version, state in (("0.177.4", "verified"), ("0.178.0", "stale")):
@@ -695,7 +695,7 @@ assert 'rich' not in sys.modules
             self.assertIn("default/worker: unverified", self.output(*doctor))
 
     def test_config_show_reports_worker_launch_guards(self):
-        output = self.output("config", "show", "--home", self.home, "--color=never", "-v")
+        output = self.output("harness", "list", "--home", self.home, "--color=never", "-v")
         self.assertIn("claude | route default | capabilities - | lead and worker | "
                       "worker guards: nested delegation launch, hc exec and force-send launch", output)
         self.assertIn("copilot | route default | capabilities - | lead and worker | "
@@ -716,14 +716,14 @@ assert 'rich' not in sys.modules
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
         for task in ("task-1", "task-2"):
-            self.call("ledger", "assign", "--task-id", task, "--role", "code-review", "--harness", "codex", "--model", "example",
+            self.call("assign", "--task-id", task, "--role", "code-review", "--harness", "codex", "--model", "example",
                       "--effort", "default", "--trust-level", "trusted")
         expiry = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-        for subargs in (("--action", "approve-grant", "--actor", "owner", "--target", "fixture"),
-                        ("--action", "cooldown", "--actor", "tech-lead", "--role", "code-review", "--harness", "codex", "--model", "example")):
-            self.call("ledger", "decide", *subargs, "--expires-at", expiry, "--reason", "fixture")
+        for subargs in (("grant", "add", "--actor", "owner", "--target", "fixture"),
+                        ("cooldown", "add", "--actor", "tech-lead", "--role", "code-review", "--harness", "codex", "--model", "example")):
+            self.call(*subargs, "--expires-at", expiry, "--reason", "fixture")
         with patch("gongyu.ledger.now", return_value=datetime(1999, 1, 1, tzinfo=timezone.utc)):
-            self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "expired fixture",
+            self.call("grant", "add", "--actor", "owner", "--target", "expired fixture",
                       "--expires-at", "2000-01-01T00:00:00+00:00", "--reason", "fixture")
         text = SGR.sub("", self.output("doctor", "--home", self.home))
         self.assertIn("2 unassessed, 2 active grants/cooldowns", text)
@@ -774,24 +774,24 @@ assert 'rich' not in sys.modules
 
     def test_log_at_80_columns(self):
         attempt, task, model = "attempt-" + "a" * 80, "task-" + "\u4e2d" * 35, "model-" + "c" * 48
-        self.call("ledger", "assign", "--task-id", task, "--attempt-id", attempt, "--role", "code-review",
+        self.call("assign", "--task-id", task, "--attempt-id", attempt, "--role", "code-review",
                   "--harness", "codex", "--model", model, "--effort", "default", "--trust-level", "untrusted-external")
-        self.call("ledger", "assess", "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true",
+        self.call("assess", "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true",
                   "--reason", "x" * 200 + "end",
                   "--lesson", "check again " + "\u4e2d" * 60)
-        decide = ("ledger", "decide", "--reason", "fixture", "--action")
-        cooldown = (*decide, "cooldown", "--actor", "tech-lead", "--attempt-id", attempt, "--expires-in", "1m")
+        reason = ("--reason", "fixture")
+        cooldown = ("cooldown", "add", *reason, "--actor", "tech-lead", "--attempt-id", attempt, "--expires-in", "1m")
         now = datetime(2026, 1, 1, tzinfo=timezone.utc)
         with patch.object(ledger, "now", return_value=now):
             original = self.call(*cooldown)["decision_id"]
-            revoke = self.call(*decide, "revoke", "--actor", "tech-lead", "--decision-id", original)["decision_id"]
+            revoke = self.call("cooldown", "revoke", *reason, "--actor", "tech-lead", "--decision-id", original)["decision_id"]
             expired = self.call(*cooldown)["decision_id"]
-            grant = self.call(*decide, "approve-grant", "--actor", "owner", "--target", "exact",
+            grant = self.call("grant", "add", *reason, "--actor", "owner", "--target", "exact",
                               "--expires-in", "1h")["decision_id"]
         with patch.dict(os.environ, COLUMNS="80"), patch.object(ledger, "now", return_value=now + timedelta(minutes=1)):
             for stream in (Terminal, io.StringIO):
                 for flags in ((), ("-v",)):
-                    text = SGR.sub("", self.output("ledger", "log", "--home", self.home, *flags, stream=stream()))
+                    text = SGR.sub("", self.output("log", "--home", self.home, *flags, stream=stream()))
                     for value in (attempt, task, model, "untrusted-external", "check again", "tech-lead"):
                         self.assertIn(value, text)
                     self.assertLess(text.index("Decision"), text.index("Assessment"))
@@ -809,11 +809,11 @@ assert 'rich' not in sys.modules
 
     def test_log_preserves_long_target_tokens(self):
         token = "project-" + "t" * 90
-        self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "read " + token,
+        self.call("grant", "add", "--actor", "owner", "--target", "read " + token,
                   "--expires-in", "1h", "--reason", "fixture")
         with patch.dict(os.environ, COLUMNS="80"):
             for stream in (Terminal, io.StringIO):
-                self.assertIn(token, self.output("ledger", "log", "--home", self.home, stream=stream()))
+                self.assertIn(token, self.output("log", "--home", self.home, stream=stream()))
 
     def test_assign_next_with_leading_dash(self):
         for attempt in ("-retry-1", "-worker's retry", "-$foo"):
@@ -821,7 +821,7 @@ assert 'rich' not in sys.modules
             for platform in ("posix", "nt"):
                 with (self.subTest(platform=platform, attempt=attempt),
                       patch.object(guidance, "os", SimpleNamespace(name=platform))):
-                    step = self.call("ledger", "assign", "--task-id", "work", token, "--role", "code-review",
+                    step = self.call("assign", "--task-id", "work", token, "--role", "code-review",
                                      "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")["next"]
                     expected = shlex.quote(token) if platform == "posix" else "'" + token.replace("'", "''") + "'"
                     self.assertIn(f"assess {expected} --outcome", step)
@@ -835,13 +835,13 @@ assert 'rich' not in sys.modules
         attempt = "worker's attempt"
         home = self.root / "owner's home"
         home.mkdir()
-        flags = ("ledger", "assign", "--home", home, "--task-id", "work", "--attempt-id", attempt,
+        flags = ("assign", "--home", home, "--task-id", "work", "--attempt-id", attempt,
                  "--role", "code-review", "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
         for platform in ("posix", "nt"):
             with patch.object(guidance, "os", SimpleNamespace(name=platform)):
                 report = json.loads(self.output(*flags, "--json"))
                 quote = shlex.quote if platform == "posix" else lambda value: "'" + value.replace("'", "''") + "'"
-                step = (f"gongyu ledger assess --attempt-id {quote(attempt)} "
+                step = (f"gongyu assess --attempt-id {quote(attempt)} "
                         f"--outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home {quote(str(home))}")
                 self.assertEqual(report["next"], step)
                 self.assertIn("Next: " + step, SGR.sub("", self.output(*flags)))
@@ -855,24 +855,25 @@ assert 'rich' not in sys.modules
             return " ".join(out.getvalue().split())
 
         self.assertIn("claude, agy, codex, copilot, kimi, or all", help_for("apply"))
-        assign = help_for("ledger", "assign")
+        assign = help_for("assign")
         self.assertIn("required for new", assign.lower())
-        self.assertIn("--refresh", help_for("ledger", "matrix"))
-        opened = help_for("ledger", "open")
+        self.assertIn("--refresh", help_for("matrix"))
+        opened = help_for("status")
         self.assertIn("more than 7 days remaining fold by default", opened)
         self.assertIn("-v", opened)
-        decide = help_for("ledger", "decide")
-        self.assertIn("Active grant or cooldown ID from ledger open -v or ledger open --json (required for revoke).", decide)
-        for flag in ("--expires-in", "--decision-id", "revoke"):
-            self.assertIn(flag, decide)
+        for command in ("grant", "cooldown"):
+            revoke = help_for(command, "revoke")
+            self.assertIn("Active ID from the corresponding list command.", revoke)
+            self.assertIn("--decision-id", revoke)
+            self.assertIn("--expires-in", help_for(command, "add"))
         self.assertIn("--model example --effort default --trust-level trusted", assign)
         self.assertEqual(__version__, "0.24.2")
         self.assertIn('version = "0.24.2"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertIn("--raw", help_for("show"))
         for spelling in ("material_failure", "material-failure"):
-            self.assertIn(spelling, help_for("ledger", "assess"))
+            self.assertIn(spelling, help_for("assess"))
         for flag in ("--limit", "--role", "--attempt-id", "--task-id", "--home", "--color", "--json", "-v"):
-            self.assertIn(flag, help_for("ledger", "log"))
+            self.assertIn(flag, help_for("log"))
 
     @has_rich
     def test_narrow_catalog_preserves_asset_ids_and_descriptions(self):
@@ -889,17 +890,17 @@ assert 'rich' not in sys.modules
         models = ("vendor/specialized-model-2026-12", "another-model", "vendor/specialized-model-2026-12", "routed-model")
         for i, (role, model) in enumerate(zip(roles, models)):
             if i == 3:
-                self.call("config", "route", "--harness", "codex", "--route", "custom")
+                self.call("harness", "set", "--harness", "codex", "--route", "custom")
             effort = "high" if i == 0 else "default"
-            self.call("ledger", "assign", "--attempt-id", f"attempt-{i}", "--model", model, "--role", role,
+            self.call("assign", "--attempt-id", f"attempt-{i}", "--model", model, "--role", role,
                       "--harness", "codex", "--task-id", f"task-{i}", "--effort", effort,
                       "--route", "custom" if i == 3 else "default", "--trust-level", "trusted")
-        self.call("ledger", "decide", "--action", "promote-primary", "--actor", "owner",
+        self.call("binding", "promote", "--actor", "owner",
                   "--attempt-id", "attempt-0", "--reason", "fixture")
-        report = self.call("ledger", "matrix", "--all-routes")
+        report = self.call("matrix", "--all-routes")
         self.assertEqual(report["rows"][0]["role"], "design-consultation")
         self.assertEqual(len([r for r in report["rows"] if r["model"] == models[0]]), 2)
-        flags = ("ledger", "matrix", "--all-routes", "--home", self.home)
+        flags = ("matrix", "--all-routes", "--home", self.home)
         with patch.dict(os.environ, COLUMNS="80"):
             text = SGR.sub("", self.output(*flags))
             filtered = SGR.sub("", self.output(*flags, "--role", "design-consultation"))
@@ -920,12 +921,12 @@ assert 'rich' not in sys.modules
         target = "Review the scratch fixtures and preserve the scope " + "x" * 90 + " to the final clause."
         with patch("gongyu.ledger.now", return_value=now), patch("gongyu.ui.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason", "fixture",
+            self.call("grant", "add", "--actor", "owner", "--reason", "fixture",
                       "--target", target, "--expires-at", "2026-12-12T05:21:00+00:00")
             with patch("gongyu.ledger.now", return_value=now - timedelta(minutes=2)):
-                self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason", "fixture",
+                self.call("grant", "add", "--actor", "owner", "--reason", "fixture",
                           "--target", "expired fixture", "--expires-at", "2026-12-12T05:07:00+00:00")
-            flags = ("ledger", "open", "--home", self.home, "--color=never")
+            flags = ("status", "--home", self.home, "--color=never")
             with patch.dict(os.environ, COLUMNS="80"):
                 text = self.output(*flags)
             self.assertIn("expires in 13m (2026-12-12 05:21 UTC)", text)
@@ -944,15 +945,15 @@ assert 'rich' not in sys.modules
         now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
         with patch("gongyu.ledger.now", return_value=now), patch("gongyu.ui.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            self.call("ledger", "assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
+            self.call("assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
                       "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
 
             def grant(target, expiry):
-                return self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason", "fixture",
+                return self.call("grant", "add", "--actor", "owner", "--reason", "fixture",
                                  "--target", target, "--expires-at", (now + expiry).isoformat())["decision_id"]
 
             def cooldown(expiry):
-                return self.call("ledger", "decide", "--action", "cooldown", "--actor", "tech-lead", "--attempt-id", "attempt",
+                return self.call("cooldown", "add", "--actor", "tech-lead", "--attempt-id", "attempt",
                                  "--reason",
                                  "fixture", "--expires-at", (now + expiry).isoformat())["decision_id"]
 
@@ -961,7 +962,7 @@ assert 'rich' not in sys.modules
             tied_first = grant("tied grant first ID", timedelta(hours=1))
             near_cooldown = cooldown(timedelta(minutes=10))
             tied_second = grant("tied grant second ID", timedelta(hours=1))
-            text = self.output("ledger", "open", "--home", self.home, "--color=never")
+            text = self.output("status", "--home", self.home, "--color=never")
             lines = text.splitlines()
             headings = [line for line in lines if line.startswith(("Unassessed", "Active "))]
             self.assertEqual(headings, ["Unassessed Assignments (1)", "Active Cooldowns (2)", "Active Grants (3)"])
@@ -970,7 +971,7 @@ assert 'rich' not in sys.modules
             self.assertNotIn("Standing", text)
             self.assertEqual(text.count(f"  #{distant_cooldown} "), 1)
 
-            report = self.call("ledger", "open")
+            report = self.call("status")
             report["decisions"][0]["expires_at"] = "not-a-timestamp"
             report["decisions"][1]["expires_at"] = None
             stream = io.StringIO()
@@ -999,10 +1000,10 @@ assert 'rich' not in sys.modules
             clock.now.return_value = now
             ids = {}
             for name, remaining, target in specs:
-                ids[name] = self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner",
+                ids[name] = self.call("grant", "add", "--actor", "owner",
                                       "--reason", "fixture", "--target", target,
                                       "--expires-at", (now + remaining).isoformat())["decision_id"]
-            flags = ("ledger", "open", "--home", self.home, "--color=never")
+            flags = ("status", "--home", self.home, "--color=never")
             text = self.output(*flags)
             for name in ("below", "exact"):
                 self.assertEqual(text.count(f"  #{ids[name]} "), 1)
@@ -1032,7 +1033,7 @@ assert 'rich' not in sys.modules
                 self.assertEqual(verbose.count(f"  #{decision_id} "), 1)
             self.assertEqual(verbose.count("Reason: fixture"), len(ids))
 
-            report = self.call("ledger", "open")
+            report = self.call("status")
             self.assertEqual([row["decision_id"] for row in report["decisions"]], list(ids.values()))
             decision_fields = {"event_id", "created_at", "attempt_id", "task_id", "harness", "route", "model", "effort",
                                "role", "decision_id", "action", "actor", "reason", "target", "expires_at", "evidence_ids",
@@ -1041,7 +1042,7 @@ assert 'rich' not in sys.modules
                 self.assertEqual(set(row), decision_fields)
 
             with patch.dict(sys.modules, {"rich": None}):
-                plain = self.output("ledger", "open", "--home", self.home, "--color=always", stream=AsciiTerminal())
+                plain = self.output("status", "--home", self.home, "--color=always", stream=AsciiTerminal())
             self.assertNotIn("\x1b", plain)
             self.assertIn("Standing (>7d, 6 folded", plain)
             self.assertIn("unprefixed (2) | expires in 8d..9d", plain)
@@ -1052,11 +1053,11 @@ assert 'rich' not in sys.modules
         now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
         with patch("gongyu.ledger.now", return_value=now), patch("gongyu.ui.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            receipt = json.loads(self.output("ledger", "decide", "--home", home, "--action", "approve-grant",
+            receipt = json.loads(self.output("grant", "add", "--home", home,
                                              "--actor", "owner", "--reason", "fixture", "--target",
                                              "example category: /work/repo", "--expires-at",
                                              (now + timedelta(days=8)).isoformat(), "--json"))
-            text = self.output("ledger", "open", "--home", home, "--color=never", stream=io.StringIO())
+            text = self.output("status", "--home", home, "--color=never", stream=io.StringIO())
             quoted = guidance.quote(str(home))
             headers = [line for line in text.splitlines() if line.startswith("  Standing (")]
             self.assertIn("Active Grants (1)", text)
@@ -1068,18 +1069,18 @@ assert 'rich' not in sys.modules
             self.assertNotIn(f"  #{receipt['decision_id']} ", text)
             self.assertNotIn("Target:", text)
             self.assertEqual(text.count("Next:"), 1)
-            self.assertIn(f"Next: gongyu ledger matrix --home {quoted}\n", text)
+            self.assertIn(f"Next: gongyu matrix --home {quoted}\n", text)
 
     def test_open_uses_one_clock_and_unfolds_at_seven_days(self):
         now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
         with patch("gongyu.ledger.now", return_value=now) as ledger_clock, patch("gongyu.ui.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            self.call("ledger", "assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
+            self.call("assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
                       "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
-            decision_id = self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason",
+            decision_id = self.call("grant", "add", "--actor", "owner", "--reason",
                                     "fixture", "--target", "example category: /work/repo", "--expires-at",
                                     (now + timedelta(days=8)).isoformat())["decision_id"]
-            flags = ("ledger", "open", "--home", self.home, "--color=never")
+            flags = ("status", "--home", self.home, "--color=never")
             clock.now.reset_mock()
             folded = self.output(*flags)
             self.assertEqual(clock.now.call_count, 1)
@@ -1173,18 +1174,18 @@ assert 'rich' not in sys.modules
         now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
         with patch("gongyu.ledger.now", return_value=now), patch("gongyu.ui.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            self.call("ledger", "assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
+            self.call("assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
                       "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
-            self.call("ledger", "assess", "--attempt-id", "attempt", "--outcome", "pass", "--scope-clean", "true")
-            agent = self.call("ledger", "decide", "--action", "cooldown", "--actor", "tech-lead", "--scope", "agent",
+            self.call("assess", "--attempt-id", "attempt", "--outcome", "pass", "--scope-clean", "true")
+            agent = self.call("cooldown", "add", "--actor", "tech-lead", "--scope", "agent",
                               "--harness", "codex",
                               "--model", "example", "--route", "default", "--effort", "default", "--reason", "fixture",
                               "--expires-at", (now + timedelta(days=20)).isoformat())["decision_id"]
-            pool = self.call("ledger", "decide", "--action", "cooldown", "--actor", "tech-lead", "--scope", "pool",
+            pool = self.call("cooldown", "add", "--actor", "tech-lead", "--scope", "pool",
                              "--harness", "codex",
                              "--route", "default", "--reason", "fixture",
                              "--expires-at", (now + timedelta(days=40)).isoformat())["decision_id"]
-            text = self.output("ledger", "open", "--home", self.home, "--color=never")
+            text = self.output("status", "--home", self.home, "--color=never")
             self.assertIn("Active Cooldowns (2)", text)
             self.assertNotIn("Active Grants", text)
             self.assertNotIn("Unassessed Assignments", text)
@@ -1201,15 +1202,15 @@ assert 'rich' not in sys.modules
             clock.now.return_value = now
             ids = []
             for name, days in (("first", 8), ("second", 9)):
-                ids.append(self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--reason",
+                ids.append(self.call("grant", "add", "--actor", "owner", "--reason",
                                      "fixture", "--target", f"example category: /work/{name}", "--expires-at",
                                      (now + timedelta(days=days)).isoformat())["decision_id"])
-            flags = ("ledger", "open", "--home", self.home, "--color=never")
+            flags = ("status", "--home", self.home, "--color=never")
             self.assertIn("Standing (>7d, 2 folded", self.output(*flags))
-            self.call("ledger", "decide", "--action", "revoke", "--actor", "tech-lead", "--decision-id", ids[0], "--reason", "done")
-            inactive = self.call("ledger", "decide", "--action", "revoke", "--actor", "tech-lead", "--decision-id", ids[0], "--reason",
+            self.call("grant", "revoke", "--actor", "tech-lead", "--decision-id", ids[0], "--reason", "done")
+            inactive = self.call("grant", "revoke", "--actor", "tech-lead", "--decision-id", ids[0], "--reason",
                                  "done", code=1)
-            self.assertIn("gongyu ledger open -v", inactive["error"]["hint"])
+            self.assertIn("gongyu grant list", inactive["error"]["hint"])
 
             default = self.output(*flags)
             self.assertIn("Standing (>7d, 1 folded", default)
@@ -1219,14 +1220,13 @@ assert 'rich' not in sys.modules
             self.assertEqual(verbose.count(f"  #{ids[1]} "), 1)
             self.assertIn("    Target: example category: /work/second", verbose.splitlines())
             self.assertNotIn("/work/first", verbose)
-            report = self.call("ledger", "open")
+            report = self.call("status")
             self.assertEqual([row["decision_id"] for row in report["decisions"]], [ids[1]])
             self.assertEqual([row["target"] for row in report["decisions"]], ["example category: /work/second"])
 
     def test_json_next_and_hint_match_human_guidance(self):
         def compare(command, *options, code=0):
-            argv = [command, "--color=never", *map(str, options)] if command != "ledger" else [
-                command, options[0], "--color=never", *map(str, options[1:])]
+            argv = [*command.split(), "--color=never", *map(str, options)]
             human = self.output(*argv, stream=io.StringIO(), code=code)
             report = json.loads(self.output(*argv, "--json", stream=io.StringIO(), code=code))
             self.assertEqual(report["schema_version"], 4)
@@ -1262,15 +1262,15 @@ assert 'rich' not in sys.modules
         for sub, options in (
             ("assign", ("--attempt-id", "example", "--task-id", "work", "--role", "code-review", "--harness", "codex",
                         "--model", "example", "--effort", "default", "--trust-level", "trusted")),
-            ("open", ()),
+            ("status", ()),
             ("assess", ("--attempt-id", "example", "--outcome", "pass", "--scope-clean", "true")),
-            ("decide", ("--attempt-id", "example", "--action", "retire", "--actor", "tech-lead", "--reason", "Example")),
+            ("binding retire", ("--attempt-id", "example", "--actor", "tech-lead", "--reason", "Example")),
             ("matrix", ("--color", "always")),
         ):
-            report = compare("ledger", sub, "--home", self.home, *options)
+            report = compare(sub, "--home", self.home, *options)
             self.assertIn("--home", report["next"])
 
-        for cmd in (("show", "unknown"), ("ledger", "assess", "--home", str(self.home)), ("uninstall", "--home", "")):
+        for cmd in (("show", "unknown"), ("assess", "--home", str(self.home)), ("uninstall", "--home", "")):
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
                 self.assertEqual(main(list(cmd)), 2)
@@ -1312,18 +1312,18 @@ assert 'rich' not in sys.modules
         args = ["--role", "code-review", "--harness", "codex", "--model", model, "--task-id", "t",
                 "--attempt-id", "legacy", "--effort", "default", "--trust-level", "trusted"]
         with patch.object(ledger, "validate_identity"):
-            self.call("ledger", "assign", *args)
+            self.call("assign", *args)
         for stream in (Terminal, AsciiTerminal):
-            receipt = self.output("ledger", "assign", "--home", self.home, *args, stream=stream())
+            receipt = self.output("assign", "--home", self.home, *args, stream=stream())
             self.assertIn("[/][bold]example-", receipt)
             self.assertIn("\\x1b[2J\\nrow", receipt)
             self.assertNotIn("\x1b[2J", receipt)
             self.assertIn("\u03a9\u4e2d" if stream is Terminal else "\\u03a9\\u4e2d", receipt)
-            table = SGR.sub("", self.output("ledger", "matrix", "--home", self.home, stream=stream()))
+            table = SGR.sub("", self.output("matrix", "--home", self.home, stream=stream()))
             self.assertIn("[/][bold]example-", table)
-        data = self.output("ledger", "open", "--home", self.home, "--json", stream=AsciiTerminal())
+        data = self.output("status", "--home", self.home, "--json", stream=AsciiTerminal())
         self.assertEqual(json.loads(data)["assignments"][0]["agent"]["model"], model)
-        raw = self.output("ledger", "matrix", "--refresh", "--home", self.home, stream=io.StringIO())
+        raw = self.output("matrix", "--refresh", "--home", self.home, stream=io.StringIO())
         self.assertNotIn("\x1b", raw)
         self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
 
@@ -1351,8 +1351,8 @@ assert 'rich' not in sys.modules
         self.assertTrue(text_out.isascii())
         self.assertEqual(json.loads(text_out)["overlay"]["path"], overlay_path)
 
-        # Non-ASCII ledger assignment and error JSON also emit pure ASCII.
-        assign_argv = ["ledger", "assign", "--home", str(special_home), "--task-id", "\u4efb\u52a1-1",
+        # Non-ASCII assignment receipts and errors also emit pure ASCII.
+        assign_argv = ["assign", "--home", str(special_home), "--task-id", "\u4efb\u52a1-1",
                        "--attempt-id", "att'\u6d4b\u8bd5 50%", "--role", "code-review", "--harness", "codex",
                        "--model", "example-\u03a9", "--effort", "default", "--trust-level", "trusted",
                        "--harness-version", "0.177.4", "--json"]
@@ -1378,17 +1378,17 @@ assert 'rich' not in sys.modules
         self.call("apply", "--home", special_home, "--runtime", "none", "--harnesses", "codex")
         (special_home / ".agents/local/tech-lead.md").write_text(OVERLAY, encoding="utf-8")
         self.call("apply", "--home", special_home, "--runtime", "none", "--harnesses", "codex")
-        self.call("ledger", "assign", "--home", special_home, "--task-id", "\u4efb\u52a1-1",
+        self.call("assign", "--home", special_home, "--task-id", "\u4efb\u52a1-1",
                   "--attempt-id", "att-1", "--role", "code-review", "--harness", "codex",
                   "--model", "example-\u03a9", "--effort", "default", "--trust-level", "trusted")
-        self.call("ledger", "decide", "--home", special_home, "--action", "promote-primary",
+        self.call("binding", "promote", "--home", special_home,
                   "--actor", "owner", "--attempt-id", "att-1", "--reason", "\u6d4b\u8bd5\u539f\u56e0 \u03a9")
 
         cases = (
             ["doctor", "--home", str(special_home), "--runtime", "none", "--harnesses", "codex"],
-            ["ledger", "matrix", "--home", str(special_home)],
-            ["ledger", "open", "--home", str(special_home)],
-            ["ledger", "log", "--home", str(special_home)],
+            ["matrix", "--home", str(special_home)],
+            ["status", "--home", str(special_home)],
+            ["log", "--home", str(special_home)],
             ["show", "docs/setup.md"],
         )
         for enc in ("cp936", "cp1252"):
@@ -1403,7 +1403,7 @@ assert 'rich' not in sys.modules
                     self.assertEqual(rc, 0)
                     text = buf.getvalue().decode(enc, errors="strict")
                     self.assertTrue(text)
-                    if argv[:2] == ["ledger", "matrix"]:
+                    if argv[0] == "matrix":
                         self.assertIn("primary", text)
                         self.assertNotIn("\u2605", text)
                     if argv[0] == "doctor":
@@ -1434,3 +1434,30 @@ assert 'rich' not in sys.modules
         for value, expected in cases:
             with self.subTest(value=value):
                 self.assertEqual(ui.elapsed(value, now=now), expected)
+
+    def test_decision_lists_are_unfolded_in_text_and_json(self):
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with patch.object(ledger, "now", return_value=now), patch.object(ui, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            active = {"grant": [], "cooldown": []}
+            for kind, selectors in (("grant", ("--target", "exact")),
+                                    ("cooldown", ("--scope", "pool", "--route", "shared"))):
+                for expiry in ("1d", "30d"):
+                    report = self.call(kind, "add", *selectors, "--actor", "owner", "--expires-in", expiry,
+                                       "--reason", "Fixture")
+                    active[kind].append(report["decision_id"])
+                expired = self.call(kind, "add", *selectors, "--actor", "owner", "--expires-in", "1m", "--reason", "Fixture")
+                revoked = self.call(kind, "add", *selectors, "--actor", "owner", "--expires-in", "30d", "--reason", "Fixture")
+                self.call(kind, "revoke", "--decision-id", revoked["decision_id"], "--actor", "owner", "--reason", "Done")
+                later = now + timedelta(minutes=2)
+                clock.now.return_value = later
+                with patch.object(ledger, "now", return_value=later):
+                    report = self.call(kind, "list")
+                    self.assertEqual([row["decision_id"] for row in report["decisions"]], active[kind])
+                    for stream in (Terminal(), io.StringIO()):
+                        output = SGR.sub("", self.output(kind, "list", "--home", self.home, stream=stream))
+                        for decision_id in active[kind]:
+                            self.assertIn(f"#{decision_id} ", output)
+                        for decision_id in (expired["decision_id"], revoked["decision_id"]):
+                            self.assertNotIn(f"#{decision_id} ", output)
+                        self.assertNotIn("folded", output)

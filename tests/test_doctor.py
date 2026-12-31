@@ -24,20 +24,20 @@ class DoctorTests(HostCase):
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
         missing = self.call("doctor", "--strict", code=1)
         self.assertEqual(missing["leads"], [])
-        self.assertIn("gongyu config lead add", missing["next"])
-        self.call("config", "route", "--harness", "codex", "--route", "edge")
+        self.assertIn("gongyu lead set", missing["next"])
+        self.call("harness", "set", "--harness", "codex", "--route", "edge")
         self.set_lead(route="edge", effort="high")
         ready = self.call("doctor", "--strict")
         self.assertEqual(ready["leads"][0], dict(harness="codex", route="edge", model="example", effort="high"))
         self.assertIn('model_reasoning_effort="high"', ready["launch_commands"]["codex"])
         self.call("apply", "--harnesses", "agy")
         unselected = self.call("doctor", "--strict", code=1)
-        self.assertIn("gongyu config lead remove", unselected["next"])
+        self.assertIn("gongyu lead remove", unselected["next"])
         self.assertNotIn("launch_commands", unselected)
         self.call("apply", "--harnesses", "codex")
         self.which.side_effect = lambda name: None
         unavailable = self.call("doctor", "--strict", code=1)
-        self.assertIn("gongyu config lead", unavailable["next"])
+        self.assertIn("gongyu lead", unavailable["next"])
         self.assertEqual(unavailable["lead_problems"], [{"harness": "codex", "message": "Tech Lead CLI codex is missing from PATH."}])
         self.assertNotIn("launch_commands", unavailable)
 
@@ -46,7 +46,7 @@ class DoctorTests(HostCase):
         self.call("apply")
         report = self.call("doctor", "--strict", code=1)
         self.assertIn("then run gongyu apply --home " + quote(str(self.home))
-                      + ". To set a lead for an installed harness, run gongyu config lead", report["next"])
+                      + ". To set a lead for an installed harness, run gongyu lead", report["next"])
 
     def test_doctor_warns_on_legacy_delegation_and_unlisted_deviation(self):
         overlay = (
@@ -95,7 +95,7 @@ class DoctorTests(HostCase):
                 self.assertEqual(report["status"], "invalid-sections", report)
                 problem, = [problem for problem in report["problems"] if problem["text"] == "## Active Matrix"]
                 self.assertEqual((problem["line"], problem["text"]), (line, "## Active Matrix"))
-                self.assertIn("gongyu config lead", problem["reason"])
+                self.assertIn("gongyu lead", problem["reason"])
 
     def test_delegation_example_is_an_unresolved_starter_placeholder(self):
         template = assets.read("roles/local-tech-lead.md.template").decode("utf-8")
@@ -148,7 +148,7 @@ class DoctorTests(HostCase):
         report = self.call("doctor", "--strict", code=1)
         reasons = [problem["reason"] for problem in report["overlay"]["problems"]]
         self.assertEqual(len(reasons), 3)
-        for fragment in ("Duplicate", "Unknown", "gongyu config lead"):
+        for fragment in ("Duplicate", "Unknown", "gongyu lead"):
             self.assertTrue(any(fragment in reason for reason in reasons))
 
     def setUp(self):
@@ -172,7 +172,7 @@ class DoctorTests(HostCase):
                     report = self.call("doctor", "--strict")
                     self.assertEqual(report["launch_commands"][harness], command + (suffix if effort == "high" else ""))
 
-            self.call("config", "lead", "remove", "--harness", harness, "--actor", "owner")
+            self.call("lead", "remove", "--harness", harness, "--actor", "owner")
 
     def test_config_lead_accepts_safe_identifiers_and_rejects_shell_metacharacters(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
@@ -180,15 +180,15 @@ class DoctorTests(HostCase):
         for token in ('"', "'", "&", ";", "$", "|", "%", "!", "^"):
             for model, effort in ((f"model{token}name", "default"), ("example", f"effort{token}name")):
                 with self.subTest(model=model, effort=effort):
-                    self.call("config", "lead", "add", "--actor", "owner", "--harness", "codex", "--route", "default",
+                    self.call("lead", "set", "--actor", "owner", "--harness", "codex", "--route", "default",
                               "--model", model, "--effort", effort, code=2)
         for route in ("route&name", "line\nbreak", "-leading"):
             with self.subTest(route=route):
-                report = self.call("config", "lead", "add", "--actor", "owner", "--harness", "codex", f"--route={route}",
+                report = self.call("lead", "set", "--actor", "owner", "--harness", "codex", f"--route={route}",
                                    "--model", "example", "--effort", "default", code=2)
                 self.assertIn("--route", report["error"]["message"])
-        self.assertEqual(self.call("config", "show")["leads"], [])
-        self.call("config", "route", "--harness", "codex", "--route", "Proxy/private-1.0:tag@a+b preview")
+        self.assertEqual(self.call("lead", "list")["leads"], [])
+        self.call("harness", "set", "--harness", "codex", "--route", "Proxy/private-1.0:tag@a+b preview")
         report = self.set_lead(route="Proxy/private-1.0:tag@a+b preview",
                                model="vendor/model-1.0:tag@a+b preview", effort="EXTRA_HIGH")
         self.assertEqual(report["leads"][0]["route"], "proxy/private-1.0:tag@a+b preview")
@@ -220,7 +220,7 @@ class DoctorTests(HostCase):
                     self.assertEqual(main(["doctor", "--home", str(self.home), *flags, "--color=never"]), 0)
                 self.assertIn("Launch: " + launch, out.getvalue())
 
-                self.call("config", "lead", "remove", "--harness", harness, "--actor", "owner")
+                self.call("lead", "remove", "--harness", harness, "--actor", "owner")
 
     def test_windows_custom_launch_escapes_powershell_single_quotes(self):
         home = PureWindowsPath("D:/Home")
@@ -267,7 +267,7 @@ class DoctorTests(HostCase):
         self.assertFalse(database.with_suffix(".db-shm").exists())
         with closing(sqlite3.connect(database)) as live:
             live.execute("SELECT 1 FROM assignments").fetchall()
-            self.call("ledger", "assign", "--role", "code-review", "--task-id", "task", "--model", "a", "--harness", "codex",
+            self.call("assign", "--role", "code-review", "--task-id", "task", "--model", "a", "--harness", "codex",
                       "--effort", "default", "--trust-level", "trusted")
             wal = database.with_suffix(".db-wal")
             self.assertGreater(wal.stat().st_size, 0)
@@ -410,8 +410,8 @@ class DoctorTests(HostCase):
 
     def test_all_legacy_headings_have_migration_hints(self):
         suggestions = {
-            "Harnesses & Capabilities": "gongyu config capabilities",
-            "Active Matrix": "gongyu config lead",
+            "Harnesses & Capabilities": "gongyu harness set",
+            "Active Matrix": "gongyu lead",
             "Current Dispatch Preferences": "Use Dispatch Preferences",
             "Local Herdr Templates & Delegation": "Use Herdr Templates & Delegation",
             "Local Additions Pending Upstream": "Use Pending Upstream",

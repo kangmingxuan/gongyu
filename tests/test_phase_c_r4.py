@@ -45,7 +45,7 @@ class PhaseCFixTests(HostCase):
         self.put('.agents/local/tech-lead.md', '## Active Matrix\n')
         self.put('.agents/local/dispatch-log.md', 'Historical notes.\n')
         worktree = '/tmp/' + ('directory with spaces/' * 5) + 'file'
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'attempt-long-123', '--effort', 'default',
                   '--trust-level', 'trusted', '--worktree', worktree)
         doctor = self.call('doctor', '--harnesses', 'codex', '--runtime', 'none', code=1)
@@ -66,11 +66,11 @@ class PhaseCFixTests(HostCase):
                     if flags:
                         for action in doctor['actions']:
                             self.assertIn(action['path'], output.splitlines())
-                    opened = self.tty(['ledger', 'open', '-v'], mode)
+                    opened = self.tty(['status', '-v'], mode)
                     self.assertIn(worktree, opened.splitlines())
 
     def test_doctor_verbose_preserves_derived_ledger_path(self):
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'attempt', '--effort', 'default', '--trust-level', 'trusted')
         ledger_path = str(self.home / '.agents/local/ledger.db')
         self.assertTrue((self.home / '.agents/local/ledger.db').is_file())
@@ -134,35 +134,35 @@ class PhaseCFixTests(HostCase):
                 self.assertTrue(asset.startswith(expected[category]), (category, asset))
 
     def test_config_compaction_and_scoped_next(self):
-        self.call('ledger', 'note', 'set', '--harness', 'codex', '--note', 'Review the diff')
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('note', 'set', '--harness', 'codex', '--note', 'Review the diff')
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'long-attempt-id', '--effort', 'default', '--trust-level', 'trusted')
         from gongyu.guidance import quote
         for mode in ('plain', 'color', 'no-rich'):
-            show = self.tty(['config', 'show'], mode)
+            show = self.tty(['harness', 'list'], mode)
             for detail in ('worker guards:', 'Worker permission modes:', 'Effort choices'):
                 self.assertNotIn(detail, show)
-            verbose = self.tty(['config', 'show', '-v'], mode)
+            verbose = self.tty(['harness', 'list', '-v'], mode)
             self.assertIn('worker guards:', verbose)
-            note = self.tty(['ledger', 'note', 'list'], mode)
-            self.assertIn('Next: gongyu ledger open --home ' + quote(str(self.home)), note)
-            opened = self.tty(['ledger', 'open'], mode)
+            note = self.tty(['note', 'list'], mode)
+            self.assertIn('Next: gongyu status --home ' + quote(str(self.home)), note)
+            opened = self.tty(['status'], mode)
             self.assertIn('Use -v to show full assignment details.', opened)
-            self.assertIn('Next: gongyu ledger open -v --home ' + quote(str(self.home)), opened)
+            self.assertIn('Next: gongyu status -v --home ' + quote(str(self.home)), opened)
 
     def test_open_full_short_id_explains_verbose_details(self):
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'short', '--effort', 'default', '--trust-level', 'trusted')
-        output = self.tty(['ledger', 'open'], 'plain')
+        output = self.tty(['status'], 'plain')
         self.assertIn('short', output)
         self.assertIn('Use -v to show full assignment details.', output)
 
     def test_open_keeps_spaced_attempt_id_intact(self):
         attempt = ('worker identifier with spaces ' * 4).strip()
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', attempt, '--effort', 'default', '--trust-level', 'trusted')
         for mode in ('plain', 'color', 'no-rich'):
-            output = self.tty(['ledger', 'open', '-v'], mode)
+            output = self.tty(['status', '-v'], mode)
             self.assertIn(attempt, output.splitlines())
 
     def test_stacked_grid_continuations_are_indented(self):
@@ -306,15 +306,15 @@ class PhaseCFixTests(HostCase):
         from gongyu.ui import cell_width
         target = 'Read /tmp/' + ('directory with spaces/' * 4) + 'report \u4e2d'
         self.assertGreater(cell_width(target), 80)
-        self.call('ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner', '--target', target,
+        self.call('grant', 'add', '--actor', 'owner', '--target', target,
                   '--expires-in', '1h', '--reason', 'review')
         for mode in ('plain', 'color', 'no-rich'):
             with self.subTest(mode=mode):
-                output = self.tty(['ledger', 'open'], mode)
+                output = self.tty(['status'], mode)
                 self.assertIn(target, output.splitlines())
         out, err = io.StringIO(), io.StringIO()
         with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'), redirect_stdout(out), redirect_stderr(err):
-            code = main(['ledger', 'open', '--home', str(self.home), '--color=never'])
+            code = main(['status', '--home', str(self.home), '--color=never'])
         self.assertEqual((code, err.getvalue()), (0, ''))
         expected = wrap(target, width=80, initial_indent='    Target: ', subsequent_indent=' ' * 12,
                         drop_whitespace=False, break_long_words=False, break_on_hyphens=False)
@@ -325,16 +325,16 @@ class PhaseCFixTests(HostCase):
     def test_preview_includes_evidence_and_only_last_agent_note(self):
         identity = ('--harness', 'codex', '--model', 'example', '--effort', 'default')
         for attempt, route in (('first', 'default'), ('second', 'edge')):
-            self.call('config', 'route', '--harness', 'codex', '--route', route)
-            self.call('ledger', 'assign', *identity, '--route', route, '--role', 'code-review',
+            self.call('harness', 'set', '--harness', 'codex', '--route', route)
+            self.call('assign', *identity, '--route', route, '--role', 'code-review',
                       '--task-id', attempt, '--attempt-id', attempt, '--trust-level', 'trusted')
-            result = self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass', '--scope-clean', 'true')
+            result = self.call('assess', '--attempt-id', attempt, '--outcome', 'pass', '--scope-clean', 'true')
             if attempt == 'first':
                 score = result['assessment_id']
-        decision = self.call('ledger', 'decide', '--action', 'retire', '--actor', 'tech-lead', '--attempt-id', 'first',
+        decision = self.call('binding', 'retire', '--actor', 'tech-lead', '--attempt-id', 'first',
                              '--reason', 'review', '--evidence-ids', str(score))['decision_id']
-        self.call('ledger', 'note', 'set', '--harness', 'codex', '--model', 'example', '--note', 'Exact note')
-        remove = ('ledger', 'remove-agent', *identity, '--actor', 'owner', '--reason', 'retired')
+        self.call('note', 'set', '--harness', 'codex', '--model', 'example', '--note', 'Exact note')
+        remove = ('agent', 'remove', *identity, '--actor', 'owner', '--reason', 'retired')
         preview = self.call(*remove, '--route', 'default', '--dry-run')
         self.assertEqual(preview['worker_notes'], [])
         self.assertEqual([(r['decision_id'], r['assessment_id']) for r in preview['details']['decision_evidence']],
@@ -361,7 +361,7 @@ class PhaseCFixTests(HostCase):
                     except (OSError, NotImplementedError):
                         continue  # Symlink creation is not always available on Windows.
                 try:
-                    report = self.call('ledger', 'open', code=1)
+                    report = self.call('status', code=1)
                     self.assertEqual(report['error']['code'], 'operation_failed')
                     for value in (str(path), 'back up', 'Restore', '--home'):
                         self.assertIn(value, report['error']['hint'])
@@ -377,12 +377,12 @@ class PhaseCFixTests(HostCase):
         archive_dir = self.home / '.agents/local/archive'
         for mode in ('plain', 'color', 'no-rich'):
             attempt = 'archive-' + mode
-            self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--route', 'default',
+            self.call('assign', '--harness', 'codex', '--model', 'example', '--route', 'default',
                       '--role', 'code-review', '--task-id', attempt, '--attempt-id', attempt,
                       '--effort', 'default', '--trust-level', 'trusted')
-            self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass', '--scope-clean', 'true')
+            self.call('assess', '--attempt-id', attempt, '--outcome', 'pass', '--scope-clean', 'true')
             before = set(archive_dir.glob('*.db')) if archive_dir.exists() else set()
-            output = self.tty(['ledger', 'remove-agent', '--harness', 'codex', '--model', 'example',
+            output = self.tty(['agent', 'remove', '--harness', 'codex', '--model', 'example',
                                '--route', 'default', '--effort', 'default', '--actor', 'owner',
                                '--reason', 'retired'], mode)
             created, = set(archive_dir.glob('*.db')) - before
@@ -391,7 +391,7 @@ class PhaseCFixTests(HostCase):
     def test_wide_assignment_id_uses_labeled_fields(self):
         for index, mode in enumerate(('plain', 'color', 'no-rich')):
             attempt = '\u4e2d' * 35 + str(index)
-            output = self.tty(['ledger', 'assign', '--harness', 'codex', '--model', 'example',
+            output = self.tty(['assign', '--harness', 'codex', '--model', 'example',
                                '--role', 'code-review', '--task-id', 'task', '--attempt-id', attempt,
                                '--effort', 'default', '--trust-level', 'trusted'], mode)
             self.assertIn('Attempt:', output)
@@ -426,9 +426,9 @@ class PhaseCFixTests(HostCase):
 
     def test_decision_receipt_shows_resolved_attempt_only_on_tty(self):
         attempt = 'attempt-for-decision-1234'
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', attempt, '--effort', 'default', '--trust-level', 'trusted')
-        decision = ['ledger', 'decide', '--action', 'cooldown', '--actor', 'tech-lead', '--attempt-id', 'attempt-for',
+        decision = ['cooldown', 'add', '--actor', 'tech-lead', '--attempt-id', 'attempt-for',
                     '--expires-in', '1h', '--reason', 'review']
         for mode in ('plain', 'color', 'no-rich'):
             with self.subTest(mode=mode):
@@ -441,7 +441,7 @@ class PhaseCFixTests(HostCase):
             code = main([*decision, '--home', str(self.home), '--color=never'])
         self.assertEqual((code, err.getvalue()), (0, ''))
         self.assertNotIn('  Attempt:', out.getvalue())
-        grant = self.tty(['ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner',
+        grant = self.tty(['grant', 'add', '--actor', 'owner',
                           '--target', 'exact operation', '--expires-in', '1h', '--reason', 'review'], 'plain')
         self.assertNotIn('  Attempt:', grant)
 

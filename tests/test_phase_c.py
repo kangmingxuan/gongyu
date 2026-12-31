@@ -19,7 +19,7 @@ class PhaseCTests(HostCase):
 
     def test_corrupt_ledger_recovery_hint(self):
         path = self.put('.agents/local/ledger.db', 'not a database')
-        _, err = self.human('ledger', 'open', code=1)
+        _, err = self.human('status', code=1)
         for value in (str(path), 'backup', 'restore', '--home'):
             self.assertIn(value, err.lower() if value in ('backup', 'restore') else err)
         self.assertEqual(path.read_text(), 'not a database')
@@ -28,39 +28,39 @@ class PhaseCTests(HostCase):
         from unittest.mock import patch
         path = self.home / '.agents/local/ledger.db'
         with patch('gongyu.ledger.database_info', side_effect=PermissionError(13, 'Permission denied', str(path))):
-            report = self.call('ledger', 'open', code=1)
+            report = self.call('status', code=1)
         self.assertEqual(report['error']['code'], 'io_error')
         for value in (str(path), 'back up', 'Restore', '--home'):
             self.assertIn(value, report['error']['hint'])
 
     def test_acceptance_evidence_in_receipt_and_list(self):
-        args = ('ledger', 'acceptance', 'record', '--harness', 'codex', '--harness-version', 'v1',
+        args = ('acceptance', 'add', '--harness', 'codex', '--harness-version', 'v1',
                 '--launch-mode', 'worker', '--result', 'fail', '--report', 'evidence.md', '--actor', 'owner')
         receipt, _ = self.human(*args)
-        history, _ = self.human('ledger', 'acceptance', 'list')
-        row = self.call('ledger', 'acceptance', 'list')['acceptances'][0]
+        history, _ = self.human('acceptance', 'list')
+        row = self.call('acceptance', 'list')['acceptances'][0]
         for output in (receipt, history):
             for value in ('evidence.md', 'owner', row['created_at']):
                 self.assertIn(value, output)
 
     def test_assessment_and_grant_receipts(self):
-        self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
+        self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'attempt-123', '--effort', 'default', '--trust-level', 'trusted')
-        output, _ = self.human('ledger', 'assess', '--attempt-id', 'attempt-123', '--outcome', 'pass', '--scope-clean', 'true')
+        output, _ = self.human('assess', '--attempt-id', 'attempt-123', '--outcome', 'pass', '--scope-clean', 'true')
         self.assertIn('attempt-123', output)
-        output, _ = self.human('ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner',
+        output, _ = self.human('grant', 'add', '--actor', 'owner',
                                '--target', 'exact operation', '--expires-in', '2h', '--reason', 'approved')
         for value in ('owner', 'exact operation', 'Expires'):
             self.assertIn(value, output)
 
     def test_guidance_does_not_repeat_or_guess_homes(self):
-        output, _ = self.human('config', 'show')
-        self.assertNotIn('Next: gongyu config show', output)
-        output, _ = self.human('ledger', 'acceptance', 'list')
+        output, _ = self.human('harness', 'list')
+        self.assertNotIn('Next: gongyu harness list', output)
+        output, _ = self.human('acceptance', 'list')
         self.assertNotIn('gongyu doctor --probe-versions', output)
 
     def test_remove_preview_does_not_create_database(self):
-        report = self.call('ledger', 'remove-agent', '--harness', 'codex', '--route', 'default',
+        report = self.call('agent', 'remove', '--harness', 'codex', '--route', 'default',
                            '--model', 'example', '--effort', 'default', '--actor', 'owner', '--reason', 'test',
                            '--dry-run', code=1)
         self.assertEqual(report['error']['code'], 'unknown_agent')
@@ -70,12 +70,12 @@ class PhaseCTests(HostCase):
         import sqlite3
         from contextlib import closing
         args = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
-        self.call('ledger', 'assign', *args, '--role', 'code-review', '--task-id', 'task',
+        self.call('assign', *args, '--role', 'code-review', '--task-id', 'task',
                   '--attempt-id', 'attempt', '--trust-level', 'trusted')
-        removal = ('ledger', 'remove-agent', *args, '--actor', 'owner', '--reason', 'retired')
+        removal = ('agent', 'remove', *args, '--actor', 'owner', '--reason', 'retired')
         blocked = self.call(*removal, '--dry-run', code=1)
         self.assertEqual(blocked['error']['code'], 'removal_blocked')
-        self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
+        self.call('assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
         before = {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None for p in self.home.rglob('*')}
         preview = self.call(*removal, '--dry-run')
         after = {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None for p in self.home.rglob('*')}

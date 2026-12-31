@@ -28,7 +28,7 @@ class AssetTests(unittest.TestCase):
 
     def test_unknown_command_has_no_subcommand(self):
         with redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(main(["--json", "ledger", "open"]), 2)
+            self.assertEqual(main(["--json", "status"]), 2)
         report = json.loads(out.getvalue())
         self.assertIsNone(report["command"])
         self.assertNotIn("subcommand", report)
@@ -67,6 +67,7 @@ class AssetTests(unittest.TestCase):
         quote = re.search(r"The response quotes “([^”]+)”", guide)
         self.assertIsNotNone(quote)
         self.assertIn(quote[1], roles.OVERLAY_PRECEDENCE.splitlines())
+        self.assertIn("It names `gongyu lead list`.", guide)
 
     def test_overlay_precedence_preserves_lifecycle_limits(self):
         precedence = roles.OVERLAY_PRECEDENCE
@@ -81,14 +82,14 @@ class AssetTests(unittest.TestCase):
         reference = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("--raw", reference)
         self.assertIn("`log`", reference)
-        self.assertIn("gongyu ledger log", assets.read("docs/usage.md").decode())
+        self.assertIn("gongyu log", assets.read("docs/usage.md").decode())
         for key in ("docs/usage.md", "docs/overlays.md", "docs/methodology.md", "docs/advanced.md", "roles/tech-lead.md"):
             with self.subTest(asset=key):
                 self.assertIn("matrix --refresh", assets.read(key).decode())
         methodology = assets.read("docs/methodology.md").decode()
-        self.assertIn("--action revoke --actor tech-lead --decision-id", methodology)
+        self.assertIn("grant revoke --actor tech-lead --decision-id", methodology)
         for line in methodology.splitlines():
-            if "gongyu ledger decide" in line and "--harness " in line:
+            if "gongyu binding " in line and "--harness " in line:
                 self.assertIn("--effort ", line)
         for key in ("skills/dispatch-brief/SKILL.md", "docs/permissions-and-safety.md"):
             self.assertNotIn("defaults to `trusted`", assets.read(key).decode())
@@ -96,7 +97,6 @@ class AssetTests(unittest.TestCase):
     def test_documented_role_and_capability_flags_use_catalog_names(self):
         catalogs = {"role": ledger.BUILTIN_ROLES, "capability": ledger.BUILTIN_CAPABILITIES}
         literal = re.compile(r"""--(role|capability)(?:=|[ \t]+)["']?([a-z][a-z0-9_-]*)(?=["'`\s]|$)""")
-        settings = re.compile(r"""--set(?:=|[ \t]+)(?:"([^"\n]*)"|'([^'\n]*)'|([a-z][a-z0-9,_-]*))(?=[`\s]|$)""")
         checked = set()
         for path in assets.CATALOG:
             if path.split("/", 1)[0] not in ("docs", "roles", "skills"):
@@ -106,15 +106,7 @@ class AssetTests(unittest.TestCase):
                 with self.subTest(asset=path, flag=flag, name=name):
                     self.assertIn(name, catalogs[flag])
                 checked.add(flag)
-            for quoted, single, bare in settings.findall(content):
-                values = quoted or single or bare
-                if not values:
-                    continue
-                for name in values.split(","):
-                    with self.subTest(asset=path, flag="set", name=name):
-                        self.assertIn(name.strip(), catalogs["capability"])
-                checked.add("set")
-        self.assertEqual(checked, {*catalogs, "set"})
+        self.assertEqual(checked, set(catalogs))
 
     def test_asset_ids_are_exact(self):
         for key in ("", "../README.md", "/docs/setup.md", "./docs/setup.md", "roles\\tech-lead.md", "README.md"):

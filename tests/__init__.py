@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gongyu.cli import main
+from gongyu.cli import main, make_parser
 
 OVERLAY = "## Harness Notes\n\nCheck local CLI permissions.\n"
 FORBIDDEN_POLICY = (b'{"decision":"forbidden","matchedRules":['
@@ -71,9 +71,8 @@ class HostCase(unittest.TestCase):
     def call(self, cmd, *args, code=0):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
-            depth = int(cmd in ("ledger", "config"))
-            if depth and args[0] in ("role", "capability", "acceptance", "note", "worker", "lead"):
-                depth += 1
+            options = make_parser().commands.get(cmd)
+            depth = int(options is not None and bool(options.commands))
             home = [] if cmd == "show" else ["--home", str(self.home)]
             rc = main([cmd, *map(str, args[:depth]), *home, *map(str, args[depth:]), "--json"])
         self.assertEqual(rc, code, out.getvalue())
@@ -89,5 +88,5 @@ class HostCase(unittest.TestCase):
         return path
 
     def set_lead(self, harness="codex", route="default", model="example", effort="default"):
-        return self.call("config", "lead", "add", "--actor", "owner", "--harness", harness,
+        return self.call("lead", "set", "--actor", "owner", "--harness", harness,
                          "--route", route, "--model", model, "--effort", effort)

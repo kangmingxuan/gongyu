@@ -79,19 +79,21 @@ def github_files(release):
 
 
 def get_json(url, headers=None):
+    """Return the JSON body of a successful response. Raise on any HTTP error."""
     request = urllib.request.Request(url, headers={"Accept": "application/json", "Cache-Control": "no-cache",
                                                    **(headers or {})})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def fetch_pypi(version):
+    """Return the PyPI version payload, or None when PyPI reports that the version does not exist."""
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.load(response)
+        return get_json(f"https://pypi.org/pypi/{PROJECT}/{version}/json")
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
         raise
-
-
-def fetch_pypi(version):
-    return get_json(f"https://pypi.org/pypi/{PROJECT}/{version}/json")
 
 
 def fetch_github(repository, tag):
@@ -100,7 +102,10 @@ def fetch_github(repository, tag):
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     page = 1
     while True:
-        releases = get_json(f"{api}/repos/{repository}/releases?per_page=100&page={page}", headers) or []
+        # Only a successful list proves absence. Any error stops the release.
+        releases = get_json(f"{api}/repos/{repository}/releases?per_page=100&page={page}", headers)
+        if not isinstance(releases, list):
+            raise ReleaseError("GitHub did not return a release list. Stop before any upload.")
         matches = [release for release in releases if release["tag_name"] == tag]
         if matches:
             if len(matches) > 1:
@@ -125,15 +130,18 @@ def check_tag(repository_url, tag, sha):
 
 
 def stage(dist, names, target_dir):
+    """Copy exactly the named files into an empty directory, so an upload step sends nothing else."""
+    if target_dir.exists() and any(target_dir.iterdir()):
+        raise ReleaseError(f"Stage directory {target_dir} is not empty.")
     target_dir.mkdir(parents=True, exist_ok=True)
     for name in names:
         (target_dir / name).write_bytes((dist / name).read_bytes())
 
 
-def plan_pypi(dist, version, stage_dir, release, *, get=fetch_pypi):
+def plan_pypi(dist, version, stage_dir, release, *, get=None):
     """Stage what PyPI still needs. First confirm the GitHub Release holds no conflicting files."""
     missing_uploads(release_files(dist, version), github_files(release), "The GitHub Release")
-    needed = missing_uploads(dist_files(dist, version), pypi_files(get(version)), "PyPI")
+    needed = missing_uploads(dist_files(dist, version), pypi_files((get or fetch_pypi)(version)), "PyPI")
     stage(dist, needed, stage_dir)
     return needed
 
@@ -196,7 +204,7 @@ def main(argv=None):
         with args.output.open("a", encoding="utf-8") as stream:
             stream.writelines(f"{key}={'true' if value else 'false'}\n" for key, value in outputs.items())
         print(f"{args.command}: needs " + (", ".join(needed) if needed else "nothing; identical files already exist"))
-    except ReleaseError as exc:
+    except (ReleaseError, urllib.error.URLError) as exc:
         print(exc, file=sys.stderr)
         return 1
     return 0

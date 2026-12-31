@@ -1,5 +1,9 @@
 import hashlib
 import importlib.util
+import io
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 import re
 import tempfile
 import unittest
@@ -35,7 +39,7 @@ def step(body, name):
     return match.group(1)
 
 
-class ReleaseCheckTests(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.rc = load()
         self.dist = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -46,7 +50,7 @@ class ReleaseCheckTests(unittest.TestCase):
             (self.dist / name).write_bytes(data)
             self.local[name] = hashlib.sha256(data).hexdigest()
         sums = "".join(f"{d}  {n}\n" for n, d in self.local.items())
-        (self.dist / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
+        (self.dist / "SHA256SUMS.txt").write_bytes(sums.encode("ascii"))
         self.release_local = {**self.local, "SHA256SUMS.txt": hashlib.sha256(sums.encode()).hexdigest()}
 
     def pypi(self, files):
@@ -58,6 +62,9 @@ class ReleaseCheckTests(unittest.TestCase):
     def staged(self, stage):
         return {p.name: p.read_bytes() for p in stage.iterdir()} if stage.exists() else {}
 
+
+
+class ReleaseCheckTests(Fixture):
     def test_pypi_plan_stages_exact_bytes_for_missing_files_only(self):
         stage = self.dist / "full"
         self.assertEqual(self.rc.plan_pypi(self.dist, self.version, stage, None, get=lambda v: None),
@@ -100,6 +107,13 @@ class ReleaseCheckTests(unittest.TestCase):
         self.assertEqual(self.rc.plan_github(self.dist, self.version, self.dist / "same",
                                              self.release(self.release_local)), ([], False))
 
+    def test_stage_refuses_leftover_files(self):
+        stage = self.dist / "dirty"
+        stage.mkdir()
+        (stage / "old.whl").write_bytes(b"old")
+        with self.assertRaisesRegex(self.rc.ReleaseError, "not empty"):
+            self.rc.plan_pypi(self.dist, self.version, stage, None, get=lambda v: None)
+
     def test_checksum_mismatch_stops_before_contacting_a_target(self):
         (self.dist / self.wheel).write_bytes(b"tampered")
         calls = []
@@ -133,6 +147,69 @@ class ReleaseCheckTests(unittest.TestCase):
                 self.rc.check_tag("url", "v1.2.3", "b" * 40)
         finally:
             self.rc.subprocess.run = original
+
+
+class ReleaseCheckCliTests(Fixture):
+    """Run main() with mocked targets, real staging, and a real output file."""
+
+    def run_cli(self, command, *, github, pypi=None):
+        calls = []
+        def fake_github(repository, tag):
+            calls.append("github")
+            if isinstance(github, Exception):
+                raise github
+            return github
+        def fake_pypi(version):
+            calls.append("pypi")
+            return pypi
+        self.runs = getattr(self, "runs", 0) + 1
+        stage, output = self.dist / f"stage-{self.runs}", self.dist / f"out-{self.runs}"
+        output.write_text("", encoding="utf-8")
+        originals = self.rc.fetch_github, self.rc.fetch_pypi
+        self.rc.fetch_github, self.rc.fetch_pypi = fake_github, fake_pypi
+        try:
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                code = self.rc.main([command, "--dist", str(self.dist), "--tag", f"v{self.version}",
+                                     "--repository", "o/r", "--stage", str(stage), "--output", str(output)])
+        finally:
+            self.rc.fetch_github, self.rc.fetch_pypi = originals
+        return code, calls, output.read_text(encoding="utf-8"), self.staged(stage)
+
+    def test_github_lookup_error_stops_before_pypi_staging_or_output(self):
+        error = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+        for command in ("pypi-plan", "github-plan"):
+            with self.subTest(command=command):
+                code, calls, output, staged = self.run_cli(command, github=error)
+                self.assertEqual((code, calls, output, staged), (1, ["github"], "", {}))
+
+    def test_cli_outputs_match_the_staged_files(self):
+        full = {self.wheel: b"wheel", self.sdist: b"sdist"}
+        self.assertEqual(self.run_cli("pypi-plan", github=None, pypi=None)[1:],
+                         (["github", "pypi"], "upload=true\n", full))
+        self.assertEqual(self.run_cli("pypi-plan", github=None, pypi=self.pypi(self.local))[2:], ("upload=false\n", {}))
+        sums = (self.dist / "SHA256SUMS.txt").read_bytes()
+        code, _, output, staged = self.run_cli("github-plan", github=None)
+        self.assertEqual((code, output, staged), (0, "create=true\nupload=false\n", {**full, "SHA256SUMS.txt": sums}))
+        resume = self.release({self.wheel: self.local[self.wheel]})
+        code, _, output, staged = self.run_cli("github-plan", github=resume)
+        self.assertEqual((code, output, staged), (0, "create=false\nupload=true\n",
+                                                  {self.sdist: b"sdist", "SHA256SUMS.txt": sums}))
+        code, _, output, staged = self.run_cli("github-plan", github=self.release(self.release_local))
+        self.assertEqual((code, output, staged), (0, "create=false\nupload=false\n", {}))
+        code, _, output, staged = self.run_cli("github-plan", github=self.release({self.wheel: "0" * 64}))
+        self.assertEqual((code, output, staged), (1, "", {}))
+
+    def test_github_list_must_be_a_successful_list(self):
+        original = self.rc.get_json
+        self.enterContext(patch.dict(self.rc.os.environ, GH_TOKEN="t"))
+        try:
+            self.rc.get_json = lambda url, headers=None: None
+            with self.assertRaisesRegex(self.rc.ReleaseError, "release list"):
+                self.rc.fetch_github("o/r", "v1.2.3")
+            self.rc.get_json = lambda url, headers=None: []
+            self.assertIsNone(self.rc.fetch_github("o/r", "v1.2.3"))
+        finally:
+            self.rc.get_json = original
 
 
 class ReleaseWorkflowTests(unittest.TestCase):

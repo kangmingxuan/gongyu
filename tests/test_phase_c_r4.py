@@ -328,10 +328,10 @@ class PhaseCFixTests(HostCase):
             self.call('config', 'route', '--harness', 'codex', '--route', route)
             self.call('ledger', 'assign', *identity, '--route', route, '--role', 'code-review',
                       '--task-id', attempt, '--attempt-id', attempt, '--trust-level', 'trusted')
-            result = self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass')
+            result = self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass', '--scope-clean', 'true')
             if attempt == 'first':
                 score = result['assessment_id']
-        decision = self.call('ledger', 'decide', '--action', 'retire', '--attempt-id', 'first',
+        decision = self.call('ledger', 'decide', '--action', 'retire', '--actor', 'tech-lead', '--attempt-id', 'first',
                              '--reason', 'review', '--evidence-ids', str(score))['decision_id']
         self.call('ledger', 'note', 'set', '--harness', 'codex', '--model', 'example', '--note', 'Exact note')
         remove = ('ledger', 'remove-agent', *identity, '--actor', 'owner', '--reason', 'retired')
@@ -380,7 +380,7 @@ class PhaseCFixTests(HostCase):
             self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--route', 'default',
                       '--role', 'code-review', '--task-id', attempt, '--attempt-id', attempt,
                       '--effort', 'default', '--trust-level', 'trusted')
-            self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass')
+            self.call('ledger', 'assess', '--attempt-id', attempt, '--outcome', 'pass', '--scope-clean', 'true')
             before = set(archive_dir.glob('*.db')) if archive_dir.exists() else set()
             output = self.tty(['ledger', 'remove-agent', '--harness', 'codex', '--model', 'example',
                                '--route', 'default', '--effort', 'default', '--actor', 'owner',
@@ -428,7 +428,7 @@ class PhaseCFixTests(HostCase):
         attempt = 'attempt-for-decision-1234'
         self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', attempt, '--effort', 'default', '--trust-level', 'trusted')
-        decision = ['ledger', 'decide', '--action', 'cooldown', '--attempt-id', 'attempt-for',
+        decision = ['ledger', 'decide', '--action', 'cooldown', '--actor', 'tech-lead', '--attempt-id', 'attempt-for',
                     '--expires-in', '1h', '--reason', 'review']
         for mode in ('plain', 'color', 'no-rich'):
             with self.subTest(mode=mode):

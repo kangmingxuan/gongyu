@@ -46,7 +46,7 @@ class PhaseCTests(HostCase):
     def test_assessment_and_grant_receipts(self):
         self.call('ledger', 'assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'attempt-123', '--effort', 'default', '--trust-level', 'trusted')
-        output, _ = self.human('ledger', 'assess', '--attempt-id', 'attempt-123', '--outcome', 'pass')
+        output, _ = self.human('ledger', 'assess', '--attempt-id', 'attempt-123', '--outcome', 'pass', '--scope-clean', 'true')
         self.assertIn('attempt-123', output)
         output, _ = self.human('ledger', 'decide', '--action', 'approve-grant', '--actor', 'owner',
                                '--target', 'exact operation', '--expires-in', '2h', '--reason', 'approved')
@@ -75,7 +75,7 @@ class PhaseCTests(HostCase):
         removal = ('ledger', 'remove-agent', *args, '--actor', 'owner', '--reason', 'retired')
         blocked = self.call(*removal, '--dry-run', code=1)
         self.assertEqual(blocked['error']['code'], 'removal_blocked')
-        self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass')
+        self.call('ledger', 'assess', '--attempt-id', 'attempt', '--outcome', 'pass', '--scope-clean', 'true')
         before = {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None for p in self.home.rglob('*')}
         preview = self.call(*removal, '--dry-run')
         after = {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None for p in self.home.rglob('*')}

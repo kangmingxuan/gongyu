@@ -10,7 +10,7 @@ Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with dire
 - On Windows, printed `Next:` and `Launch:` commands (and commands in JSON `next` and `launch_commands`) use PowerShell quoting. Replace any `<...>` placeholders and run those commands in PowerShell, not `cmd.exe`. If a legacy code-page terminal escapes characters in a path, read the command from parsed JSON (for example, `--json | ConvertFrom-Json`).
 - A nonempty `NO_COLOR` selects plain output.
 - Redirect `show ASSET` or use `show ASSET --raw` on a terminal to read the original file.
-- Redirect `ledger matrix` to render Markdown from the ledger without changing `matrix.md`. Use `ledger matrix --refresh` to write the full snapshot.
+- Redirect `ledger matrix` to render Markdown from the ledger without changing `matrix.md`. Use `ledger matrix --refresh` to write the snapshot for all roles on current routes.
 - An explicit `ledger matrix --color=always` selects the table in a pipe, with no ANSI escapes.
 
 ## 1. Herdr GUI Integration (`herdr-app` + `hc`)

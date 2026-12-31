@@ -120,12 +120,12 @@ class UITests(HostCase):
         attempt = ("--attempt-id", "trial-01")
         self.call("ledger", "assign", *selector, *attempt, "--task-id", "review", "--role", "code-review",
                   "--trust-level", "trusted")
-        score = self.call("ledger", "assess", *attempt, "--outcome", "pass")
+        score = self.call("ledger", "assess", *attempt, "--outcome", "pass", "--scope-clean", "true")
         self.call("ledger", "acceptance", "record", "--harness", "agy", "--launch-mode", "worker",
                   "--result", "pass", "--report", "drill.md")
         decision = ("ledger", "decide", "--reason", "fixture", "--expires-in", "1h")
         grant = self.call(*decision, "--action", "approve-grant", *attempt, "--actor", "owner", "--target", "review")
-        cooldown = self.call(*decision, "--action", "cooldown", "--scope", "pool", "--harness", "agy",
+        cooldown = self.call(*decision, "--action", "cooldown", "--actor", "tech-lead", "--scope", "pool", "--harness", "agy",
                              "--route", "default")
         for stream in (Terminal(), io.StringIO()):
             with self.subTest(tty=stream.isatty()), patch.dict(os.environ, COLUMNS="80"):
@@ -574,7 +574,7 @@ assert 'rich' not in sys.modules
             self.assertNotIn("fixture-tree", work)
             for value in ("fixture-tree", "Terminal: t1", "Created:", attempt):
                 self.assertIn(value, ledger("open", "-v", stream=stream()))
-        self.assertIn("state: trial (matrix.md updated)", ledger("assess", "--attempt-id", attempt, "--outcome", "pass"))
+        self.assertIn("state: trial (matrix.md updated)", ledger("assess", "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true"))
         promoted = ledger("decide", "--action", "promote-primary", "--actor", "owner", "--attempt-id", attempt,
                           "--reason", "fixture")
         self.assertIn("code-review | codex / default / example / default", promoted)
@@ -642,7 +642,7 @@ assert 'rich' not in sys.modules
         for attempt in ("review01", "review01-B", "review02-A", "review02-B", "review03-unique"):
             self.call("ledger", "assign", "--task-id", "task", "--attempt-id", attempt, "--role", "code-review",
                       "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
-        self.call("ledger", "assess", "--attempt-id", "review01", "--outcome", "pass")
+        self.call("ledger", "assess", "--attempt-id", "review01", "--outcome", "pass", "--scope-clean", "true")
         text = self.output("ledger", "open", "--home", self.home, "--color=never")
         self.assertIn("task task | code-review | review01-B", text)
         self.assertIn("task task | code-review | review02-A", text)
@@ -720,7 +720,7 @@ assert 'rich' not in sys.modules
                       "--effort", "default", "--trust-level", "trusted")
         expiry = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
         for subargs in (("--action", "approve-grant", "--actor", "owner", "--target", "fixture"),
-                        ("--action", "cooldown", "--role", "code-review", "--harness", "codex", "--model", "example")):
+                        ("--action", "cooldown", "--actor", "tech-lead", "--role", "code-review", "--harness", "codex", "--model", "example")):
             self.call("ledger", "decide", *subargs, "--expires-at", expiry, "--reason", "fixture")
         with patch("gongyu.ledger.now", return_value=datetime(1999, 1, 1, tzinfo=timezone.utc)):
             self.call("ledger", "decide", "--action", "approve-grant", "--actor", "owner", "--target", "expired fixture",
@@ -776,14 +776,15 @@ assert 'rich' not in sys.modules
         attempt, task, model = "attempt-" + "a" * 80, "task-" + "\u4e2d" * 35, "model-" + "c" * 48
         self.call("ledger", "assign", "--task-id", task, "--attempt-id", attempt, "--role", "code-review",
                   "--harness", "codex", "--model", model, "--effort", "default", "--trust-level", "untrusted-external")
-        self.call("ledger", "assess", "--attempt-id", attempt, "--outcome", "pass", "--reason", "x" * 200 + "end",
+        self.call("ledger", "assess", "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true",
+                  "--reason", "x" * 200 + "end",
                   "--lesson", "check again " + "\u4e2d" * 60)
         decide = ("ledger", "decide", "--reason", "fixture", "--action")
-        cooldown = (*decide, "cooldown", "--attempt-id", attempt, "--expires-in", "1m")
+        cooldown = (*decide, "cooldown", "--actor", "tech-lead", "--attempt-id", attempt, "--expires-in", "1m")
         now = datetime(2026, 1, 1, tzinfo=timezone.utc)
         with patch.object(ledger, "now", return_value=now):
             original = self.call(*cooldown)["decision_id"]
-            revoke = self.call(*decide, "revoke", "--decision-id", original)["decision_id"]
+            revoke = self.call(*decide, "revoke", "--actor", "tech-lead", "--decision-id", original)["decision_id"]
             expired = self.call(*cooldown)["decision_id"]
             grant = self.call(*decide, "approve-grant", "--actor", "owner", "--target", "exact",
                               "--expires-in", "1h")["decision_id"]
@@ -895,10 +896,10 @@ assert 'rich' not in sys.modules
                       "--route", "custom" if i == 3 else "default", "--trust-level", "trusted")
         self.call("ledger", "decide", "--action", "promote-primary", "--actor", "owner",
                   "--attempt-id", "attempt-0", "--reason", "fixture")
-        report = self.call("ledger", "matrix")
+        report = self.call("ledger", "matrix", "--all-routes")
         self.assertEqual(report["rows"][0]["role"], "design-consultation")
         self.assertEqual(len([r for r in report["rows"] if r["model"] == models[0]]), 2)
-        flags = ("ledger", "matrix", "--home", self.home)
+        flags = ("ledger", "matrix", "--all-routes", "--home", self.home)
         with patch.dict(os.environ, COLUMNS="80"):
             text = SGR.sub("", self.output(*flags))
             filtered = SGR.sub("", self.output(*flags, "--role", "design-consultation"))
@@ -951,7 +952,8 @@ assert 'rich' not in sys.modules
                                  "--target", target, "--expires-at", (now + expiry).isoformat())["decision_id"]
 
             def cooldown(expiry):
-                return self.call("ledger", "decide", "--action", "cooldown", "--attempt-id", "attempt", "--reason",
+                return self.call("ledger", "decide", "--action", "cooldown", "--actor", "tech-lead", "--attempt-id", "attempt",
+                                 "--reason",
                                  "fixture", "--expires-at", (now + expiry).isoformat())["decision_id"]
 
             near = grant("near grant", timedelta(hours=2))
@@ -1173,11 +1175,13 @@ assert 'rich' not in sys.modules
             clock.now.return_value = now
             self.call("ledger", "assign", "--task-id", "task", "--attempt-id", "attempt", "--role", "code-review",
                       "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
-            self.call("ledger", "assess", "--attempt-id", "attempt", "--outcome", "pass")
-            agent = self.call("ledger", "decide", "--action", "cooldown", "--scope", "agent", "--harness", "codex",
+            self.call("ledger", "assess", "--attempt-id", "attempt", "--outcome", "pass", "--scope-clean", "true")
+            agent = self.call("ledger", "decide", "--action", "cooldown", "--actor", "tech-lead", "--scope", "agent",
+                              "--harness", "codex",
                               "--model", "example", "--route", "default", "--effort", "default", "--reason", "fixture",
                               "--expires-at", (now + timedelta(days=20)).isoformat())["decision_id"]
-            pool = self.call("ledger", "decide", "--action", "cooldown", "--scope", "pool", "--harness", "codex",
+            pool = self.call("ledger", "decide", "--action", "cooldown", "--actor", "tech-lead", "--scope", "pool",
+                             "--harness", "codex",
                              "--route", "default", "--reason", "fixture",
                              "--expires-at", (now + timedelta(days=40)).isoformat())["decision_id"]
             text = self.output("ledger", "open", "--home", self.home, "--color=never")
@@ -1202,8 +1206,8 @@ assert 'rich' not in sys.modules
                                      (now + timedelta(days=days)).isoformat())["decision_id"])
             flags = ("ledger", "open", "--home", self.home, "--color=never")
             self.assertIn("Standing (>7d, 2 folded", self.output(*flags))
-            self.call("ledger", "decide", "--action", "revoke", "--decision-id", ids[0], "--reason", "done")
-            inactive = self.call("ledger", "decide", "--action", "revoke", "--decision-id", ids[0], "--reason",
+            self.call("ledger", "decide", "--action", "revoke", "--actor", "tech-lead", "--decision-id", ids[0], "--reason", "done")
+            inactive = self.call("ledger", "decide", "--action", "revoke", "--actor", "tech-lead", "--decision-id", ids[0], "--reason",
                                  "done", code=1)
             self.assertIn("gongyu ledger open -v", inactive["error"]["hint"])
 
@@ -1259,8 +1263,8 @@ assert 'rich' not in sys.modules
             ("assign", ("--attempt-id", "example", "--task-id", "work", "--role", "code-review", "--harness", "codex",
                         "--model", "example", "--effort", "default", "--trust-level", "trusted")),
             ("open", ()),
-            ("assess", ("--attempt-id", "example", "--outcome", "pass")),
-            ("decide", ("--attempt-id", "example", "--action", "retire", "--reason", "Example")),
+            ("assess", ("--attempt-id", "example", "--outcome", "pass", "--scope-clean", "true")),
+            ("decide", ("--attempt-id", "example", "--action", "retire", "--actor", "tech-lead", "--reason", "Example")),
             ("matrix", ("--color", "always")),
         ):
             report = compare("ledger", sub, "--home", self.home, *options)

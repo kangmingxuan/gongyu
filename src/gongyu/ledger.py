@@ -31,6 +31,7 @@ MIN_PREFIX = 8
 MAX_BYTES = 6000
 NOTE_LIMIT = 500
 HEADER = "# Routing Matrix\n\n| Role | Harness | Route | Model | Effort | State | Flags |\n|---|---|---|---|---|---|---|\n"
+HIDDEN_ROUTE_HINT = "hidden on other routes. Use --all-routes."
 SCHEMA = Path(__file__).with_name("schema-v2.sql").read_text(encoding="utf-8")
 AGENT_KEY = KEY[:-1]
 NOTES_DDL = f"""CREATE TABLE IF NOT EXISTS worker_notes (
@@ -227,9 +228,11 @@ def check_database_creation(path):
             with matrix.open(encoding="utf-8", errors="replace") as stream:
                 for line in stream:
                     line = line.strip()
-                    if not (line.startswith("|") and line.endswith("|")):
-                        continue
-                    if line not in header and not re.fullmatch(r"[|:\s-]+", line):
+                    data_row = (line.startswith("|") and line.endswith("|") and line not in header
+                                and not re.fullmatch(r"[|:\s-]+", line))
+                    # A snapshot can contain only historical bindings hidden by the current-route view.
+                    hidden_rows = re.fullmatch(r"[1-9][0-9]* rows? " + re.escape(HIDDEN_ROUTE_HINT), line)
+                    if data_row or hidden_rows:
                         raise ValueError(f"Ledger database is missing and routing history may be lost. "
                                          f"Restore {path} or back up {matrix} before proceeding.")
     return database
@@ -683,20 +686,15 @@ def apply_binding_event(db, binding, cause, at, *, preserve_clear):
 
 
 def assess(db, args, at):
-    row = resolve_attempt(db, args)
+    scope_required = "New assessments require --scope-clean true or false"
+    try:
+        row = resolve_attempt(db, args)
+    except LedgerError as exc:
+        if args.scope_clean is None and exc.code == "unknown_attempt":
+            raise UsageError(scope_required) from None
+        raise
     attempt_id = row["attempt_id"]
     binding_id = row["binding_id"]
-    if args.supersedes is not None:
-        prior = db.execute("""SELECT a.task_id, e.binding_id, s.guardrail_breach,
-            EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=s.event_id) AS replaced
-            FROM assessments s JOIN assignments a ON a.attempt_id=s.attempt_id
-            JOIN events e ON e.id=s.event_id WHERE s.event_id=?""", (args.supersedes,)).fetchone()
-        if not prior or (prior["task_id"], prior["binding_id"]) != (row["task_id"], binding_id):
-            raise LedgerError("invalid_correction", "Supersede an assessment for the same task and agent-role binding")
-        if prior["guardrail_breach"]:
-            raise LedgerError("invalid_correction", "A correction cannot supersede a guardrail breach")
-        if prior["replaced"]:
-            raise LedgerError("invalid_correction", "The assessment already has a correction")
     fields = ("outcome", "assessor", "evidence", "target_rev", "true_catches", "false_positives",
               "rework", "elapsed_s", "guardrail_breach")
     clean = None if args.scope_clean is None else args.scope_clean == "true"
@@ -710,6 +708,19 @@ def assess(db, args, at):
             receipt_id = latest["event_id"]
             return {"assessment_id": receipt_id, "attempt_id": attempt_id,
                     "state": replay(db, binding_id, receipt_id)[0]}
+    if clean is None:
+        raise UsageError(scope_required)
+    if args.supersedes is not None:
+        prior = db.execute("""SELECT a.task_id, e.binding_id, s.guardrail_breach,
+            EXISTS (SELECT 1 FROM assessments newer WHERE newer.supersedes=s.event_id) AS replaced
+            FROM assessments s JOIN assignments a ON a.attempt_id=s.attempt_id
+            JOIN events e ON e.id=s.event_id WHERE s.event_id=?""", (args.supersedes,)).fetchone()
+        if not prior or (prior["task_id"], prior["binding_id"]) != (row["task_id"], binding_id):
+            raise LedgerError("invalid_correction", "Supersede an assessment for the same task and agent-role binding")
+        if prior["guardrail_breach"]:
+            raise LedgerError("invalid_correction", "A correction cannot supersede a guardrail breach")
+        if prior["replaced"]:
+            raise LedgerError("invalid_correction", "The assessment already has a correction")
     binding = db.execute("SELECT * FROM bindings WHERE id=?", (binding_id,)).fetchone()
     assessment_id = record(db, "assessment", binding_id, at, supersedes=args.supersedes, **values)
     state = apply_binding_event(db, binding, assessment_id, at, preserve_clear=True)
@@ -875,8 +886,17 @@ def matrix_rows(db, at):
     return result
 
 
-def render(rows):
-    lines, size, omitted = [HEADER], len(HEADER), Counter()
+def select_current_routes(db, rows, *, show_notice=True):
+    routes = configured_routes(db) if db is not None else {}
+    current = [row for row in rows if row["route"] == routes.get(row["harness"], "default")]
+    hidden = len(rows) - len(current) if show_notice else 0
+    notice = f"{hidden} {'row' if hidden == 1 else 'rows'} {HIDDEN_ROUTE_HINT}" if hidden else ""
+    return current, notice
+
+
+def render(rows, notice=""):
+    footer = "\n" + notice + "\n" if notice else ""
+    lines, size, omitted = [HEADER], len(HEADER) + len(footer), Counter()
     for row in rows:
         cells = []
         for key in ("role", "harness", "route", "model", "effort", "state"):
@@ -894,6 +914,7 @@ def render(rows):
                 omitted["with open assignments"] += 1
     if omitted:
         lines.append("\nAdditional rows: " + ", ".join(f"{n} {k}" for k, n in sorted(omitted.items())) + ".\n")
+    lines.append(footer)
     return "".join(lines)
 
 
@@ -1318,14 +1339,20 @@ def matrix_report(db, rows, args):
     capabilities = args.capability or []
     for name in capabilities:
         require_catalog_name(db, "capabilities", name, args=args)
+    if args.role is not None:
+        require_catalog_name(db, "roles", args.role, args=args)
+        rows = [row for row in rows if row["role"] == args.role]
+    notice = ""
+    if not args.all_routes:
+        rows, notice = select_current_routes(db, rows, show_notice=not capabilities)
     if capabilities:
         tagged = {row["harness"] for row in config_show(db)["harnesses"]
                   if set(capabilities).issubset(row["capabilities"])}
         rows = [row for row in rows if row["harness"] in tagged]
-    if args.role is not None:
-        require_catalog_name(db, "roles", args.role, args=args)
-        rows = [row for row in rows if row["role"] == args.role]
-    return {"rows": rows, "markdown": render(rows)}
+    report = {"rows": rows, "markdown": render(rows, notice), "routes": "all" if args.all_routes else "current"}
+    if notice and not args.json:
+        report["route_notice"] = notice
+    return report
 
 
 def prepare_removal(db, args):
@@ -1439,7 +1466,7 @@ def read_report(db, args, command):
 
 def publish_matrix(db, matrix, info, rows):
     previous = matrix.read_bytes() if info else None
-    paths.atomic_file(matrix, render(rows).encode(), 0o600, info)
+    paths.atomic_file(matrix, render(*select_current_routes(db, rows)).encode(), 0o600, info)
     try:
         db.commit()
     except sqlite3.Error:
@@ -1573,8 +1600,10 @@ def run(home, args):
             at = timestamp(now())
             after = high_water(db)
             sync_catalogs(db)
-            rebuild = command in ("assess", "decide", "matrix", "remove-agent")
+            rebuild = command in ("assess", "decide", "matrix", "remove-agent", "route")
             info = paths.regular(matrix) if rebuild else None
+            if command == "route" and info is None:
+                rebuild = False  # A route change refreshes an existing snapshot; it does not create one.
             if info and info.st_nlink != 1:
                 raise ValueError("Expected an independent matrix file")
             if command == "remove-agent":

@@ -162,13 +162,14 @@ def ledger_parser(commands):
     assign = command(subs, "assign", "Record an assignment or replay its attempt ID.",
                      "ledger assign --task-id docs-1 --role code-review --harness codex --model example --effort default --trust-level trusted")
     assess = command(subs, "assess", "Record assessment evidence for an assignment.",
-                     "ledger assess --attempt-id ATTEMPT --outcome pass")
+                     "ledger assess --attempt-id ATTEMPT --outcome pass --scope-clean true")
     decide = command(subs, "decide", "Select a binding by attempt ID or by harness, model and role with matching route and effort. "
                      "Only the owner can create a binding with retire or promote-primary. "
                      "Grants and cooldowns require exactly one expiry. Revoke by decision ID.",
-                     "ledger decide --attempt-id ATTEMPT --action retire --reason 'Repeated failures'",
+                     "ledger decide --attempt-id ATTEMPT --action retire --actor tech-lead --reason 'Repeated failures'",
                      summary="Record a routing decision, grant, or revocation.")
-    matrix = command(subs, "matrix", "Show the routing matrix without writing by default.", "ledger matrix --role code-review")
+    matrix = command(subs, "matrix", "Show the routing matrix for current routes without writing by default.",
+                     "ledger matrix --role code-review")
     opened = command(subs, "open", "Show unassessed assignments and active grants and cooldowns. "
                      "Grants with more than 7 days remaining fold by default. Use -v to list every grant.", "ledger open -v",
                      summary="Show open attempts, grants, and cooldowns.")
@@ -211,13 +212,13 @@ def ledger_parser(commands):
         assess.add_argument("--" + name, default="", help=help_text)
     for name, label in (("true-catches", "Confirmed findings"), ("false-positives", "Incorrect findings"), ("rework", "Rework count")):
         assess.add_argument("--" + name, type=int, default=0, help=label + " (nonnegative, default: 0).")
-    assess.add_argument("--scope-clean", choices=("true", "false"), help="Whether work stayed within scope (default: unknown).")
+    assess.add_argument("--scope-clean", choices=("true", "false"), help="Whether work stayed within scope. Required for new assessments.")
     assess.add_argument("--elapsed-s", type=float, help="Elapsed time in seconds (nonnegative).")
     assess.add_argument("--supersedes", type=int, help="Previous assessment ID for the same task and binding.")
     assess.add_argument("--guardrail-breach", action="store_true", help="Record a breach and retire the binding.")
     decide.add_argument("--action", choices=ledger_values.DECISION_ACTIONS, required=True, help="Required routing or grant decision.")
     decide.add_argument("--reason", required=True, help="Required reason for this decision.")
-    decide.add_argument("--actor", choices=("owner", "tech-lead"), default="tech-lead", help="Decision maker (grants require owner).")
+    decide.add_argument("--actor", choices=("owner", "tech-lead"), required=True, help="Decision maker (grants require owner).")
     decide.add_argument("--target", help="Exact grant target (required for approve-grant).")
     decide.add_argument("--decision-id", type=int,
                         help="Active grant or cooldown ID from ledger open -v or ledger open --json (required for revoke).")
@@ -227,9 +228,11 @@ def ledger_parser(commands):
                         help="Positive whole minutes, hours or days for a grant or cooldown (30m, 2h, 7d).")
     decide.add_argument("--evidence-ids", help="Comma-separated assessment IDs supporting the decision.")
     matrix.add_argument("--role", help="Filter output to one role (default: all roles).")
-    matrix.add_argument("--capability", action="append", metavar="NAME",
-                        help="Require a harness capability. Repeat to require all listed capabilities.")
-    matrix.add_argument("--refresh", action="store_true", help="Rewrite the full matrix.md before filtering output.")
+    route_filter = matrix.add_mutually_exclusive_group()
+    route_filter.add_argument("--all-routes", action="store_true", help="Include rows on historical routes.")
+    route_filter.add_argument("--capability", action="append", metavar="NAME",
+                              help="Require a capability on the current route. Repeat to require all listed capabilities.")
+    matrix.add_argument("--refresh", action="store_true", help="Rewrite matrix.md for all roles on current routes.")
     log.add_argument("--task-id", help="Filter events by exact task ID.")
     log.add_argument("--attempt-id", help=attempt_help)
     log.add_argument("--role", help="Filter events by role.")

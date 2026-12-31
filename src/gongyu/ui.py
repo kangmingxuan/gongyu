@@ -24,7 +24,7 @@ STYLES = {
     "fresh": YELLOW, "converged": GREEN, "needs-apply": YELLOW, "needs-onboarding": YELLOW,
     "needs-attention": RED, "ok": GREEN, "create": GREEN, "update": YELLOW, "remove": RED,
     "skip": "dim", "conflict": RED, "qualified": GREEN, "trial": YELLOW, "retired": "dim",
-    "primary": GREEN, "open": "", "reverify": YELLOW, "cooldown": YELLOW, "excluded": RED,
+    "primary": GREEN, "open": CYAN, "reverify": YELLOW, "cooldown": YELLOW, "excluded": RED,
 }
 STATUS_LABELS = {
     "fresh": "Not installed", "converged": "Ready", "needs-apply": "Updates pending",
@@ -44,6 +44,10 @@ class DeferredTable:
 
 class CommandBlock(str):
     """A line that must stay whole inside an action list."""
+
+
+class GroupHeading(str):
+    """A heading aligned with the left edge of the report."""
 
 
 def has_command_rows(rows):
@@ -90,6 +94,7 @@ class Display:
         self.stream = stream
         self.console = None
         self.paths = set()
+        self.pending_gap = False
         self.tty = stream.isatty()
         self.width = shutil.get_terminal_size((80, 24)).columns if self.tty else 80
         self.utf8 = codecs.lookup(getattr(stream, "encoding", None) or "utf-8").name == "utf-8"
@@ -104,19 +109,22 @@ class Display:
                                            safe_box=False, markup=False, highlight=False, emoji=False)
 
     def text(self, value, style=""):
-        value = printable(value)
         if self.console:
             from rich.text import Text
-            return Text(value, style=style)
-        return value
+            if isinstance(value, Text):
+                return value
+            return Text(printable(value), style=style)
+        return printable(value)
 
     def show(self, block, *, line=False):
+        """Write a prepared renderable, which can contain formatting or line breaks."""
         if isinstance(block, DeferredTable):
-            if block.headers:
-                self.records(block.headers, block.rows)
-            else:
-                self.label_rows(block.rows)
-        elif not self.console:
+            self.records(block.headers, block.rows)
+            return
+        if self.pending_gap:
+            write(self.stream, "\n")
+            self.pending_gap = False
+        if not self.console:
             write(self.stream, str(block) + "\n")
         elif self.utf8:
             self.console.print(block, soft_wrap=line)
@@ -127,40 +135,44 @@ class Display:
             write(self.stream, capture.get())
 
     def line(self, value, style="", *, continuation=None):
-        value = printable(value)
-        if self.tty:
-            width = min(self.width, 100)
-            if cell_width(value) <= width:
-                self.show(self.text(value, style), line=True)
-                return
-            indent = continuation if continuation is not None else value[:len(value) - len(value.lstrip())]
-            available = max(1, width - cell_width(indent))
-            for path in sorted(self.paths, key=len, reverse=True):
-                for match, left, right in path_tokens(value, path):
-                    if needs_path_protection(path, value[left:right], available):
-                        if any(char.isspace() for char in path):
-                            left, right = match.span()
-                        before, after = value[:left], value[right:]
-                        if before.strip():
-                            self.line(before.rstrip(), style, continuation=continuation)
-                        self.field("", value[left:right], style=style)
-                        if after.strip():
-                            self.line(after.lstrip(), style, continuation=continuation)
-                        return
-            if any(east_asian_width(c) in ("F", "W") for c in value):
-                width = max(1, width // 2)
-            for line in wrap(value, width=width, break_long_words=False, break_on_hyphens=False,
-                             subsequent_indent=indent, replace_whitespace=False, drop_whitespace=True) or [""]:
-                self.show(self.text(line, style), line=True)
-        else:
-            self.show(self.text(value, style), line=True)
+        content = self.text(value, style)
+        plain = str(content)
+        width = min(self.width, 100)
+        if not self.tty or cell_width(plain) <= width:
+            self.show(content, line=True)
+            return
+        indent = continuation if continuation is not None else plain[:len(plain) - len(plain.lstrip())]
+        available = max(1, width - cell_width(indent))
+        for path in sorted(self.paths, key=len, reverse=True):
+            for match, left, right in path_tokens(plain, path):
+                if needs_path_protection(path, plain[left:right], available):
+                    if any(char.isspace() for char in path):
+                        left, right = match.span()
+                    before, after = plain[:left].rstrip(), plain[right:].lstrip()
+                    if before:
+                        self.line(content[:len(before)], continuation=continuation)
+                    self.show(content[left:right], line=True)
+                    if after:
+                        self.line(content[len(plain) - len(after):], continuation=continuation)
+                    return
+        if any(east_asian_width(c) in ("F", "W") for c in plain):
+            width = max(1, width // 2)
+        lines = wrap(plain, width=width, break_long_words=False, break_on_hyphens=False,
+                     subsequent_indent=indent, replace_whitespace=False, drop_whitespace=True) or [""]
+        offset = 0
+        for index, line in enumerate(lines):
+            prefix = indent if index else ""
+            segment = line.removeprefix(prefix)
+            start = plain.index(segment, offset)
+            offset = start + len(segment)
+            self.parts(prefix, content[start:offset])
 
     def joined(self, *values):
         """Assemble literal cells with independent styles."""
         if self.console:
             from rich.text import Text
-            return Text().join(value if isinstance(value, Text) else self.text(value) for value in values)
-        return "".join(map(str, values))
+            return Text().join(self.text(value) for value in values)
+        return "".join(printable(value) for value in values)
 
     def parts(self, *values):
         self.show(self.joined(*values), line=True)
@@ -176,14 +188,20 @@ class Display:
         symbol, fallback = {GREEN: ("●", "*"), YELLOW: ("▲", "!"), RED: ("✖", "x")}[style]
         return (symbol if self.utf8 else fallback) + " " + status
 
+    def gap(self):
+        if self.tty:
+            self.pending_gap = True
+        else:
+            write(self.stream, "\n")
+
     def group(self, title):
         if self.tty:
-            self.line("")
+            self.gap()
         self.line(title, "bold")
 
     def next(self, value):
         if self.tty:
-            self.line("")
+            self.gap()
             self.parts(self.text("Next: ", "dim"), self.text(value, CYAN if value.startswith("gongyu ") else ""))
         else:
             self.command("Next: " + value)
@@ -230,6 +248,7 @@ class Display:
             widths[-1] = min(widths[-1], available)
         # Move long paths or flags below their row while keeping their text intact.
         continuation = last in ("Flags", "Path") and sum(widths[:-1]) + 2 * (len(headers) - 1) <= width
+        last_header_fits = cell_width(last) <= available
         aligned = self.tty and (widths[-1] <= available or continuation)
 
         def print_row(row, *, header=False):
@@ -237,12 +256,12 @@ class Display:
             for value, size in zip(row[:-1], widths):
                 cells.extend((self.text(value, "dim") if header else value, " " * (size - cell_width(value) + 2)))
             value = row[-1]
-            if continuation and cell_width(value) > available:
+            if continuation and (not last_header_fits or cell_width(value) > available):
                 self.parts(*cells[:-1])
                 if not header:
                     self.field("    " + last + ": ", value)
             elif cell_width(value) > widths[-1]:
-                lines = wrap(str(value), width=widths[-1], break_long_words=False, break_on_hyphens=False)
+                lines = wrap(printable(value), width=widths[-1], break_long_words=False, break_on_hyphens=False)
                 self.parts(*cells, lines[0])
                 for line in lines[1:]:
                     self.command(" " * prefix_width + line)
@@ -262,7 +281,7 @@ class Display:
                 for name, value in zip(headers, row):
                     self.field(f"  {name}: ", value)
             if not aligned and (index + 1 == len(rows) or not isinstance(rows[index + 1][-1], CommandBlock)):
-                self.line("")
+                self.gap()
 
     def label_rows(self, rows):
         width = max(cell_width(label) for label, _ in rows)
@@ -273,17 +292,16 @@ class Display:
             else:
                 if label:
                     self.command("  " + label, "dim")
-                self.line("  " + str(value))
+                self.line(self.joined("  ", value))
 
-    def blocks(self, blocks, *, indent="  "):
+    def blocks(self, blocks):
         for block in blocks:
-            if isinstance(block, DeferredTable):
-                self.show(block)
+            if isinstance(block, GroupHeading):
+                self.group(block)
             elif isinstance(block, CommandBlock):
-                self.command(indent + block)
+                self.command("  " + block)
             else:
-                style = getattr(block, "style", "") or ""
-                self.line(indent + str(block), style)
+                self.line(self.joined("  ", block))
 
     def section(self, title, blocks, footer=""):
         self.line(title)
@@ -297,7 +315,7 @@ def overview(view, groups):
     commands = [(label, ", ".join(names)) for label, names in groups.items()]
     if view.tty:
         view.heading("", "command overview", version=__version__)
-        view.line("")
+        view.gap()
         view.label_rows(commands)
         view.group("Quick Start")
     else:
@@ -317,11 +335,11 @@ def error(message, hint, *, notes=(), command=None, no_color=False):
         return
     view = Display(sys.stderr, no_color)
     view.heading(command, view.badge("error", RED), RED)
-    view.line("")
+    view.gap()
     view.line("  " + message, RED)
     for note in notes:
         view.line("  " + note)
-    view.line("")
+    view.gap()
     view.command("Hint: " + hint, "dim")
 
 
@@ -386,10 +404,10 @@ def action_table(view, args, actions, *, fold_creates=False):
 
 def legacy_manuals(view, args, report):
     if report.get("legacy_manuals"):
-        yield view.text("Legacy Herdr skills left untouched for owner review and optional cleanup.", "bold")
+        yield GroupHeading("Legacy Herdr skills left untouched for owner review and optional cleanup.")
         for path in report["legacy_manuals"]:
             value = display_path(path, args)
-            yield CommandBlock(value) if view.tty else value
+            yield CommandBlock(value) if view.tty else view.text(value)
 
 
 def issues(view, args, report):
@@ -404,7 +422,7 @@ def issues(view, args, report):
         options = "|".join(re.escape(path) for path in sorted(labels, key=len, reverse=True))
         pattern = re.compile(r"""(?<![^\s"'(\[])(?:""" + options + ")")
         messages = [pattern.sub(lambda match: labels[match[0]], message) for message in messages]
-    return [view.text("[issue] " + issue, "red") for issue in messages]
+    return [view.text("[issue] " + issue, RED) for issue in messages]
 
 
 def overlay_problems(view, args, problems):
@@ -516,10 +534,10 @@ def doctor(view, args, report):
         grid.extend((f"{name.capitalize()} origin", origin_label(selection["origin"][name])) for name in origins)
     blockers = issues(view, args, report)
     if blockers:
-        blockers.insert(0, view.text("Issues", "bold"))
+        blockers.insert(0, GroupHeading("Issues"))
     problems = []
     if overlay["problems"]:
-        problems.append(view.text("Local config problems", "bold"))
+        problems.append(GroupHeading("Local config problems"))
         problems.extend(overlay_problems(view, args, overlay["problems"]))
     problems.extend(view.text(problem["message"], YELLOW) for problem in report["lead_problems"])
     herdr_warnings = report["herdr"]["warnings"] if report["herdr"] else []
@@ -534,13 +552,13 @@ def doctor(view, args, report):
         if view.tty and not args.verbose:
             details.append(view.text("Owner-approved deviations present (-v to list).", "dim"))
         else:
-            details.append(view.text("Owner-Approved Deviations", "bold"))
+            details.append(GroupHeading("Owner-Approved Deviations"))
             for entry in overlay["deviations"]:
                 details.append(view.text(f"line {entry['line']}: {entry['text']}"))
     table = action_table(view, args, report["actions"], fold_creates=state == "fresh")
     legacy = []
     if report["legacy_suggestions"]:
-        legacy.append(view.text("Legacy artifacts left untouched for owner review and optional cleanup.", "bold"))
+        legacy.append(GroupHeading("Legacy artifacts left untouched for owner review and optional cleanup."))
         for item in report["legacy_suggestions"]:
             suffix = f":{item['line']}" if "line" in item else ""
             reference = display_path(item["path"], args) + suffix
@@ -556,24 +574,24 @@ def doctor(view, args, report):
         style = STYLES[state]
         view.heading("doctor", view.badge(status, style), style, version=__version__)
         if blockers or problems or invalid_ledger:
-            view.line("")
+            view.gap()
             view.blocks(blockers + problems)
             if invalid_ledger:
                 view.line("  Warning: Routing history could not be verified.", YELLOW)
             permission_details(view, args, permissions)
-        view.line("")
+        view.gap()
         show_home(view, args)
         view.label_rows(grid)
         if state == "fresh" and counts["create"] and not args.verbose:
             view.line("  " + pending_hint, "dim")
         if details:
-            view.line("")
+            view.gap()
             view.blocks(details)
         if table is not None:
             view.group("Static checks")
             view.show(table)
         if legacy:
-            view.line("")
+            view.gap()
             view.blocks(legacy)
     else:
         blocks = [*blockers, "Status: " + status, view.table([], grid)]
@@ -594,7 +612,7 @@ def doctor(view, args, report):
         view.command(("  " if view.tty else "Launch: ") + command)
     if state == "needs-attention":
         if view.tty:
-            view.line("")
+            view.gap()
         view.command("Hint: " + report["error"]["hint"], "dim")
 
 
@@ -627,7 +645,7 @@ def matrix(view, args, report):
     score.append(f"{active} {'binding' if active == 1 else 'bindings'} with unassessed attempts")
     if view.tty:
         view.heading("matrix", score[0])
-        view.line("")
+        view.gap()
         show_home(view, args)
         if args.role:
             view.field("  Filter: ", args.role)
@@ -742,7 +760,7 @@ def worker_note_receipt(view, report):
         view.line(f"{status} ({note_target(report['target'])}).")
     elif report["notes"]:
         note_lines(view, report["notes"])
-    else:
+    elif not view.tty:
         view.line("No worker notes.")
 
 
@@ -780,9 +798,11 @@ def open_work(view, args, report):
                 else:
                     view.line(f"    Worktree: {row['worktree'] or '-'} | Terminal: {row['terminal_id'] or '-'} | Created: {row['created_at']}")
 
+        if view.tty and not args.verbose:
+            view.line("  Use -v to show full assignment details.", "dim")
     active_decisions(view, decisions, current=current, verbose=args.verbose, fold_grants=not args.verbose)
-    if assignments and not args.verbose:
-        view.line(("  " if view.tty else "") + "Use -v to show full assignment details.", "dim")
+    if not view.tty and assignments and not args.verbose:
+        view.line("Use -v to show full assignment details.")
 
 
 def active_decisions(view, decisions, *, current, verbose, fold_grants=False):
@@ -891,7 +911,7 @@ def history(view, args, report):
         else:
             title = "Assignment"
         if tty:
-            view.line("")
+            view.gap()
             view.parts(view.text(title, "bold"), view.text(" | ", "dim"), row["created_at"])
         else:
             view.line(f"{title} | {row['created_at']}")
@@ -1090,7 +1110,7 @@ def changes(view, args, report):
         title += " --check"
     blockers = issues(view, args, report)
     table = action_table(view, args, actions)
-    tail = [*legacy_manuals(view, args, report), *report.get("notes", ())]
+    tail = [*legacy_manuals(view, args, report), *(view.text(note) for note in report.get("notes", ()))]
     warnings = [view.text("Warning: " + text, YELLOW) for text in report.get("warnings", ())]
     failed = bool(blockers)
     preview = mode in ("dry-run", "check")
@@ -1133,10 +1153,10 @@ def changes(view, args, report):
         elif overlay_warning and not failed:
             outcome += " (setup incomplete)"
         view.heading(command, view.badge(outcome, style), style)
-        view.line("")
+        view.gap()
         if blockers or warnings:
             view.blocks(blockers + warnings)
-            view.line("")
+            view.gap()
         show_home(view, args)
         if applying:
             view.label_rows(scope_rows(report["selection"]))
@@ -1148,10 +1168,10 @@ def changes(view, args, report):
             if folded:
                 view.line("  " + ", ".join(folded) + " (-v to list)", "dim")
         if table is not None:
-            view.line("")
+            view.gap()
             view.show(table)
         if tail:
-            view.line("")
+            view.gap()
             view.blocks(tail)
     else:
         blocks = list(blockers)
@@ -1166,7 +1186,8 @@ def changes(view, args, report):
     if not applying and not failed:
         local = home_path(args) / ".agents/local"
         if local.is_dir():
-            view.field("Preserved: ", display_path(local, args).replace(os.sep, "/") + "/")
+            label = "  Preserved: " if view.tty else "Preserved: "
+            view.field(label, display_path(local, args).replace(os.sep, "/") + "/")
 
 
 def protect_paths(view, args, report):
@@ -1195,12 +1216,12 @@ def protect_paths(view, args, report):
 def show_home(view, args, *, blank=False):
     if (home := custom_home(args)) is not None:
         if blank:
-            view.line("")
+            view.gap()
         view.field("  Home: " if view.tty else "Home  ", home)
 
 
 def render_markdown(view, content):
-    from rich.markdown import Markdown, TableElement
+    from rich.markdown import Heading, Markdown, TableElement
 
     class BorderlessTable(TableElement):
         def __rich_console__(self, console, options):
@@ -1208,8 +1229,18 @@ def render_markdown(view, content):
                 table.box = None
                 yield table
 
+    class BorderlessHeading(Heading):
+        def __rich_console__(self, console, options):
+            if self.tag == "h1":
+                # Rich 13.7 wraps H1 in a Panel. Keep the centered text.
+                title = self.text.copy()
+                title.justify = "center"
+                yield title
+            else:
+                yield from super().__rich_console__(console, options)
+
     class Document(Markdown):
-        elements = {**Markdown.elements, "table_open": BorderlessTable}
+        elements = {**Markdown.elements, "table_open": BorderlessTable, "heading_open": BorderlessHeading}
 
     view.show(Document(content))
 
@@ -1224,6 +1255,8 @@ def report_heading(view, args, report):
         "capability list": ("capabilities", "capability", "capabilities"),
         "grant list": ("decisions", "active grant", "active grants"),
         "cooldown list": ("decisions", "active cooldown", "active cooldowns"),
+        "acceptance list": ("acceptances", "acceptance record", "acceptance records"),
+        "note list": ("notes", "worker note", "worker notes"),
     }
     if command in counts:
         key, singular, plural = counts[command]
@@ -1235,6 +1268,11 @@ def report_heading(view, args, report):
         view.heading(command, view.badge("assessment recorded", GREEN), GREEN)
     elif command == "grant add":
         view.heading(command, view.badge("grant recorded", GREEN), GREEN)
+    elif command == "agent remove":
+        if report.get("dry_run"):
+            view.heading(command, view.badge("preview (no files written)", YELLOW), YELLOW)
+        else:
+            view.heading(command, view.badge("agent removed", RED), RED)
     else:
         view.heading(command, view.badge("ok", GREEN), GREEN)
 
@@ -1263,7 +1301,7 @@ def render(args, report, stream):
         report_heading(view, args, report)
         for warning in report.get("warnings", ()):
             view.line("  Warning: " + warning, YELLOW)
-        view.line("")
+        view.gap()
         show_home(view, args)
     elif not view.tty:
         show_home(view, args)
@@ -1315,11 +1353,12 @@ def render(args, report, stream):
             view.records(("ID", "Harness", "Route", "Mode", "Version", "Result", "Evidence", "Actor", "Time"),
                          [(str(r["id"]), r["harness"], r["route"], r["launch_mode"], r["harness_version"],
                            r["result"], r["report"], r["actor"], r["created_at"]) for r in rows])
-        else:
+        elif not view.tty:
             view.line("No acceptance records.")
     elif args.command == "agent" and args.operation == "remove":
         if report.get("dry_run"):
-            view.line("Removal preview")
+            if not view.tty:
+                view.line("Removal preview")
             for key in ("harness", "route", "model", "effort"):
                 view.field(f"  {key.capitalize()}: ", report["agent"][key])
             view.field("Archive directory: ", report["archive_directory"])
@@ -1353,8 +1392,12 @@ def render(args, report, stream):
                 view.field("  Harness: ", row["harness"])
                 view.field("  Model: ", row["model"])
         else:
-            view.line("Removed agent: " + binding(report["agent"]), RED)
-            view.field("Verified archive: ", report["archive"])
+            if view.tty:
+                view.field("  Agent: ", binding(report["agent"]))
+                view.field("  Verified archive: ", report["archive"])
+            else:
+                view.line("Removed agent: " + binding(report["agent"]))
+                view.field("Verified archive: ", report["archive"])
     elif args.command == "matrix":
         matrix(view, args, report)
     elif args.command == "status":

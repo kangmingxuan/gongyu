@@ -188,6 +188,13 @@ class PhaseCFixTests(HostCase):
             self.assertIn(path, lines)
             self.assertTrue(all(len(line) <= 80 for line in lines if line != path), lines)
 
+    def test_records_stack_values_when_the_column_heading_does_not_fit(self):
+        from gongyu.ui import Display
+        stream = Terminal()
+        with patch.dict(os.environ, COLUMNS='14', NO_COLOR='1'):
+            Display(stream).records(('Harness', 'Flags'), [('codex', '-')])
+        self.assertEqual(stream.getvalue().splitlines(), ['  Harness', '  codex', '    Flags: -'])
+
     def test_only_paths_that_can_split_are_isolated(self):
         from gongyu.ui import Display
         for path, isolated in (('/tmp/short', False), ('/tmp/has spaces', True),
@@ -261,16 +268,11 @@ class PhaseCFixTests(HostCase):
                     lines = SGR.sub('', stream.getvalue()).splitlines()
                     self.assertEqual(sum(token in line for line in lines), 1, lines)
 
-    @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
-    def test_label_row_does_not_protect_prefix_of_unrelated_token(self):
-        from gongyu.ui import Display
+    def test_path_tokens_do_not_match_prefix_of_unrelated_token(self):
+        from gongyu.ui import path_tokens
         path = '/tmp/' + 'x' * 65
-        with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
-            stream = Terminal()
-            view = Display(stream)
-            view.paths.add(path)
-            view.label_rows([('Message', path + '-unrelated')])
-        self.assertTrue(any(path + '-unrelated' in line for line in stream.getvalue().splitlines()))
+        self.assertEqual(list(path_tokens('Message ' + path + '-unrelated', path)), [])
+        self.assertEqual(len(list(path_tokens('Message ' + path, path))), 1)
 
     def test_protected_path_does_not_split_a_longer_token(self):
         from gongyu.ui import Display

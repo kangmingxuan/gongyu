@@ -236,7 +236,7 @@ class PhaseCViewModesTests(HostCase):
             (['grant', 'add', '--actor', 'owner', '--target', 'exact operation',
               '--expires-in', '1h', '--reason', 'approved'], decided, ('exact operation', 'owner')),
             (['agent', 'remove', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run'],
-             preview, ('Removal preview', 'attempt')),
+             preview, ('▲ preview (no files written)', 'attempt')),
             (['doctor', '--harnesses', 'codex', '--runtime', 'none'],
              self.call('doctor', '--harnesses', 'codex', '--runtime', 'none'), ('Not installed (fresh)',)),
         )

@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from tests import HostCase, OVERLAY, ROOT, seed_permissions
 from gongyu import __version__, assets, guidance, harnesses, ledger, ui
-from gongyu.cli import main
+from gongyu.cli import main, make_parser
 
 
 class Terminal(io.StringIO):
@@ -82,6 +82,8 @@ class UITests(HostCase):
                         self.assertNotIn("\x1b", raw)
                     result = SGR.sub("", raw)
                     self.assertNotRegex(result, frames)
+                    self.assertNotIn("\n\n\n", result)
+                    self.assertFalse(result.endswith("\n\n"), result)
                     title = " ".join(arg for arg in argv[:2] if not arg.startswith("--"))
                     self.assertTrue(result.startswith("gongyu " + title), result)
                     if "Next:" in result:
@@ -695,7 +697,7 @@ assert 'rich' not in sys.modules
         def note(operation, *flags):
             return self.output("note", operation, "--home", self.home, "--no-color", *flags)
 
-        self.assertIn("No worker notes.", note("list"))
+        self.assertTrue(note("list").startswith("gongyu note list  0 worker notes\n"))
         target = ("--harness", "codex", "--model", "example")
         saved = note("set", *target, "--note", "Check the diff")
         self.assertIn("Saved note (codex / example).", saved)
@@ -787,6 +789,7 @@ assert 'rich' not in sys.modules
         self.assertIn("codex", self.output(*record, "--launch-mode", "worker", "--result", "pass"))
         self.output(*record, "--launch-mode", "lead", "--result", "fail")
         history = self.output("acceptance", "list", *opts)
+        self.assertTrue(history.startswith("gongyu acceptance list  2 acceptance records\n"), history)
         for value in ("codex", "default", "worker", "lead", "fail", "pass", "0.177.4"):
             self.assertIn(value, history)
         for version, state in (("0.177.4", "verified"), ("0.178.0", "stale")):
@@ -845,6 +848,19 @@ assert 'rich' not in sys.modules
         raw = self.output("doctor", "--home", self.home)
         row = next(line for line in raw.splitlines() if "Routing history" in line and "Warning:" not in line)
         self.assertRegex(row, r"\x1b\[(38;2;248;113;113|38;5;203|91)minvalid")
+
+    @has_rich
+    def test_folded_routing_history_keeps_error_style_and_path(self):
+        self.home = self.root / ("long home " + "x" * 75)
+        self.home.mkdir()
+        self.seed_permission_baseline("codex")
+        database = self.put(".agents/local/ledger.db", "invalid")
+        with patch.dict(os.environ, COLUMNS="80"):
+            raw = self.output("doctor", "--home", self.home, "-v")
+        lines = raw.splitlines()
+        label = next(index for index, line in enumerate(lines) if SGR.sub("", line) == "  Routing history")
+        self.assertRegex(lines[label + 1], r"\x1b\[(38;2;248;113;113|38;5;203|91)minvalid")
+        self.assertEqual(SGR.sub("", lines[label + 2]), str(database))
 
     def test_issue_paths_use_custom_home_in_human_output(self):
         role = self.put(".codex/tech-lead.config.toml", "Owner configuration")
@@ -1456,7 +1472,7 @@ assert 'rich' not in sys.modules
         self.assertIn("\x1b[", rich)
         styled = SGR.sub("", rich)
         self.assertFalse(styled.startswith("# Setup"))
-        self.assertNotRegex(styled, r"[─│╭╮╰╯┌┐└┘├┤┬┴┼]")
+        self.assertNotRegex(styled, r"[\u2500-\u257f]")
         self.assertIn("Setup", rich)
         self.assertEqual(self.output("show", "docs/setup.md", "--no-color"), raw)
         self.assertEqual(self.output("show", "herdr/config.toml"), assets.read("herdr/config.toml").decode())
@@ -1486,6 +1502,40 @@ assert 'rich' not in sys.modules
         self.assertNotIn("\x1b", raw)
         self.assertIn("[/][bold]example-\u03a9\u4e2d\\x1b[2J\\nrow", raw)
         self.assertTrue((self.home / ".agents/local/matrix.md").is_file())
+
+    def test_unstyled_report_cells_escape_control_characters(self):
+        value = "fixture-\x1b[2J\nrow"
+        escaped = r"fixture-\x1b[2J\nrow"
+        with patch.object(ledger, "validate_identity"):
+            self.call("assign", "--role", "code-review", "--harness", "codex", "--model", value,
+                      "--task-id", "fixture", "--attempt-id", "legacy", "--effort", "default",
+                      "--trust-level", "trusted")
+        options = ("--home", self.home)
+        with patch.dict(os.environ, COLUMNS="100"):
+            no_color = self.output("matrix", *options, "--no-color")
+            with patch.dict(sys.modules, {"rich": None}):
+                no_rich = self.output("matrix", *options)
+        for rendered in (no_color, no_rich):
+            self.assertNotIn("\x1b", rendered)
+            self.assertNotIn("\nrow", rendered)
+            self.assertIn(escaped, rendered)
+        self.assertEqual(no_color, no_rich)
+
+    def test_redirected_install_notes_and_legacy_paths_escape_control_characters(self):
+        value = "fixture-\x1b[2J\nrow"
+        escaped = r"fixture-\x1b[2J\nrow"
+        for command in ("apply", "uninstall"):
+            with self.subTest(command=command):
+                report = self.call(command, "--dry-run")
+                report["notes"] = [value]
+                report["legacy_manuals"] = [str(self.home / value)]
+                args = make_parser().parse_args([command, "--home", str(self.home), "--dry-run", "-v"])
+                out = io.StringIO()
+                ui.render(args, report, out)
+                rendered = out.getvalue()
+                self.assertNotIn("\x1b", rendered)
+                self.assertNotIn("\nrow", rendered)
+                self.assertEqual(rendered.count(escaped), 2)
 
     def test_json_output_is_ascii_escaped_for_non_ascii_paths_and_errors(self):
         special_home = self.root / "o'brien \u6d4b\u8bd5 100% %TESTVAR%"
@@ -1537,6 +1587,8 @@ assert 'rich' not in sys.modules
         seed_permissions(special_home / ".codex", "codex")
         self.call("apply", "--home", special_home, "--runtime", "none", "--harnesses", "codex")
         (special_home / ".agents/local/tech-lead.md").write_text(OVERLAY, encoding="utf-8")
+        self.call("lead", "set", "--home", special_home, "--actor", "owner", "--harness", "codex",
+                  "--model", "example", "--effort", "default")
         self.call("apply", "--home", special_home, "--runtime", "none", "--harnesses", "codex")
         self.call("assign", "--home", special_home, "--task-id", "\u4efb\u52a1-1",
                   "--attempt-id", "att-1", "--role", "code-review", "--harness", "codex",
@@ -1544,25 +1596,30 @@ assert 'rich' not in sys.modules
         self.call("binding", "promote", "--home", special_home,
                   "--actor", "owner", "--attempt-id", "att-1", "--reason", "\u6d4b\u8bd5\u539f\u56e0 \u03a9")
 
+        options = ["--home", str(special_home)]
         cases = (
-            ["doctor", "--home", str(special_home), "--runtime", "none", "--harnesses", "codex"],
-            ["matrix", "--home", str(special_home)],
-            ["status", "--home", str(special_home)],
-            ["log", "--home", str(special_home)],
-            ["show", "docs/setup.md"],
+            (["doctor", "--strict", *options], 0, "  * Ready"),
+            (["apply", "--dry-run", *options], 0, "  ! preview"),
+            (["show", "unknown"], 2, "  x error"),
+            (["matrix", *options], 0, None),
+            (["status", *options], 0, None),
+            (["log", *options], 0, None),
+            (["show", "docs/setup.md"], 0, None),
         )
         for enc in ("cp936", "cp1252"):
-            for argv in cases:
+            for argv, code, badge in cases:
                 with self.subTest(encoding=enc, argv=argv[0]):
                     buf = io.BytesIO()
                     stream = io.TextIOWrapper(buf, encoding=enc, errors="strict", newline="\r\n")
                     stream.isatty = lambda: True
-                    with redirect_stdout(stream), redirect_stderr(io.StringIO()):
+                    with redirect_stdout(stream), redirect_stderr(stream):
                         rc = main(argv)
                     stream.flush()
-                    self.assertEqual(rc, 0)
+                    self.assertEqual(rc, code)
                     text = buf.getvalue().decode(enc, errors="strict")
                     self.assertTrue(text)
+                    if badge:
+                        self.assertIn(badge, SGR.sub("", text).splitlines()[0])
                     if argv[0] == "matrix":
                         self.assertIn("primary", text)
                         self.assertNotIn("\u2605", text)

@@ -154,7 +154,7 @@ class PhaseCContinuationTests(HostCase):
             with self.subTest(mode=mode), patch.dict(os.environ, {'COLUMNS': '80', 'NO_COLOR': '', 'TERM': 'xterm-256color'}):
                 stream = Terminal()
                 view = Display(stream, mode)
-                view.records(('Asset', 'Description'), [(path, 'A short description.')], wrap_column='Description')
+                view.records(('Asset', 'Description'), [(path, 'A short description.')])
                 lines = SGR.sub('', stream.getvalue()).splitlines()
                 self.assertEqual(lines.count(path), 1)
                 self.assertTrue(any('Asset:' in line for line in lines))
@@ -227,8 +227,8 @@ class PhaseCViewModesTests(HostCase):
             (['matrix'], self.call('matrix'), ('example', 'code-review')),
             (['status'], self.call('status'), ('exact operation',)),
             (['log'], self.call('log'), ('attempt', 'Assessment')),
-            (['harness', 'list'], self.call('harness', 'list'), ('route default', 'codex')),
-            (['lead', 'list'], self.call('lead', 'list'), ('Tech Lead: unset',)),
+            (['harness', 'list'], self.call('harness', 'list'), ('Route', 'default', 'codex')),
+            (['lead', 'list'], self.call('lead', 'list'), ('0 registered leads',)),
             (['acceptance', 'list'], self.call('acceptance', 'list'), ('drill.md', 'owner')),
             (['acceptance', 'add', '--harness', 'codex', '--launch-mode', 'worker',
               '--result', 'fail', '--report', 'drill.md'], record, ('drill.md', 'owner')),
@@ -238,7 +238,7 @@ class PhaseCViewModesTests(HostCase):
             (['agent', 'remove', *selector, '--actor', 'owner', '--reason', 'retired', '--dry-run'],
              preview, ('Removal preview', 'attempt')),
             (['doctor', '--harnesses', 'codex', '--runtime', 'none'],
-             self.call('doctor', '--harnesses', 'codex', '--runtime', 'none'), ('Status',)),
+             self.call('doctor', '--harnesses', 'codex', '--runtime', 'none'), ('Not installed (fresh)',)),
         )
         original_import = builtins.__import__
         def without_rich(name, *args, **kwargs):

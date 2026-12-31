@@ -675,7 +675,8 @@ def main(argv=None):
     else:
         from . import ui
         if handled_error:
-            ui.error(report["error"]["message"], report["error"]["hint"], notes=error_notes)
+            ui.error(report["error"]["message"], report["error"]["hint"], notes=error_notes,
+                     command=command_path, no_color="--no-color" in argv)
         else:
             ui.render(args, report, sys.stdout)
     return code

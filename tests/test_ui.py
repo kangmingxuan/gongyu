@@ -56,6 +56,70 @@ class UITests(HostCase):
         self.assertEqual(err.getvalue(), "")
         return out.getvalue()
 
+    def test_human_reports_are_frameless(self):
+        self.which.side_effect = lambda name: name
+        home = ("--home", str(self.home))
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex")))
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", "--harnesses", "codex,agy", "--runtime", "herdr")
+        self.set_lead()
+        self.call("apply")
+        assign = ("--attempt-id", "review-01", "--task-id", "review-api", "--role", "code-review",
+                  "--harness", "codex", "--model", "example", "--effort", "high",
+                  "--trust-level", "trusted")
+        frames = r"[─│╭╮╰╯┌┐└┘├┤┬┴┼]"
+
+        def check(argv, code=0, stderr=False):
+            with self.subTest(argv=argv), patch.dict(os.environ, COLUMNS="100"):
+                writing = argv[0] in ("assign", "assess", "grant") and len(argv) > 2
+                plain = []
+                for flags in (((),) if writing else ((), ("--no-color",))):
+                    out, err = Terminal(), Terminal()
+                    with redirect_stdout(out), redirect_stderr(err):
+                        self.assertEqual(main([*argv, *(home if argv[0] != "show" else ()), *flags]), code)
+                    raw = (err if stderr else out).getvalue()
+                    if flags:
+                        self.assertNotIn("\x1b", raw)
+                    result = SGR.sub("", raw)
+                    self.assertNotRegex(result, frames)
+                    title = " ".join(arg for arg in argv[:2] if not arg.startswith("--"))
+                    self.assertTrue(result.startswith("gongyu " + title), result)
+                    if "Next:" in result:
+                        self.assertTrue(result.splitlines()[-1].startswith("Next: "))
+                    plain.append(result)
+                if len(plain) == 2 and argv[0] not in ("status", "log"):
+                    self.assertEqual(*plain)
+
+        check(("doctor",))
+        self.call("worker", "add", "--harness", "codex", "--model", "example", "--effort", "high")
+        check(("doctor",))
+        check(("apply", "--dry-run"))
+        self.call("apply")
+        check(("assign", *assign))
+        check(("assess", "--attempt-id", "review-01", "--outcome", "pass", "--scope-clean", "true"))
+        self.call("assign", "--attempt-id", "review-02", *assign[2:])
+        check(("grant", "add", "--actor", "owner", "--target", "review-api",
+               "--reason", "fixture", "--expires-in", "1h"))
+        for command in ("status", "matrix", "log", "grant list", "harness list", "lead list",
+                        "worker list", "role list", "capability list"):
+            check(tuple(command.split()))
+        check(("show",))
+        self.put(".agents/gongyu.json", "[]")
+        check(("doctor",), code=1)
+        check(("assess",), code=2, stderr=True)
+
+    def test_long_next_command_stays_on_one_line_at_60_columns(self):
+        attempt = "review-" + "long-identity-" * 8
+        self.call("assign", "--attempt-id", attempt, "--task-id", "review-api", "--role", "code-review",
+                  "--harness", "codex", "--model", "example", "--effort", "high",
+                  "--trust-level", "trusted")
+        step = self.call("status")["next"]
+        self.assertGreater(len(step), 60)
+        with patch.dict(os.environ, COLUMNS="60"):
+            for flags in ((), ("--no-color",)):
+                rendered = SGR.sub("", self.output("status", "--home", self.home, *flags))
+                self.assertEqual(rendered.splitlines()[-1], "Next: " + step)
+
     def test_usage_and_overview(self):
         overview = SGR.sub("", self.output())
         self.assertIn(__version__, overview)
@@ -85,7 +149,7 @@ class UITests(HostCase):
         self.assertIn("Worker permission modes: accept-edits, auto, inherit", show)
         self.assertIn("Effort choices from captured help: default, none, low, medium, high, xhigh, max", show)
         self.assertIn("Effort choices: unverified", show)
-        self.assertRegex(self.output("worker", "list", *home), r"(?m)^agy +example +default +auto *$")
+        self.assertRegex(self.output("worker", "list", *home), r"(?m)^  agy +example +default +auto *$")
 
         warning = "Warning: agy effort 'unlisted' is absent from captured help."
         lead = self.output("lead", "set", *home, "--actor", "owner", "--harness", "agy",
@@ -103,9 +167,9 @@ class UITests(HostCase):
         self.set_lead("claude")
         home = ("--home", self.home, "--no-color")
         ready = self.output("doctor", "--strict", *home)
-        self.assertEqual(ready.count("Launch: "), 2)
+        self.assertEqual(ready.splitlines().count("Launch"), 1)
         for harness in ("agy", "claude"):
-            self.assertIn("Launch: " + harness, ready)
+            self.assertRegex(ready, rf"(?m)^  {harness} ")
         card = self.output("agent", "show", "--harness", "agy", "--model", "example", *home)
         for value in ("agy / default / example / default", "Tech Lead: yes", "antigravity-tech-lead",
                       "Worker: not registered"):
@@ -210,10 +274,9 @@ class UITests(HostCase):
             raw = self.output("doctor", "--home", self.home, *options, code=int(state == "needs-attention"))
             self.assertIn("\x1b[", raw)
             text = SGR.sub("", raw)
-            self.assertIn("╭", text)
-            self.assertIn(f"Status: {labels[state]} ({state})", text)
+            self.assertIn(f"{labels[state]} ({state})", text.splitlines()[0])
             self.assertEqual(text.count("Next:"), int(state not in ("converged", "needs-attention")))
-            self.assertEqual("Launch:" in text, state == "converged")
+            self.assertEqual("Launch" in text.splitlines(), state == "converged")
             return text
 
         fresh = doctor("fresh")
@@ -259,17 +322,16 @@ class UITests(HostCase):
         self.assertIn("Hint: " + hint, redirected.splitlines())
 
     @has_rich
-    def test_converged_doctor_uses_panel_at_80_columns(self):
+    def test_converged_doctor_at_80_columns(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply", "--harnesses", "codex", "--runtime", "none")
         self.set_lead(effort="high")
         with patch.dict(os.environ, COLUMNS="80", CODEX_HOME=str(self.home / ".codex")), \
                 patch.object(Path, "home", return_value=self.home):
             text = SGR.sub("", self.output("doctor", "--home", self.home, "--strict"))
-        self.assertIn("Status: Ready (converged)", text)
-        self.assertIn("╭", text)
+        self.assertIn("Ready (converged)", text.splitlines()[0])
         for line in text.splitlines():
-            content = line.strip().strip("│").strip()
+            content = line.strip()
             self.assertFalse(content.startswith(("~/", "<home>/", ":", "|")), text)
 
     def test_onboarding_problems_and_apply_warning(self):
@@ -294,7 +356,7 @@ class UITests(HostCase):
             self.assertIn("still has unresolved placeholders.", change)
             if not options:
                 self.assertIn("Replace the remaining", change)
-                self.assertIn("No files changed\n", change)
+                self.assertIn("No files changed", change.splitlines()[0])
             else:
                 self.assertNotIn("Next:", change)
         self.assertEqual(self.call("apply")["overlay"], {"path": str(path), "status": "unresolved-placeholders"})
@@ -305,14 +367,14 @@ class UITests(HostCase):
         self.assertIn("still has invalid overlay sections.", self.output("apply", *args))
 
     @has_rich
-    def test_incomplete_apply_uses_warning_panel(self):
+    def test_incomplete_apply_uses_warning_badge(self):
         raw = self.output("apply", "--home", self.home)
         self.assertIn("still has unresolved placeholders.", SGR.sub("", raw))
         # Rich picks truecolor, 256-color, or 16-color codes from the host; accept each form of the warning color.
-        self.assertRegex(raw, r"\x1b\[(38;2;251;191;36|38;5;214|33)m╭─")
+        self.assertRegex(raw, r"\x1b\[(38;2;251;191;36|38;5;214|33)m▲")
 
     @has_rich
-    def test_apply_preview_without_command_rows_keeps_panel(self):
+    def test_apply_preview_without_command_rows_shows_outcome_first(self):
         self.which.side_effect = lambda name: name
         self.put(".agents/local/tech-lead.md", OVERLAY)
         self.call("apply", "--harnesses", "codex", "--runtime", "herdr")
@@ -321,15 +383,14 @@ class UITests(HostCase):
         args = ("apply", "--dry-run", "--home", self.home)
         with patch.dict(os.environ, COLUMNS="160"):
             text = SGR.sub("", self.output(*args))
-        self.assertIn("╭─ gongyu apply --dry-run (no files written)", text)
-        self.assertIn("│ Runtime    herdr", text)
+        self.assertIn("gongyu apply --dry-run  ▲ preview (no files written)", text.splitlines()[0])
+        self.assertIn("  Runtime    herdr", text)
 
-        # The TTY size controls whether ordinary action rows are rendered in a panel.
         with patch.dict(os.environ, COLUMNS="60"), \
                 patch.object(ui.shutil, "get_terminal_size", return_value=os.terminal_size((240, 24))):
             text = SGR.sub("", self.output(*args, "--verbose"))
-        self.assertIn("╭─ gongyu apply --dry-run (no files written)", text)
-        self.assertIn("│ Runtime    herdr", text)
+        self.assertIn("gongyu apply --dry-run  ▲ preview (no files written)", text.splitlines()[0])
+        self.assertIn("  Runtime    herdr", text)
 
     def test_unwritten_starter_remains_missing_in_apply_report(self):
         path = self.home / ".agents/local/tech-lead.md"
@@ -369,7 +430,7 @@ class UITests(HostCase):
         self.which.side_effect = lambda name: name
         self.call("apply", "--harnesses", "codex", "--runtime", "herdr")
         result = self.output("doctor", "--home", self.home, "-v", "--no-color")
-        self.assertRegex(result, r"(?m)^Runtime origin +saved$")
+        self.assertRegex(result, r"(?m)^  Runtime origin +saved$")
         self.assertNotIn("Manuals origin", result)
         self.assertEqual(self.call("doctor")["selection"]["origin"]["runtime"], "persisted")
 
@@ -389,11 +450,11 @@ class UITests(HostCase):
                   patch.object(Path, "home", return_value=self.root)):
                 result = self.output("doctor", "--home", self.home, "--strict", "--no-color")
                 report = self.call("doctor", "--strict")
-                self.assertIn("Launch: " + prefix + "codex", result)
+                self.assertIn("\n  " + prefix + "codex", result)
                 self.assertIn("codex / default / example / high", result)
         self.assertEqual(report["leads"][0], {"harness": "codex", "route": "default", "model": "example", "effort": "high"})
         with patch.dict(os.environ, CODEX_HOME=str(effective)):
-            self.assertIn("Launch: codex", self.output("doctor", "--home", self.home, "--strict"))
+            self.assertIn("\n  codex", self.output("doctor", "--home", self.home, "--strict"))
 
     def test_launch_resolves_ambient_codex_tilde(self):
         self.put(".agents/local/tech-lead.md", OVERLAY)
@@ -405,14 +466,14 @@ class UITests(HostCase):
               patch.dict(os.environ, CODEX_HOME="~/codex profile")):
             result = self.output("doctor", "--strict", "--no-color")
         self.assertTrue((codex_home / "tech-lead.config.toml").is_file())
-        self.assertIn('Launch: codex --no-daemon -p tech-lead -m "example"\n', result)
+        self.assertIn('\n  codex --no-daemon -p tech-lead -m "example"\n', result)
 
     def test_fresh_doctor_lists_empty_legacy_file_without_planning_an_update(self):
         self.which.side_effect = lambda name: name
         self.put(".agents/skills/hc/SKILL.md", "")
         result = self.output("doctor", "--home", self.home, "--harnesses", "codex",
                              "--runtime", "herdr", "--no-color")
-        self.assertIn("Status: Not installed (fresh)", result)
+        self.assertIn("Not installed (fresh)", result.splitlines()[0])
         self.assertIn("<home>/.agents/skills/hc/SKILL.md", result)
         self.assertNotIn("[update]", result)
         self.assertNotIn("[create]", result)
@@ -424,7 +485,7 @@ class UITests(HostCase):
         with patch.dict(os.environ, HC_TERMINAL_ID="t42"):
             result = self.output(*flags)
             self.assertIn("Terminal ID reported (t42)", result)
-            self.assertRegex(result, r"(?m)^Runtime +herdr$")
+            self.assertRegex(result, r"(?m)^  Runtime +herdr$")
             self.assertIn("codex (explicit)", result)
             self.assertNotIn("In Herdr", result)
 
@@ -439,6 +500,8 @@ class UITests(HostCase):
                 with patch.dict(os.environ, NO_COLOR=no, FORCE_COLOR=force, TERM=term):
                     result = self.output("show", *flags, stream=stream())
                     self.assertEqual("\x1b[" in result, styled)
+                    if stream is Terminal:
+                        self.assertEqual(SGR.sub("", result), self.output("show", "--no-color"))
 
     def test_module_propagates_strict_doctor_exit_code_without_writes(self):
         initial = set(self.home.rglob("*"))
@@ -488,7 +551,7 @@ assert 'rich' not in sys.modules
 
         with patch.object(Path, "home", return_value=self.home):
             dry = run("apply", "--dry-run")
-            self.assertIn("gongyu apply --dry-run (no files written)", dry)
+            self.assertIn("▲ preview (no files written)", dry.splitlines()[0])
             self.assertIn("[create]", dry)
             self.assertIn("~/.agents/local/ledger.db", dry)
             self.assertIn("Plan:", dry)
@@ -502,10 +565,10 @@ assert 'rich' not in sys.modules
             self.put(".claude/agents/tech-lead.md", "owner file")
             count = self.call("uninstall", "--dry-run")["summary"]["planned_removals"]
             dry = run("uninstall", "--dry-run")
-            for value in ("Uninstall preview", "[remove]", "[skipped]", "1 skipped", "Preserved: ~/.agents/local/", "Next:"):
+            for value in ("preview (no files written)", "[remove]", "[skipped]", "1 skipped", "Preserved: ~/.agents/local/", "Next:"):
                 self.assertIn(value, dry)
             removed = run("uninstall")
-            self.assertIn(f"Removed {count} entries, 1 skipped.\n", removed)
+            self.assertIn(f"Removed {count} entries, 1 skipped.", removed.splitlines()[0])
             self.assertNotIn("Next:", removed)
             self.assertTrue((self.home / ".agents/local/ledger.db").is_file())
             self.assertIn("[absent]", run("uninstall", "--dry-run", "--verbose"))
@@ -578,7 +641,7 @@ assert 'rich' not in sys.modules
         self.assertIn("0 bindings across 0 roles", empty)
         self.assertNotIn("Next:", empty)
         self.assertNotIn("Harness", empty)
-        self.assertIn("0 unassessed assignments, 0 active grants or cooldowns", ledger("status"))
+        self.assertIn("0 unassessed, 0 active grants or cooldowns", ledger("status"))
         attempt = "attempt-" + "xyz" * 50
         target = "read:" + "long target " * 20 + "end"
         assigned = ledger("assign", "--task-id", "t1", "--attempt-id", attempt, "--role", "code-review",
@@ -586,11 +649,11 @@ assert 'rich' not in sys.modules
                           "--effort", "default", "--trust-level", "untrusted-external")
         self.assertIn("untrusted-external", assigned)
         self.assertIn(attempt, assigned)
-        self.assertLessEqual(len(assigned.splitlines()), 4)
+        self.assertIn("\n  Attempt: " + attempt + "\n", assigned)
         expires = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
         receipt = ledger("grant", "add", "--actor", "owner", "--reason", "fixture",
                          "--target", target, "--expires-at", expires)
-        self.assertIn("action: approve-grant (matrix.md updated)", receipt)
+        self.assertIn("approve-grant (matrix.md updated)", receipt)
         for stream in (Terminal, io.StringIO):
             work = ledger("status", stream=stream())
             for value in ("Unassessed Assignments", "Active Grants (1)", "task t1 | code-review | " + attempt[:8],
@@ -610,7 +673,9 @@ assert 'rich' not in sys.modules
                 self.assertIn("fixture-tree", work)
             for value in ("fixture-tree", "Terminal: t1", "Created:", attempt):
                 self.assertIn(value, ledger("status", "-v", stream=stream()))
-        self.assertIn("state: trial (matrix.md updated)", ledger("assess", "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true"))
+        assessment = ledger("assess", "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true")
+        self.assertIn("State: trial", assessment)
+        self.assertIn("(matrix.md updated)", assessment)
         promoted = ledger("binding", "promote", "--actor", "owner", "--attempt-id", attempt,
                           "--reason", "fixture")
         self.assertIn("code-review | codex / default / example / default", promoted)
@@ -726,14 +791,14 @@ assert 'rich' not in sys.modules
             self.assertIn(value, history)
         for version, state in (("0.177.4", "verified"), ("0.178.0", "stale")):
             with patch.object(harnesses, "probe_version", return_value=version):
-                line = next(line for line in self.output(*doctor).splitlines() if version in line)
-            self.assertIn("worker: " + state, line)
-            self.assertIn("lead: fail", line)
+                text = " ".join(self.output(*doctor).split())
+            self.assertIn(version, text)
+            self.assertIn(f"default/worker: {state}, default/lead: fail", text)
         with patch.object(harnesses, "probe_version", side_effect=harnesses.VersionProbeError("probe failed")):
             self.assertIn("default/worker: unverified", self.output(*doctor))
 
     def test_config_show_reports_worker_launch_guards(self):
-        output = self.output("harness", "list", "--home", self.home, "--no-color", "-v")
+        output = " ".join(self.output("harness", "list", "--home", self.home, "--no-color", "-v").split())
         self.assertIn("claude | route default | capabilities - | lead and worker | "
                       "worker guards: nested delegation launch, hc exec and force-send launch", output)
         self.assertIn("copilot | route default | capabilities - | lead and worker | "
@@ -749,6 +814,7 @@ assert 'rich' not in sys.modules
 
         with patch.object(harnesses, "probe_version", side_effect=timeout):
             text = SGR.sub("", self.output("doctor", "--home", self.home, "--harnesses", "codex", "--runtime", "none", "--probe-versions"))
+        text = " ".join(text.split())
         self.assertIn("probe timeout on codex", text)
         self.assertNotIn("probe timeout on claude", text)
         self.put(".agents/local/tech-lead.md", OVERLAY)
@@ -777,7 +843,7 @@ assert 'rich' not in sys.modules
     def test_invalid_routing_history_uses_error_style(self):
         self.put(".agents/local/ledger.db", "invalid")
         raw = self.output("doctor", "--home", self.home)
-        row = next(line for line in raw.splitlines() if "Routing history" in line)
+        row = next(line for line in raw.splitlines() if "Routing history" in line and "Warning:" not in line)
         self.assertRegex(row, r"\x1b\[(38;2;248;113;113|38;5;203|91)minvalid")
 
     def test_issue_paths_use_custom_home_in_human_output(self):
@@ -786,7 +852,7 @@ assert 'rich' not in sys.modules
             with self.subTest(command=command):
                 argv = (command, "--home", self.home, "--no-color", *options)
                 text = self.output(*argv, code=1)
-                issue = next(line for line in text.splitlines() if line.startswith("[issue]"))
+                issue = text.split("[issue]", 1)[1].split("\n\n", 1)[0]
                 self.assertEqual(issue.count("<home>/.codex/tech-lead.config.toml"), 2)
                 self.assertNotIn(str(role), issue)
                 self.assertIn(str(role), self.output(*argv, "-v", code=1))
@@ -951,7 +1017,7 @@ assert 'rich' not in sys.modules
         for model in models:
             self.assertIn(model, text)
         self.assertIn("custom", text)
-        self.assertNotIn("Route", filtered)
+        self.assertIn("Route", filtered)
         self.assertIn("Route", verbose)
         self.assertEqual(filtered.count(models[0]), 2)
         self.assertIn("high", filtered)
@@ -1388,7 +1454,9 @@ assert 'rich' not in sys.modules
         raw = assets.read("docs/setup.md").decode()
         rich = self.output("show", "docs/setup.md")
         self.assertIn("\x1b[", rich)
-        self.assertFalse(SGR.sub("", rich).startswith("# Setup"))
+        styled = SGR.sub("", rich)
+        self.assertFalse(styled.startswith("# Setup"))
+        self.assertNotRegex(styled, r"[─│╭╮╰╯┌┐└┘├┤┬┴┼]")
         self.assertIn("Setup", rich)
         self.assertEqual(self.output("show", "docs/setup.md", "--no-color"), raw)
         self.assertEqual(self.output("show", "herdr/config.toml"), assets.read("herdr/config.toml").decode())
@@ -1397,7 +1465,7 @@ assert 'rich' not in sys.modules
         with patch.dict(sys.modules, {"rich": None}):
             out = self.output("doctor", "--home", self.home)
             self.assertNotIn("\x1b", out)
-            self.assertIn("Status: Not installed (fresh)", out)
+            self.assertIn("Not installed (fresh)", out.splitlines()[0])
             self.assertEqual(self.output("show", "docs/setup.md"), assets.read("docs/setup.md").decode())
         model = "[/][bold]example-\u03a9\u4e2d\x1b[2J\nrow"
         args = ["--role", "code-review", "--harness", "codex", "--model", model, "--task-id", "t",

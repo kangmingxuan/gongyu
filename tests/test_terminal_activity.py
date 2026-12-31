@@ -64,6 +64,13 @@ class TerminalActivityTests(HostCase):
         self.assertEqual((exited["reason"], exited["exit_code"]), ("exited", 0))
         self.assertEqual((pending["reason"], pending["status"]), ("spawn_pending", None))
 
+    def test_finished_terminal_discards_reported_status(self):
+        self.terminal_listing.return_value = (0, listing({**KILLED, "status": "working"}))
+        terminal, = self.enrich("finished")
+        self.assertEqual(terminal["lookup"], "found")
+        self.assertEqual(terminal["state"], "finished")
+        self.assertIsNone(terminal["status"])
+
     def test_outside_herdr_or_no_suitable_executable(self):
         for value in (None, ""):
             with self.subTest(value=value), patch.dict(os.environ):

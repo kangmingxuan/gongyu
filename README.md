@@ -63,7 +63,7 @@ After the owner approves the plan, run the exact `Next:` command. Register each 
 
 ```text
 $ gongyu doctor --strict
-gongyu doctor  ● Ready (converged)  v0.25.0
+gongyu doctor  ● Ready (converged)  v0.26.0
 
   Harnesses        codex (saved)
   Runtime          none (no worker dispatch)
@@ -113,8 +113,11 @@ flowchart LR
 Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/) (or `pipx`). Works on macOS, Linux, and Windows (no Windows Developer Mode required):
 
 ```sh
-# Install directly from GitHub (or install a release .whl from Releases)
-uv tool install git+https://github.com/kangmingxuan/gongyu.git
+# Install the latest release from PyPI (or: pipx install gongyu)
+uv tool install gongyu
+
+# Upgrade later
+uv tool upgrade gongyu
 
 # Inspect host readiness
 gongyu doctor

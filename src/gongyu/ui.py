@@ -869,16 +869,13 @@ def history(view, args, report):
     tty = view.tty
     width = min(100, view.width)
 
-    def columns(text):
-        return len(text) + sum(east_asian_width(c) in ("F", "W") for c in text)
-
     def prose(text, style="", *, break_long_words=True):
         if not tty:
             view.line(text, style)
             return
         text = printable(text)
         # textwrap counts code points. Reserve two cells when wrapping wide characters.
-        cells = columns(text)
+        cells = cell_width(text)
         size = width // 2 if cells > width and cells > len(text) else width
         for line in wrap(text, width=max(5, size), subsequent_indent="    ", break_on_hyphens=False,
                          break_long_words=break_long_words):
@@ -921,7 +918,7 @@ def history(view, args, report):
             field("Task", row["task_id"])
         if row.get("role"):
             identity = f"{row['role']} | {binding(row)}"
-            if not tty or columns(printable("  Binding: " + identity)) <= width:
+            if not tty or cell_width("  Binding: " + identity) <= width:
                 field("Binding", identity)
             else:
                 for key in ("role", "harness", "route", "model", "effort"):

@@ -17,21 +17,19 @@ class PhaseCContinuationTests(HostCase):
         out = Terminal() if tty else io.StringIO()
         err = io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = main([*map(str, argv), '--home', str(self.home), '--color=never'])
+            code = main([*map(str, argv), '--home', str(self.home), '--no-color'])
         return code, out.getvalue(), err.getvalue()
 
-    def test_acceptance_list_next_is_scoped_for_all_outputs(self):
+    def test_acceptance_list_omits_next_for_all_outputs(self):
         self.home = self.root / 'home with spaces'
         self.home.mkdir()
         for extra, tty in (([], True), ([], False), (['--json'], False)):
             code, out, err = self.capture(['acceptance', 'list', *extra], tty=tty)
             self.assertEqual((code, err), (0, ''))
-            step = json.loads(out)['next'] if extra else out.split('Next: ')[1].strip()
-            self.assertIn('status', step)
-            self.assertIn('--home', step)
-            from gongyu.guidance import quote
-            self.assertIn(quote(str(self.home)), step)
-            self.assertNotIn('doctor', step)
+            if extra:
+                self.assertNotIn('next', json.loads(out))
+            else:
+                self.assertNotIn('Next: ', out)
 
     def test_ledger_error_categories_include_recovery(self):
         for category in ('unsupported_schema', 'invalid_ledger'):
@@ -82,14 +80,12 @@ class PhaseCContinuationTests(HostCase):
         self.assertNotIn("{'", out)
         self.assertIn('Assignments:', out)
 
-    def test_log_next_is_not_split(self):
+    def test_log_omits_next(self):
         self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', 'attempt', '--effort', 'default', '--trust-level', 'trusted')
         code, out, err = self.capture(['log'], tty=True)
         self.assertEqual((code, err), (0, ''))
-        line = next(line for line in out.splitlines() if line.startswith('Next: '))
-        self.assertIn('--home', line)
-        self.assertIn(str(self.home), line)
+        self.assertNotIn('Next: ', out)
 
     def test_preview_blocks_lead_and_surviving_evidence(self):
         selector = ('--harness', 'codex', '--route', 'default', '--model', 'example', '--effort', 'default')
@@ -255,7 +251,8 @@ class PhaseCViewModesTests(HostCase):
                     args = list(command)
                     if command[0] != 'show':
                         args += ['--home', str(self.home)]
-                    args += ['--color', 'never' if mode == 'plain' else 'always']
+                    if mode == 'plain':
+                        args.append('--no-color')
                     parsed = make_parser().parse_args(args)
                     out = Terminal()
                     with patch.dict(os.environ, {'COLUMNS': '80', 'NO_COLOR': '', 'TERM': 'xterm-256color'}):
@@ -272,21 +269,18 @@ class PhaseCViewModesTests(HostCase):
                             continue
                         self.assertLessEqual(len(line), 80, line)
                     self.assertEqual(report['exit_code'], 0)
-                    self.assertEqual(report['schema_version'], 4)
+                    self.assertEqual(report['schema_version'], 5)
             args = list(command)
             if command[0] != 'show':
                 args += ['--home', str(self.home)]
-            args += ['--color', 'never']
+            args += ['--no-color']
             parsed = make_parser().parse_args(args)
             redirected = io.StringIO()
             with patch.dict(os.environ, {'COLUMNS': '80', 'NO_COLOR': '1'}):
                 ui.render(parsed, report, redirected)
             text = redirected.getvalue()
             self.assertNotIn('\x1b', text)
-            if command[0] == 'matrix':
-                self.assertEqual(text, report['markdown'])
-            elif command[0] == 'acceptance':
-                self.assertRegex(text, r'(?m)^ID +Harness +Route +Mode +Version +Result *$')
-                self.assertIn('Next: ', text)
-            else:
-                self.assertTrue(text.strip(), command)
+            if command[0] == 'acceptance':
+                self.assertRegex(text, r'(?m)^ID +Harness +Route +Mode +Version +Result +Evidence +Actor +Time$')
+                self.assertNotIn('Next: ', text)
+            self.assertTrue(text.strip(), command)

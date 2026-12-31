@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import sqlite3
 import stat
@@ -98,7 +99,7 @@ class LedgerTests(HostCase):
         self.assertEqual((current["routes"], current["rows"]), ("current", []))
 
         with redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(main(["matrix", "--home", str(self.home), "--color", "always"]), 0)
+            self.assertEqual(main(["matrix", "--home", str(self.home)]), 0)
         self.assertIn("1 row hidden on other routes. Use --all-routes.", out.getvalue().splitlines())
 
         self.assign("new", "--model", "new-model")
@@ -139,9 +140,9 @@ class LedgerTests(HostCase):
         self.assertEqual([row["model"] for row in report["rows"]], ["current-model"])
         self.assertNotIn("--all-routes", report["markdown"])
         self.assertNotIn("hidden on other routes", report["markdown"])
-        for color in ("never", "always"):
-            with self.subTest(color=color), redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(main([*flags, "--home", str(self.home), "--color", color]), 0)
+        for options in ([], ["--no-color"]):
+            with self.subTest(options=options), redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([*flags, "--home", str(self.home), *options]), 0)
                 self.assertIn("current-model", out.getvalue())
                 self.assertNotIn("old-model", out.getvalue())
                 self.assertNotIn("--all-routes", out.getvalue())
@@ -504,7 +505,7 @@ class LedgerTests(HostCase):
                         read.assert_called_once_with(self.path)
                         self.assertEqual(report["assignments"][0]["task_id"], "task")
                     else:
-                        self.assertIn("No ledger", report["next"])
+                        self.assertTrue(report["missing"])
                         for key in ("assignments", "assessments", "decisions"):
                             self.assertEqual(report[key], [])
                 self.assertCountEqual(self.home.rglob("*"), paths[1:])
@@ -647,7 +648,7 @@ class LedgerTests(HostCase):
         with patch.object(ledger.paths, "installation_lock") as lock:
             opened = self.call("status")
             self.assertEqual((opened["assignments"], opened["decisions"]), ([], []))
-            self.assertIn("no ledger", opened["next"].lower())
+            self.assertTrue(opened["missing"])
             self.assertEqual(self.rows(), [])
             lock.assert_not_called()
             self.assertEqual(list(self.home.iterdir()), [])
@@ -677,8 +678,8 @@ class LedgerTests(HostCase):
         ):
             with self.subTest(command=command):
                 report = self.call(*command, *options, code=code)
-                self.assertEqual(report["command"], command[0])
-                self.assertEqual(report.get("subcommand"), command[1] if len(command) > 1 else None)
+                self.assertEqual(report["command"], " ".join(command))
+                self.assertNotIn('subcommand', report)
 
     def test_assignment_idempotency_metadata_open_and_wal(self):
         self.seed_permission_baseline("codex")
@@ -802,7 +803,7 @@ class LedgerTests(HostCase):
                 self.assertIn("back up", reason)
                 self.assertFalse(self.path.exists())
                 self.assertEqual(self.matrix.read_bytes(), original)
-        self.assertIn("No ledger", self.call("status")["next"])
+        self.assertTrue(self.call("status")["missing"])
         self.assertEqual(self.rows(), [])
         self.assertEqual(self.matrix.read_bytes(), original)
         self.assertFalse(self.path.exists())
@@ -1059,8 +1060,14 @@ class LedgerTests(HostCase):
         self.assertEqual(self.matrix.read_bytes(), full)
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(main(["matrix", "--home", str(self.home), "--color", "never"]), 0)
-        self.assertEqual(out.getvalue(), full.decode())
+            self.assertEqual(main(["matrix", "--home", str(self.home), "--no-color"]), 0)
+        text = out.getvalue()
+        self.assertNotIn("Additional rows:", text)
+        self.assertNotIn("...", text)
+        self.assertIn(footer, text)
+        for row in all_rows:
+            self.assertIn(row["model"], text)
+        self.assertEqual(self.matrix.read_bytes(), full)
 
     def test_failed_matrix_replace_rolls_back_assessment_and_decision(self):
         attempt = self.assign("a")["attempt_id"]
@@ -1092,12 +1099,12 @@ class LedgerTests(HostCase):
         self.assertEqual(stat.S_IMODE(self.matrix.stat().st_mode), mode)
         self.assertEqual(self.call("status")["assignments"][0]["attempt_id"], attempt)
 
-    def test_usage_error_ignores_json_in_ledger_value_position(self):
+    def test_usage_error_uses_json_in_ledger_value_position(self):
         for command, option in ((("assign",), "--task-id"), (("assess",), "--outcome"), (("binding", "retire"), "--reason"), (("matrix",), "--role")):
             with self.subTest(option=option), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(main([*command, option, "--json"]), 2)
-                self.assertEqual(out.getvalue(), "")
-                self.assertIn(option, err.getvalue())
+                self.assertEqual(err.getvalue(), "")
+                self.assertIn(option, json.loads(out.getvalue())["error"]["message"])
 
     def test_reject_aliased_sidecars_and_preserve_unrecognized_database(self):
         self.seed_permission_baseline("codex")

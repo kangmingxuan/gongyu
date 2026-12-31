@@ -217,7 +217,7 @@ class DoctorTests(HostCase):
                 self.assertEqual(launch, prefix + command)
                 out = io.StringIO()
                 with redirect_stdout(out):
-                    self.assertEqual(main(["doctor", "--home", str(self.home), *flags, "--color=never"]), 0)
+                    self.assertEqual(main(["doctor", "--home", str(self.home), *flags, "--no-color"]), 0)
                 self.assertIn("Launch: " + launch, out.getvalue())
 
                 self.call("lead", "remove", "--harness", harness, "--actor", "owner")

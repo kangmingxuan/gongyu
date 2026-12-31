@@ -11,16 +11,17 @@ from gongyu.cli import main
 
 class AssetTests(unittest.TestCase):
     def test_json_is_an_option_only_in_option_position(self):
-        for args in (["show", "--", "--json"], ["apply", "--codex-home", "--json"],
-                     ["apply", "--codex-home=--json"], ["show", "bad", "--", "--json"]):
+        for args in (["apply", "--codex-home=--json"],):
             with self.subTest(args=args):
                 stdout, stderr = io.StringIO(), io.StringIO()
                 with redirect_stdout(stdout), redirect_stderr(stderr):
                     self.assertEqual(main(args), 2)
                 self.assertEqual(stdout.getvalue(), "")
                 self.assertTrue(stderr.getvalue())
-        for args, command in ((["--json", "doctor"], None), (["unknown", "--json"], None),
-                              (["apply", "--json", "--unknown"], "apply"), (["show", "--json", "--", "--json"], "show")):
+        for args, command in ((["--json", "doctor"], "doctor"), (["unknown", "--json"], None),
+                              (["apply", "--json", "--unknown"], "apply"), (["show", "--json", "--", "--json"], "show"),
+                              (["show", "--", "--json"], "show"), (["apply", "--codex-home", "--json"], "apply"),
+                              (["show", "bad", "--", "--json"], "show")):
             stdout = io.StringIO()
             with redirect_stdout(stdout):
                 self.assertEqual(main(args), 2)
@@ -28,10 +29,10 @@ class AssetTests(unittest.TestCase):
 
     def test_unknown_command_has_no_subcommand(self):
         with redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(main(["--json", "status"]), 2)
+            self.assertEqual(main(["--json", "unknown"]), 2)
         report = json.loads(out.getvalue())
         self.assertIsNone(report["command"])
-        self.assertNotIn("subcommand", report)
+        self.assertNotIn('subcommand', report)
 
     def test_human_error_stream_uses_utf8(self):
         sink = io.BytesIO()

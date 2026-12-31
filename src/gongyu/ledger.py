@@ -573,6 +573,8 @@ def observe_acceptance(args):
 def assign(db, args, at):
     attempt_id = args.attempt_id if args.attempt_id is not None else uuid.uuid4().hex
     row = assignment(db, attempt_id)
+    args.assessment_pending = row is None or db.execute(
+        "SELECT 1 FROM assessments WHERE attempt_id=? LIMIT 1", (attempt_id,)).fetchone() is None
     warnings = []
     if row is None:
         require_new_attempt(args, db)
@@ -917,8 +919,8 @@ def open_items(db, at, *, abbreviate=False):
             SELECT substr(attempt_id, 1, :length) AS prefix FROM assignments
             WHERE :abbreviate GROUP BY prefix HAVING COUNT(*) > 1
         )
-        SELECT CASE WHEN :abbreviate AND collisions.prefix IS NULL
-            THEN substr(a.attempt_id, 1, :length) ELSE a.attempt_id END AS attempt_id,
+        SELECT a.attempt_id, CASE WHEN :abbreviate AND collisions.prefix IS NULL
+            THEN substr(a.attempt_id, 1, :length) END AS short_attempt_id,
         a.task_id, b.role, g.harness, g.route, g.model, g.effort,
         a.mode, a.trust_level, a.terminal_id, a.worktree, e.created_at
         FROM assignments a JOIN events e ON e.id=a.event_id JOIN bindings b ON b.id=e.binding_id
@@ -929,6 +931,8 @@ def open_items(db, at, *, abbreviate=False):
     assignments = []
     for row in rows:
         item = dict(row)
+        if item["short_attempt_id"] is None:
+            del item["short_attempt_id"]
         item["agent"] = {key: item.pop(key) for key in KEY if key != "role"}
         item["notes"] = worker_notes(db, row["harness"], model=row["model"])
         assignments.append(item)
@@ -1135,7 +1139,7 @@ def leads(db):
 
 def write_lead(db, args, at):
     report = {}
-    if args.subcommand == "remove":
+    if args.operation == "remove":
         if db is None or not db.execute("DELETE FROM leads WHERE harness=?", (args.harness,)).rowcount:
             raise LedgerError("invalid_state", f"No Tech Lead is registered for {args.harness}.",
                               f"Run {follow(args, 'lead list')}.")
@@ -1536,8 +1540,8 @@ def run(home, args):
     command = args.command
     if getattr(args, "action", None) is not None:
         command = "decide"
-    elif getattr(args, "subcommand", None) is not None:
-        command += "_" + args.subcommand
+    elif getattr(args, "operation", None) is not None:
+        command += "_" + args.operation
     validate_args(args, command)
     local = home / ".agents/local"
     path, matrix = local / "ledger.db", local / "matrix.md"

@@ -1,6 +1,6 @@
 {
   "doctor": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 0,
@@ -51,7 +51,7 @@
     }
   },
   "doctor strict": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 1,
@@ -99,10 +99,15 @@
     "summary": {
       "state": "fresh",
       "converged": false
+    },
+    "error": {
+      "code": "not_converged",
+      "message": "Installation state: fresh.",
+      "hint": "gongyu apply --dry-run --home <home> --harnesses codex --runtime none. To set a lead for an installed harness, run gongyu lead set --help --home <home>"
     }
   },
   "apply check": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "apply",
     "version": "<release>",
     "exit_code": 1,
@@ -125,10 +130,15 @@
     "overlay": {
       "path": "<home>/.agents/local/tech-lead.md",
       "status": "missing"
+    },
+    "error": {
+      "code": "pending_changes",
+      "message": "9 file changes are pending.",
+      "hint": "gongyu apply --home <home> --harnesses codex --runtime none"
     }
   },
   "show list": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "show",
     "version": "<release>",
     "exit_code": 0,
@@ -209,18 +219,17 @@
         "id": "herdr/templates/worker-body.md",
         "description": "Shared instructions for Herdr worker templates."
       }
-    ],
-    "next": "gongyu show docs/setup.md"
+    ]
   },
   "show asset": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "show",
     "version": "<release>",
     "exit_code": 0,
     "id": "docs/json.md"
   },
   "show error": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "show",
     "version": "<release>",
     "exit_code": 2,
@@ -231,7 +240,7 @@
     }
   },
   "uninstall": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "uninstall",
     "version": "<release>",
     "exit_code": 0,
@@ -242,7 +251,7 @@
     }
   },
   "uninstall error": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "uninstall",
     "version": "<release>",
     "exit_code": 2,
@@ -250,28 +259,19 @@
       "code": "invalid_usage",
       "message": "--home: Expected an absolute directory path without traversal or control characters",
       "hint": "Run 'gongyu uninstall --help'."
-    },
-    "actions": [],
-    "issues": [
-      "--home: Expected an absolute directory path without traversal or control characters"
-    ],
-    "summary": {
-      "mode": "uninstall",
-      "planned_removals": 0
     }
   },
   "status missing": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "status",
     "version": "<release>",
     "exit_code": 0,
     "assignments": [],
     "decisions": [],
-    "missing": true,
-    "next": "No ledger exists yet. Run gongyu assign --help --home <home>"
+    "missing": true
   },
   "log missing": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "log",
     "version": "<release>",
     "exit_code": 0,
@@ -279,12 +279,11 @@
     "decisions": [],
     "missing": true,
     "assessments": [],
-    "transitions": [],
-    "next": "No ledger exists yet. Run gongyu assign --help --home <home>"
+    "transitions": []
   },
   "role list": {
-    "schema_version": 4,
-    "command": "role",
+    "schema_version": 5,
+    "command": "role list",
     "version": "<release>",
     "exit_code": 0,
     "roles": [
@@ -336,13 +335,11 @@
         "definition": "Execute an approved change on a live system.",
         "verification": "Check the target state before and after the change."
       }
-    ],
-    "subcommand": "list",
-    "next": "gongyu matrix --home <home>"
+    ]
   },
   "capability list": {
-    "schema_version": 4,
-    "command": "capability",
+    "schema_version": 5,
+    "command": "capability list",
     "version": "<release>",
     "exit_code": 0,
     "capabilities": [
@@ -376,13 +373,11 @@
         "builtin": true,
         "description": "Find public pages by query with a search tool. Recalled or known URLs do not qualify."
       }
-    ],
-    "subcommand": "list",
-    "next": "gongyu capability list --home <home>"
+    ]
   },
   "harness list": {
-    "schema_version": 4,
-    "command": "harness",
+    "schema_version": 5,
+    "command": "harness list",
     "version": "<release>",
     "exit_code": 0,
     "harnesses": [
@@ -478,12 +473,10 @@
           "hc_lifecycle": false
         }
       }
-    ],
-    "subcommand": "list",
-    "next": "gongyu harness list --home <home>"
+    ]
   },
   "apply": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -509,7 +502,7 @@
     }
   },
   "apply dry-run existing ledger": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -538,7 +531,7 @@
     }
   },
   "apply check existing ledger": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -567,7 +560,7 @@
     }
   },
   "apply existing ledger old sqlite": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "apply",
     "version": "<release>",
     "exit_code": 0,
@@ -596,20 +589,19 @@
     }
   },
   "lead refusal": {
-    "schema_version": 4,
-    "command": "lead",
+    "schema_version": 5,
+    "command": "lead set",
     "version": "<release>",
     "exit_code": 2,
     "error": {
       "code": "invalid_usage",
       "message": "lead changes require --actor owner",
       "hint": "Run 'gongyu lead set --help'."
-    },
-    "subcommand": "set"
+    }
   },
   "lead set": {
-    "schema_version": 4,
-    "command": "lead",
+    "schema_version": 5,
+    "command": "lead set",
     "version": "<release>",
     "exit_code": 0,
     "leads": [
@@ -619,13 +611,11 @@
         "model": "example",
         "effort": "high"
       }
-    ],
-    "subcommand": "set",
-    "next": "gongyu lead list --home <home>"
+    ]
   },
   "lead list": {
-    "schema_version": 4,
-    "command": "lead",
+    "schema_version": 5,
+    "command": "lead list",
     "version": "<release>",
     "exit_code": 0,
     "leads": [
@@ -635,22 +625,18 @@
         "model": "example",
         "effort": "high"
       }
-    ],
-    "subcommand": "list",
-    "next": "gongyu lead list --home <home>"
+    ]
   },
   "worker list": {
-    "schema_version": 4,
-    "command": "worker",
+    "schema_version": 5,
+    "command": "worker list",
     "version": "<release>",
     "exit_code": 0,
-    "workers": [],
-    "subcommand": "list",
-    "next": "gongyu worker list --home <home>"
+    "workers": []
   },
   "agent show": {
-    "schema_version": 4,
-    "command": "agent",
+    "schema_version": 5,
+    "command": "agent show",
     "version": "<release>",
     "exit_code": 0,
     "cards": [
@@ -681,12 +667,10 @@
         "decisions": [],
         "launcher_key": "codex-tech-lead"
       }
-    ],
-    "subcommand": "show",
-    "next": "For live launch checks and acceptance verification, run gongyu doctor --probe-versions --home <home> with the installation's home flags."
+    ]
   },
   "doctor strict legacy overlay": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 1,
@@ -749,10 +733,15 @@
     "summary": {
       "state": "needs-onboarding",
       "converged": false
+    },
+    "error": {
+      "code": "not_converged",
+      "message": "Installation state: needs-onboarding.",
+      "hint": "Fix the reported overlay sections in <home>/.agents/local/tech-lead.md, then run gongyu apply --home <home>"
     }
   },
   "doctor strict ready": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 0,
@@ -814,8 +803,8 @@
     }
   },
   "acceptance add": {
-    "schema_version": 4,
-    "command": "acceptance",
+    "schema_version": 5,
+    "command": "acceptance add",
     "version": "<release>",
     "exit_code": 0,
     "acceptance": {
@@ -828,13 +817,11 @@
       "actor": "tech-lead",
       "created_at": "2026-01-01T00:00:00.000000Z",
       "id": 1
-    },
-    "subcommand": "add",
-    "next": "gongyu acceptance list --harness codex --home <home>"
+    }
   },
   "acceptance list": {
-    "schema_version": 4,
-    "command": "acceptance",
+    "schema_version": 5,
+    "command": "acceptance list",
     "version": "<release>",
     "exit_code": 0,
     "acceptances": [
@@ -849,9 +836,7 @@
         "actor": "tech-lead",
         "created_at": "2026-01-01T00:00:00.000000Z"
       }
-    ],
-    "subcommand": "list",
-    "next": "gongyu status --home <home>"
+    ]
   },
   "doctor probed acceptances": {
     "clis": {
@@ -911,10 +896,10 @@
       }
     },
     "version": "<release>",
-    "schema_version": 4
+    "schema_version": 5
   },
   "doctor strict overlay warnings": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 0,
@@ -975,16 +960,14 @@
     }
   },
   "lead remove": {
-    "schema_version": 4,
-    "command": "lead",
+    "schema_version": 5,
+    "command": "lead remove",
     "version": "<release>",
     "exit_code": 0,
-    "leads": [],
-    "subcommand": "remove",
-    "next": "gongyu lead list --home <home>"
+    "leads": []
   },
   "doctor strict unset lead": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "doctor",
     "version": "<release>",
     "exit_code": 1,
@@ -1040,11 +1023,16 @@
     "summary": {
       "state": "needs-onboarding",
       "converged": false
+    },
+    "error": {
+      "code": "not_converged",
+      "message": "Installation state: needs-onboarding.",
+      "hint": "To set a lead for an installed harness, run gongyu lead set --help --home <home>"
     }
   },
   "role add": {
-    "schema_version": 4,
-    "command": "role",
+    "schema_version": 5,
+    "command": "role add",
     "version": "<release>",
     "exit_code": 0,
     "role": {
@@ -1052,26 +1040,22 @@
       "builtin": false,
       "definition": "Review contracts",
       "verification": "Run contract checks"
-    },
-    "subcommand": "add",
-    "next": "gongyu role list --home <home>"
+    }
   },
   "capability add": {
-    "schema_version": 4,
-    "command": "capability",
+    "schema_version": 5,
+    "command": "capability add",
     "version": "<release>",
     "exit_code": 0,
     "capability": {
       "name": "evidence",
       "builtin": false,
       "description": "Read evidence"
-    },
-    "subcommand": "add",
-    "next": "gongyu capability list --home <home>"
+    }
   },
   "harness set": {
-    "schema_version": 4,
-    "command": "harness",
+    "schema_version": 5,
+    "command": "harness set",
     "version": "<release>",
     "exit_code": 0,
     "warnings": [
@@ -1090,12 +1074,10 @@
         "nested_delegation": false,
         "hc_lifecycle": false
       }
-    },
-    "subcommand": "set",
-    "next": "gongyu harness list --home <home>"
+    }
   },
   "assign": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "assign",
     "version": "<release>",
     "exit_code": 0,
@@ -1120,7 +1102,7 @@
     "next": "gongyu assess --attempt-id attempt --outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home <home>"
   },
   "assign error": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "assign",
     "version": "<release>",
     "exit_code": 2,
@@ -1131,8 +1113,8 @@
     }
   },
   "note set": {
-    "schema_version": 4,
-    "command": "note",
+    "schema_version": 5,
+    "command": "note set",
     "version": "<release>",
     "exit_code": 0,
     "note": {
@@ -1142,13 +1124,11 @@
       "updated_at": "2026-01-01T00:00:00.000000Z"
     },
     "known_model": true,
-    "suggestion": null,
-    "subcommand": "set",
-    "next": "gongyu note list --harness codex --home <home>"
+    "suggestion": null
   },
   "note list": {
-    "schema_version": 4,
-    "command": "note",
+    "schema_version": 5,
+    "command": "note list",
     "version": "<release>",
     "exit_code": 0,
     "notes": [
@@ -1158,12 +1138,10 @@
         "note": "Check test output",
         "updated_at": "2026-01-01T00:00:00.000000Z"
       }
-    ],
-    "subcommand": "list",
-    "next": "gongyu matrix --home <home>"
+    ]
   },
   "status": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "status",
     "version": "<release>",
     "exit_code": 0,
@@ -1194,46 +1172,42 @@
       }
     ],
     "decisions": [],
-    "next": "gongyu assess --help --home <home>"
+    "next": "gongyu assess --attempt-id attempt --outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home <home>"
   },
   "note remove": {
-    "schema_version": 4,
-    "command": "note",
+    "schema_version": 5,
+    "command": "note remove",
     "version": "<release>",
     "exit_code": 0,
     "target": {
       "harness": "codex",
       "model": null
     },
-    "removed": true,
-    "subcommand": "remove",
-    "next": "gongyu note list --harness codex --home <home>"
+    "removed": true
   },
   "agent remove error": {
-    "schema_version": 4,
-    "command": "agent",
+    "schema_version": 5,
+    "command": "agent remove",
     "version": "<release>",
     "exit_code": 1,
     "error": {
       "code": "removal_blocked",
       "message": "Open attempts block agent removal: 'attempt'",
       "hint": "Run 'gongyu agent remove --help'."
-    },
-    "subcommand": "remove"
+    }
   },
   "assess": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "assess",
     "version": "<release>",
     "exit_code": 0,
     "assessment_id": 2,
     "attempt_id": "attempt",
-    "state": "trial",
-    "next": "gongyu matrix --home <home>"
+    "state": "trial"
   },
   "cooldown add": {
-    "schema_version": 4,
-    "command": "cooldown",
+    "schema_version": 5,
+    "command": "cooldown add",
     "version": "<release>",
     "exit_code": 0,
     "decision_id": 4,
@@ -1250,13 +1224,11 @@
       "route": "edge",
       "model": "example",
       "effort": "default"
-    },
-    "subcommand": "add",
-    "next": "gongyu cooldown list --home <home>"
+    }
   },
   "cooldown list": {
-    "schema_version": 4,
-    "command": "cooldown",
+    "schema_version": 5,
+    "command": "cooldown list",
     "version": "<release>",
     "exit_code": 0,
     "decisions": [
@@ -1280,21 +1252,17 @@
         "scope": "agent",
         "status": "active"
       }
-    ],
-    "subcommand": "list",
-    "next": "gongyu status --home <home>"
+    ]
   },
   "grant list": {
-    "schema_version": 4,
-    "command": "grant",
+    "schema_version": 5,
+    "command": "grant list",
     "version": "<release>",
     "exit_code": 0,
-    "decisions": [],
-    "subcommand": "list",
-    "next": "gongyu status --home <home>"
+    "decisions": []
   },
   "matrix": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "matrix",
     "version": "<release>",
     "exit_code": 0,
@@ -1327,11 +1295,10 @@
       "codex": [
         "evidence"
       ]
-    },
-    "next": "gongyu status --home <home>"
+    }
   },
   "log": {
-    "schema_version": 4,
+    "schema_version": 5,
     "command": "log",
     "version": "<release>",
     "exit_code": 0,
@@ -1403,12 +1370,11 @@
         "scope": "agent",
         "status": "active"
       }
-    ],
-    "next": "gongyu status --home <home>"
+    ]
   },
   "agent remove": {
-    "schema_version": 4,
-    "command": "agent",
+    "schema_version": 5,
+    "command": "agent remove",
     "version": "<release>",
     "exit_code": 0,
     "agent": {
@@ -1419,20 +1385,17 @@
     },
     "archive": "<verified-archive>",
     "reason": "Withdrawn",
-    "actor": "owner",
-    "subcommand": "remove",
-    "next": "gongyu matrix --home <home>"
+    "actor": "owner"
   },
   "nested usage error": {
-    "schema_version": 4,
-    "command": "capability",
+    "schema_version": 5,
+    "command": "capability add",
     "version": "<release>",
     "exit_code": 2,
     "error": {
       "code": "invalid_usage",
       "message": "<parser-message>",
       "hint": "Run 'gongyu capability add --help'."
-    },
-    "subcommand": "add"
+    }
   }
 }

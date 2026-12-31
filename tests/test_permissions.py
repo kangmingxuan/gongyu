@@ -200,7 +200,7 @@ class PermissionDoctorTests(HostCase):
         self.assertNotIn("helper warning", str(issue))
         stream = io.StringIO()
         with redirect_stdout(stream):
-            self.assertEqual(main(["doctor", "--strict", "--color=never", "--home", str(self.home)]), 1)
+            self.assertEqual(main(["doctor", "--strict", "--no-color", "--home", str(self.home)]), 1)
         self.assertIn("line 3, column 21", stream.getvalue())
         self.assertIn("Reference form for ", stream.getvalue())
 
@@ -256,7 +256,7 @@ class PermissionDoctorTests(HostCase):
                 self.assertNotIn("launch_commands", report)
                 stream = io.StringIO()
                 with redirect_stdout(stream):
-                    self.assertEqual(main(["doctor", "--strict", "--color=never", "--home", str(self.home)]), 1)
+                    self.assertEqual(main(["doctor", "--strict", "--no-color", "--home", str(self.home)]), 1)
                 self.assertIn("or remove the checkout candidate", stream.getvalue())
                 self.assertNotIn("Launch:", stream.getvalue())
                 self.policy_check.assert_not_called()
@@ -614,8 +614,8 @@ class PermissionDoctorTests(HostCase):
         self.grant(sandbox_target, duration="30d")
         self.assertTrue(self.call("doctor", "--strict")["summary"]["converged"])
         stream = io.StringIO()
-        with redirect_stdout(stream):
-            self.assertEqual(main(["status", "--color=never", "--home", str(self.home)]), 0)
+        with patch.object(stream, "isatty", return_value=True), redirect_stdout(stream):
+            self.assertEqual(main(["status", "--no-color", "--home", str(self.home)]), 0)
         self.assertIn("permission-mode (2) | expires in", stream.getvalue())
 
     def test_agy_always_proceed_requires_a_grant(self):
@@ -659,7 +659,7 @@ class PermissionDoctorTests(HostCase):
         path = str(home / ".claude/settings.json")
         message = f"claude permissions at {path}: Required file is missing."
         report = {"actions": [], "permissions": {"issues": [{"path": path}]}, "issues": [message]}
-        view = ui.Display(io.StringIO(), mode="never")
+        view = ui.Display(io.StringIO(), no_color=True)
         with (patch.object(ui, "Path", PureWindowsPath), patch.object(ui.os, "sep", "\\"),
               patch.object(ui, "home_path", return_value=home), patch.object(ui, "custom_home", return_value=home)):
             lines = ui.issues(view, SimpleNamespace(verbose=False), report)
@@ -679,7 +679,7 @@ class PermissionDoctorTests(HostCase):
 
         blocked = self.call("doctor", "--strict", *flags, code=1)
         self.assertEqual(blocked["summary"]["state"], "needs-attention")
-        self.assertEqual(blocked["schema_version"], 4)
+        self.assertEqual(blocked["schema_version"], 5)
         self.assertNotIn("launch_commands", blocked)
         issue, = blocked["permissions"]["issues"]
         rules = codex / "rules/default.rules"
@@ -720,7 +720,7 @@ class PermissionDoctorTests(HostCase):
         self.assertEqual(issue["command"], command)
         stream = io.StringIO()
         with redirect_stdout(stream):
-            self.assertEqual(main(["doctor", "--strict", "--color=never", "--home", str(self.home),
+            self.assertEqual(main(["doctor", "--strict", "--no-color", "--home", str(self.home),
                                    "--copilot-home", str(custom)]), 1)
         self.assertIn(command, stream.getvalue().splitlines())
 
@@ -753,8 +753,8 @@ class PermissionDoctorTests(HostCase):
         self.assertEqual(set(checks["not_inspected"]), {"kimi"})
         for extra in ([], ["-v"]):
             stream = io.StringIO()
-            with redirect_stdout(stream):
-                self.assertEqual(main(["doctor", "--color=never", "--home", str(self.home), *extra]), 1)
+            with patch.object(stream, "isatty", return_value=True), redirect_stdout(stream):
+                self.assertEqual(main(["doctor", "--no-color", "--home", str(self.home), *extra]), 1)
             self.assertEqual("kimi: Permission settings not inspected." in stream.getvalue(), bool(extra))
             self.assertIn('      "Bash(hc exec *)",', stream.getvalue().splitlines())
             self.assertIn("After owner approval", stream.getvalue())

@@ -98,7 +98,7 @@ For Herdr GUI worker templates, `programs.json`, optional shell shortcuts (`cltl
 
 ### Human output conventions
 
-Interactive catalog and matrix tables use labeled records when they do not fit. When a line needs wrapping, a registered path or identifier stays intact if it contains whitespace or is wider than the available space. A path or identifier that fits and contains no whitespace wraps with the surrounding text. Color adds emphasis but does not change the meaning. Commands remain on one line so you can copy them. Redirected `log` no longer wraps long follow-up commands. Follow-up commands preserve the home options available to the current command. Acceptance records show the evidence reference, actor, and time. Use `status -v` for full attempt IDs and `harness list -v` for launch guards and other harness details. Other redirected output and `--raw` retain their existing formats. JSON reports include the complete structured data.
+Interactive catalog and matrix tables use labeled records when they do not fit. When a line needs wrapping, a registered path or identifier stays intact if it contains whitespace or is wider than the available space. A path or identifier that fits and contains no whitespace wraps with the surrounding text. Color adds emphasis but does not change the meaning. Commands remain on one line so you can copy them. Follow-up commands preserve the home options available to the current command. Acceptance records show the evidence reference, actor, and time. On a terminal, use `status -v` for full attempt IDs and `harness list -v` for launch guards and other harness details. Redirected text includes these details without folding or styling. Redirecting `show ASSET` or passing `--raw` returns the original asset bytes. JSON reports include the complete structured data.
 
 ### Recover a damaged ledger
 
@@ -110,7 +110,7 @@ Stop all Gongyu writers first. Back up `ledger.db` and any `ledger.db-wal`, `led
 
 Run the ledger checks in [JSON Preflight Checks](#json-preflight-checks) first. If you used `--home` to install Gongyu, pass the same flag and value to the routing and settings commands below. Pass `--json` for structured output. Run `gongyu --help` to find a command and pass `--help` to that command for its options.
 
-See the [JSON report contract](json.md) for report variants and exit codes. By default, `agent show`, `status`, `log`, and `matrix` read the ledger without changing the home. On a fresh home, `status` and `log` return empty lists and report the missing ledger in `next`. For ledger versions, see [Upgrade to v0.21](setup.md#upgrade-to-v021) and [Upgrade from 0.12](#upgrade-from-012).
+See the [JSON report contract](json.md) for report variants and exit codes. By default, `agent show`, `status`, `log`, and `matrix` read the ledger without changing the home. On a fresh home, `status` and `log` return empty lists and include `missing: true` in JSON. For ledger versions, see [Upgrade to v0.21](setup.md#upgrade-to-v021) and [Upgrade from 0.12](#upgrade-from-012).
 
 Use `gongyu log` to find assessment IDs, lessons, and past decisions. It shows the latest 20 events across assignments, assessments, decisions, and transitions. The terminal shows the newest first. A transition records the state change observed when its cause was processed. Combine `--task-id`, `--attempt-id`, and `--role` to narrow the results. Task and attempt filters exclude decisions without a linked attempt. Set `--limit` to a positive integer to change the total. Use `-v` for full reasons.
 
@@ -215,7 +215,7 @@ Use the same task ID across retries, including the exact ID of a legacy task. Ne
 
 Pass `--scope-clean true` or `--scope-clean false` on every new assessment, including corrections. You can still replay an exact historical assessment that omitted the flag.
 
-An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, decisions that accept `--attempt-id`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. The default `status` view displays full IDs when an eight-character prefix is shared, including by an assessed attempt. Use `-v` or `--json` for full IDs for all unassessed attempts.
+An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, decisions that accept `--attempt-id`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. The compact terminal view of `status` displays full IDs when an eight-character prefix is shared, including by an assessed attempt. For full IDs on a terminal, use `-v` or `--json`. Redirected text shows full IDs by default.
 
 `assign` probes the harness CLI version for each new attempt. If the probe fails, pass `--harness-version` with the version number you observed, for example `1.2.3`. Exact replay returns the original version without probing.
 
@@ -258,7 +258,7 @@ When a decision selects an existing binding or agent, you can use its stored ide
 
 For a binding cooldown, select an attempt or supply the binding tuple. For `--scope agent`, supply the full agent tuple. For `--scope pool`, supply the route. A pool on route `default` also requires the harness. A named pool matches all harnesses on that route, including agents created later. Use `gongyu status` to check active cooldowns and `gongyu matrix` to see affected bindings.
 
-For a cooldown or grant, specify one future ISO 8601 time with `--expires-at` (UTC by default) or a positive whole duration with `--expires-in` (for example, `30m`, `2h`, or `1d`). Grants with more than 7 days remaining fold by category in `gongyu status`. Use `gongyu grant list` to list every active grant. Prefer a `<category>: <exact-target>` target for grants longer than 7 days.
+For a cooldown or grant, specify one future ISO 8601 time with `--expires-at` (UTC by default) or a positive whole duration with `--expires-in` (for example, `30m`, `2h`, or `1d`). Grants with more than 7 days remaining fold by category in the compact terminal view of `gongyu status`. Use `gongyu grant list` to list every active grant. Prefer a `<category>: <exact-target>` target for grants longer than 7 days.
 
 ```sh
 # Temporary cooldown for a rate limit

@@ -61,8 +61,7 @@ class UITests(HostCase):
         self.assertIn(__version__, overview)
         self.assertIn("Quick Start", overview)
         self.assertIn("gongyu <command> --help", overview.splitlines()[-1])
-        for argv, hint, detail in [(["apply", "--color", "--json"], "gongyu apply --help", "--color"),
-                                   (["doctor", "--copilot-home", "relative"], "gongyu doctor --help", "--copilot-home"),
+        for argv, hint, detail in [(["doctor", "--copilot-home", "relative"], "gongyu doctor --help", "--copilot-home"),
                                    (["show", "example-\u03a9"], "gongyu show", "example-\u03a9")]:
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
@@ -78,7 +77,7 @@ class UITests(HostCase):
             self.assertRegex(help_text, rf"(?m)^ +{command} +\w")
 
     def test_config_settings_and_effort_warnings_in_terminal(self):
-        home = ("--home", self.home, "--color=never")
+        home = ("--home", self.home, "--no-color")
         self.call("apply", "--harnesses", "agy", "--runtime", "none")
         self.call("worker", "add", "--harness", "agy", "--model", "example",
                   "--effort", "default", "--permission-mode", "auto")
@@ -102,14 +101,14 @@ class UITests(HostCase):
         self.call("apply", "--harnesses", "agy,claude", "--runtime", "none")
         self.set_lead("agy")
         self.set_lead("claude")
-        home = ("--home", self.home, "--color=never")
+        home = ("--home", self.home, "--no-color")
         ready = self.output("doctor", "--strict", *home)
         self.assertEqual(ready.count("Launch: "), 2)
         for harness in ("agy", "claude"):
             self.assertIn("Launch: " + harness, ready)
         card = self.output("agent", "show", "--harness", "agy", "--model", "example", *home)
         for value in ("agy / default / example / default", "Tech Lead: yes", "antigravity-tech-lead",
-                      "Worker: not registered", "doctor --probe-versions"):
+                      "Worker: not registered"):
             self.assertIn(value, card)
 
     def test_populated_agent_card_in_terminal_and_pipe(self):
@@ -195,7 +194,7 @@ class UITests(HostCase):
         with io.TextIOWrapper(io.BytesIO(), encoding="ascii", newline="\r\n") as tty:
             tty.isatty = lambda: True
             with redirect_stdout(tty), redirect_stderr(io.StringIO()):
-                self.assertEqual(main(["show", "docs/setup.md", "--raw", "--color=always"]), 0)
+                self.assertEqual(main(["show", "docs/setup.md", "--raw"]), 0)
             tty.flush()
             self.assertEqual(tty.buffer.getvalue(), source)
         self.assertEqual(self.output("show", "setup", stream=io.StringIO()).encode(), source)
@@ -213,7 +212,7 @@ class UITests(HostCase):
             text = SGR.sub("", raw)
             self.assertIn("╭", text)
             self.assertIn(f"Status: {labels[state]} ({state})", text)
-            self.assertEqual(text.count("Next:"), 1)
+            self.assertEqual(text.count("Next:"), int(state != "converged"))
             self.assertEqual("Launch:" in text, state == "converged")
             return text
 
@@ -271,10 +270,10 @@ class UITests(HostCase):
     def test_onboarding_problems_and_apply_warning(self):
         self.which.side_effect = lambda name: name if name in ("claude", "codex") else None
         path = self.home / ".agents/local/tech-lead.md"
-        args = ("--home", self.home, "--color=never")
+        args = ("--home", self.home, "--no-color")
         applied = self.output("apply", *args)
         self.assertIn("Roles written, but <home>/.agents/local/tech-lead.md still has unresolved placeholders.", applied)
-        self.assertIn("Next: Replace the remaining <...> placeholders in <home>/", applied)
+        self.assertIn(f"Next: Replace the remaining <...> placeholders in {path}", applied)
         diagnosed = self.output("doctor", *args)
         lines = path.read_text(encoding="utf-8").splitlines()
         source = "- <local-launch-or-permission-note>"
@@ -288,9 +287,11 @@ class UITests(HostCase):
         for options in ((), ("--dry-run",), ("--check",)):
             change = self.output("apply", *args, *options)
             self.assertIn("still has unresolved placeholders.", change)
-            self.assertIn("Replace the remaining", change)
             if not options:
+                self.assertIn("Replace the remaining", change)
                 self.assertIn("No files changed\n", change)
+            else:
+                self.assertNotIn("Next:", change)
         self.assertEqual(self.call("apply")["overlay"], {"path": str(path), "status": "unresolved-placeholders"})
         self.put(path, OVERLAY + "\n## Unknown\n")
         diagnosed = self.output("doctor", *args)
@@ -300,7 +301,7 @@ class UITests(HostCase):
 
     @has_rich
     def test_incomplete_apply_uses_warning_panel(self):
-        raw = self.output("apply", "--home", self.home, "--color=always", stream=io.StringIO())
+        raw = self.output("apply", "--home", self.home)
         self.assertIn("still has unresolved placeholders.", SGR.sub("", raw))
         # Rich picks truecolor, 256-color, or 16-color codes from the host; accept each form of the warning color.
         self.assertRegex(raw, r"\x1b\[(38;2;251;191;36|38;5;214|33)m╭─")
@@ -332,7 +333,7 @@ class UITests(HostCase):
                 report = self.call("apply", mode, code=code)
                 self.assertEqual(report["overlay"], {"path": str(path), "status": "missing"})
                 self.assertFalse(path.exists())
-                result = self.output("apply", "--home", self.home, mode, "--color=never", code=code)
+                result = self.output("apply", "--home", self.home, mode, "--no-color", code=code)
                 self.assertIn("Next: gongyu apply", result)
                 self.assertNotIn("still has unresolved placeholders", result)
         self.put(".codex/tech-lead.config.toml", "Owner configuration")
@@ -350,7 +351,7 @@ class UITests(HostCase):
                 if cmd == "doctor":
                     self.set_lead()
                     self.call("apply")
-                args = (cmd, "--home", self.home, "--color=never", "--harnesses", "codex", *options)
+                args = (cmd, "--home", self.home, "--no-color", "--harnesses", "codex", *options)
                 result = self.output(*args)
                 self.assertIn("left untouched for owner review and optional cleanup", result)
                 self.assertIn("<home>/.agents/skills/hc/SKILL.md", result)
@@ -362,7 +363,7 @@ class UITests(HostCase):
     def test_doctor_verbose_uses_saved_origins(self):
         self.which.side_effect = lambda name: name
         self.call("apply", "--harnesses", "codex", "--runtime", "herdr")
-        result = self.output("doctor", "--home", self.home, "-v", "--color=never")
+        result = self.output("doctor", "--home", self.home, "-v", "--no-color")
         self.assertRegex(result, r"(?m)^Runtime origin +saved$")
         self.assertNotIn("Manuals origin", result)
         self.assertEqual(self.call("doctor")["selection"]["origin"]["runtime"], "persisted")
@@ -381,7 +382,7 @@ class UITests(HostCase):
             with (self.subTest(shell_home=shell_home),
                   patch.dict(os.environ, CODEX_HOME=shell_home),
                   patch.object(Path, "home", return_value=self.root)):
-                result = self.output("doctor", "--home", self.home, "--strict", "--color=never")
+                result = self.output("doctor", "--home", self.home, "--strict", "--no-color")
                 report = self.call("doctor", "--strict")
                 self.assertIn("Launch: " + prefix + "codex", result)
                 self.assertIn("codex / default / example / high", result)
@@ -397,7 +398,7 @@ class UITests(HostCase):
         self.set_lead()
         with (patch.object(Path, "home", return_value=self.home),
               patch.dict(os.environ, CODEX_HOME="~/codex profile")):
-            result = self.output("doctor", "--strict", "--color=never")
+            result = self.output("doctor", "--strict", "--no-color")
         self.assertTrue((codex_home / "tech-lead.config.toml").is_file())
         self.assertIn('Launch: codex --no-daemon -p tech-lead -m "example"\n', result)
 
@@ -405,7 +406,7 @@ class UITests(HostCase):
         self.which.side_effect = lambda name: name
         self.put(".agents/skills/hc/SKILL.md", "")
         result = self.output("doctor", "--home", self.home, "--harnesses", "codex",
-                             "--runtime", "herdr", "--color=never")
+                             "--runtime", "herdr", "--no-color")
         self.assertIn("Status: Not installed (fresh)", result)
         self.assertIn("<home>/.agents/skills/hc/SKILL.md", result)
         self.assertNotIn("[update]", result)
@@ -413,7 +414,7 @@ class UITests(HostCase):
 
     def test_reports_observed_herdr_session(self):
         self.which.side_effect = lambda name: name
-        flags = ("doctor", "--home", self.home, "--harnesses", "codex", "--runtime", "herdr", "--color=never")
+        flags = ("doctor", "--home", self.home, "--harnesses", "codex", "--runtime", "herdr", "--no-color")
         self.assertIn("No terminal ID reported", self.output(*flags))
         with patch.dict(os.environ, HC_TERMINAL_ID="t42"):
             result = self.output(*flags)
@@ -424,15 +425,14 @@ class UITests(HostCase):
 
     @has_rich
     def test_color_precedence(self):
-        for stream, mode, no, force, term, styled in [
-            (Terminal, "auto", "", "", "xterm", True), (io.StringIO, "auto", "", "", "xterm", False),
-            (Terminal, "auto", "", "", "dumb", False), (io.StringIO, "auto", "", "1", "dumb", True),
-            (io.StringIO, "auto", "", "0", "xterm", False), (io.StringIO, "always", "", "", "dumb", True),
-            (Terminal, "always", "1", "1", "xterm", False), (Terminal, "never", "", "1", "xterm", False),
+        for stream, flags, no, force, term, styled in [
+            (Terminal, (), "", "", "xterm", True), (io.StringIO, (), "", "1", "xterm", False),
+            (Terminal, (), "", "1", "dumb", False), (Terminal, (), "1", "1", "xterm", False),
+            (Terminal, ("--no-color",), "", "1", "xterm", False),
         ]:
-            with self.subTest(mode=mode, no=no, force=force, term=term, stream=stream):
+            with self.subTest(flags=flags, no=no, force=force, term=term, stream=stream):
                 with patch.dict(os.environ, NO_COLOR=no, FORCE_COLOR=force, TERM=term):
-                    result = self.output("show", "--color", mode, stream=stream())
+                    result = self.output("show", *flags, stream=stream())
                     self.assertEqual("\x1b[" in result, styled)
 
     def test_module_propagates_strict_doctor_exit_code_without_writes(self):
@@ -464,17 +464,16 @@ assert 'rich' not in sys.modules
 """
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), FORCE_COLOR="1", PYTHONUTF8="1")
         for argv in (["--help"], ["--version"], ["assess", "--help"],
-                     ["show", "--json", "--color=always"], ["show", "docs/setup.md", "--color=always"],
-                     ["matrix", "--home", str(self.home)],
-                     ["matrix", "--home", str(self.home), "--color=always"]):
+                     ["show", "--json"], ["show", "docs/setup.md"],
+                     ["matrix", "--home", str(self.home)]):
             with self.subTest(argv=argv):
                 p = subprocess.run([sys.executable, "-B", "-c", script, *argv], env=env, capture_output=True)
                 self.assertEqual(p.returncode, 0, p.stderr)
                 self.assertNotIn(b"\x1b", p.stdout + p.stderr)
                 if "docs/setup.md" in argv:
                     self.assertEqual(p.stdout, assets.read("docs/setup.md"))
-                if "matrix" in argv and "--color=always" not in argv:
-                    self.assertEqual(p.stdout, ledger.HEADER.encode())
+                if "matrix" in argv:
+                    self.assertIn(b"0 bindings across 0 roles", p.stdout)
                     self.assertFalse((self.home / ".agents").exists())
 
     def test_apply_and_uninstall_modes(self):
@@ -502,8 +501,7 @@ assert 'rich' not in sys.modules
                 self.assertIn(value, dry)
             removed = run("uninstall")
             self.assertIn(f"Removed {count} entries, 1 skipped.\n", removed)
-            self.assertIn("Next: gongyu doctor --home", removed)
-            self.assertIn(str(self.home), removed.split("Next: ", 1)[1])
+            self.assertNotIn("Next:", removed)
             self.assertTrue((self.home / ".agents/local/ledger.db").is_file())
             self.assertIn("[absent]", run("uninstall", "--dry-run", "--verbose"))
 
@@ -537,7 +535,7 @@ assert 'rich' not in sys.modules
 
         empty = ledger("matrix")
         self.assertIn("0 bindings across 0 roles", empty)
-        self.assertIn("Next: gongyu assign --help", empty)
+        self.assertNotIn("Next:", empty)
         self.assertNotIn("Harness", empty)
         self.assertIn("0 unassessed assignments, 0 active grants or cooldowns", ledger("status"))
         attempt = "attempt-" + "xyz" * 50
@@ -558,20 +556,17 @@ assert 'rich' not in sys.modules
                           "| elapsed ", "Next:"):
                 self.assertIn(value, work)
             self.assertNotIn("Active Cooldowns", work)
-            self.assertNotIn(attempt, work)
             lines = work.splitlines()
+            self.assertIn(attempt, lines[-1])
             if stream is Terminal:
+                self.assertNotIn(attempt, "\n".join(lines[:-1]))
+                self.assertNotIn("fixture-tree", work)
                 start = lines.index("    Target:")
                 self.assertEqual(lines[start + 1], target)
             else:
-                start = next(i for i, line in enumerate(lines) if line.startswith("    Target: "))
-                target_lines = [lines[start][12:]]
-                for line in lines[start + 1:]:
-                    if not line.startswith(" " * 12):
-                        break
-                    target_lines.append(line[12:])
-                self.assertEqual("".join(target_lines), target)
-            self.assertNotIn("fixture-tree", work)
+                self.assertIn("  task t1 | code-review | " + attempt, lines)
+                self.assertIn("    Target: " + target, lines)
+                self.assertIn("fixture-tree", work)
             for value in ("fixture-tree", "Terminal: t1", "Created:", attempt):
                 self.assertIn(value, ledger("status", "-v", stream=stream()))
         self.assertIn("state: trial (matrix.md updated)", ledger("assess", "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true"))
@@ -579,18 +574,20 @@ assert 'rich' not in sys.modules
                           "--reason", "fixture")
         self.assertIn("code-review | codex / default / example / default", promoted)
         scoreboard = ledger("matrix")
-        for value in ("1 binding across 1 role", "qualified", "★ primary", "Next:"):
+        for value in ("1 binding across 1 role", "qualified", "★ primary"):
             self.assertIn(value, scoreboard)
+        self.assertNotIn("Next:", scoreboard)
         ascii_matrix = ledger("matrix", stream=AsciiTerminal())
         self.assertIn("primary", ascii_matrix)
         self.assertNotIn("★", ascii_matrix)
         with patch.dict(os.environ, FORCE_COLOR="1"):
             raw = self.output("matrix", "--home", self.home, stream=io.StringIO())
-            self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
+            self.assertRegex(raw, r"(?m)^Role +Harness +Route +Model +Effort +State +Flags$")
+            self.assertNotIn("\x1b", raw)
 
     def test_worker_note_management_receipts(self):
         def note(operation, *flags):
-            return self.output("note", operation, "--home", self.home, "--color=never", *flags)
+            return self.output("note", operation, "--home", self.home, "--no-color", *flags)
 
         self.assertIn("No worker notes.", note("list"))
         target = ("--harness", "codex", "--model", "example")
@@ -643,16 +640,16 @@ assert 'rich' not in sys.modules
             self.call("assign", "--task-id", "task", "--attempt-id", attempt, "--role", "code-review",
                       "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
         self.call("assess", "--attempt-id", "review01", "--outcome", "pass", "--scope-clean", "true")
-        text = self.output("status", "--home", self.home, "--color=never")
+        text = self.output("status", "--home", self.home, "--no-color")
         self.assertIn("task task | code-review | review01-B", text)
         self.assertIn("task task | code-review | review02-A", text)
         self.assertIn("task task | code-review | review02-B", text)
         self.assertIn("task task | code-review | review03\n", text)
         self.call("assess", "--attempt-id", "review02-A", "--outcome", "pass",
                   "--scope-clean", "false", "--guardrail-breach")
-        text = self.output("status", "--home", self.home, "--color=never")
+        text = self.output("status", "--home", self.home, "--no-color")
         self.assertIn("task task | code-review | review02-B", text)
-        log = self.output("log", "--home", self.home, "--color=never", "--attempt-id", "review02-A")
+        log = self.output("log", "--home", self.home, "--no-color", "--attempt-id", "review02-A")
         self.assertIn("Scope clean: false", log)
         self.assertIn("Guardrail breach: true", log)
 
@@ -665,7 +662,7 @@ assert 'rich' not in sys.modules
         self.assertIn("code-review | codex / fast / example / high", receipt)
 
     def test_route_change_keeps_historical_pass_separate_in_doctor(self):
-        opts = ("--home", self.home, "--color=never")
+        opts = ("--home", self.home, "--no-color")
         self.call("acceptance", "add", "--harness", "codex", "--report", "drill.md",
                   "--launch-mode", "worker", "--result", "pass")
         warning = self.output("harness", "set", *opts, "--harness", "codex", "--route", "edge")
@@ -677,7 +674,7 @@ assert 'rich' not in sys.modules
             self.assertIn(text, " ".join(report.split()))
 
     def test_acceptance_receipt_history_and_doctor_summary(self):
-        opts = ("--home", self.home, "--color=never")
+        opts = ("--home", self.home, "--no-color")
         doctor = ("doctor", *opts, "--harnesses", "codex", "--runtime", "none", "--probe-versions")
         self.assertIn("no acceptance", self.output(*doctor))
         record = ("acceptance", "add", *opts, "--harness", "codex", "--report", "evidence.md")
@@ -695,7 +692,7 @@ assert 'rich' not in sys.modules
             self.assertIn("default/worker: unverified", self.output(*doctor))
 
     def test_config_show_reports_worker_launch_guards(self):
-        output = self.output("harness", "list", "--home", self.home, "--color=never", "-v")
+        output = self.output("harness", "list", "--home", self.home, "--no-color", "-v")
         self.assertIn("claude | route default | capabilities - | lead and worker | "
                       "worker guards: nested delegation launch, hc exec and force-send launch", output)
         self.assertIn("copilot | route default | capabilities - | lead and worker | "
@@ -738,7 +735,7 @@ assert 'rich' not in sys.modules
     @has_rich
     def test_invalid_routing_history_uses_error_style(self):
         self.put(".agents/local/ledger.db", "invalid")
-        raw = self.output("doctor", "--home", self.home, "--color=always", stream=io.StringIO())
+        raw = self.output("doctor", "--home", self.home)
         row = next(line for line in raw.splitlines() if "Routing history" in line)
         self.assertRegex(row, r"\x1b\[(38;2;248;113;113|38;5;203|91)minvalid")
 
@@ -746,7 +743,7 @@ assert 'rich' not in sys.modules
         role = self.put(".codex/tech-lead.config.toml", "Owner configuration")
         for command, options in (("apply", ("--dry-run",)), ("doctor", ())):
             with self.subTest(command=command):
-                argv = (command, "--home", self.home, "--color=never", *options)
+                argv = (command, "--home", self.home, "--no-color", *options)
                 text = self.output(*argv, code=1)
                 issue = next(line for line in text.splitlines() if line.startswith("[issue]"))
                 self.assertEqual(issue.count("<home>/.codex/tech-lead.config.toml"), 2)
@@ -759,18 +756,17 @@ assert 'rich' not in sys.modules
         with patch.object(Path, "home", return_value=self.home):
             text = self.output("apply", "--dry-run", "--home", self.home, "--codex-home", outside, stream=io.StringIO())
             self.assertIn(str(outside / "tech-lead.config.toml"), text)
-            self.assertIn("~/.agents/local/tech-lead.md", text)
+            self.assertIn(str(self.home / ".agents/local/tech-lead.md"), text)
         for context in (patch.object(Path, "home", return_value=self.root),
                         patch.object(Path, "home", side_effect=RuntimeError("no ambient home"))):
             with context:
                 text = self.output("doctor", "--home", self.home, stream=io.StringIO())
                 self.assertEqual(len(re.findall(rf"^Home +{re.escape(str(self.home))}$", text, re.M)), 1)
-                self.assertIn("<home>/.agents/local/tech-lead.md", text)
+                self.assertIn(str(self.home / ".agents/local/tech-lead.md"), text)
                 self.assertIn(str(self.home), text.split("Next: ", 1)[1])
                 self.assertNotIn("~/.agents", text)
                 verbose = self.output("doctor", "--home", self.home, "-v", stream=io.StringIO())
-                self.assertIn(str(self.home / ".agents/local/tech-lead.md"), verbose)
-                self.assertNotIn("<home>/", verbose)
+                self.assertEqual(verbose, text)
 
     def test_log_at_80_columns(self):
         attempt, task, model = "attempt-" + "a" * 80, "task-" + "\u4e2d" * 35, "model-" + "c" * 48
@@ -803,9 +799,12 @@ assert 'rich' not in sys.modules
                         self.assertIn(expected, entry)
                     if flags:
                         self.assertIn("end", text)
-                    for line in text.splitlines():
-                        if line != attempt and not line.startswith("Next: "):
-                            self.assertLessEqual(len(line) + line.count("\u4e2d"), 80, line)
+                    if stream is Terminal:
+                        for line in text.splitlines():
+                            if line != attempt:
+                                self.assertLessEqual(len(line) + line.count("\u4e2d"), 80, line)
+                    else:
+                        self.assertIn("  Reason: " + "x" * 200 + "end", text.splitlines())
 
     def test_log_preserves_long_target_tokens(self):
         token = "project-" + "t" * 90
@@ -818,7 +817,7 @@ assert 'rich' not in sys.modules
     def test_assign_next_with_leading_dash(self):
         for attempt in ("-retry-1", "-worker's retry", "-$foo"):
             token = "--attempt-id=" + attempt
-            for platform in ("posix", "nt"):
+            for platform in ("nt", "posix"):
                 with (self.subTest(platform=platform, attempt=attempt),
                       patch.object(guidance, "os", SimpleNamespace(name=platform))):
                     step = self.call("assign", "--task-id", "work", token, "--role", "code-review",
@@ -859,7 +858,7 @@ assert 'rich' not in sys.modules
         self.assertIn("required for new", assign.lower())
         self.assertIn("--refresh", help_for("matrix"))
         opened = help_for("status")
-        self.assertIn("more than 7 days remaining fold by default", opened)
+        self.assertIn("more than 7 days remaining fold unless you use -v", opened)
         self.assertIn("-v", opened)
         for command in ("grant", "cooldown"):
             revoke = help_for(command, "revoke")
@@ -872,7 +871,7 @@ assert 'rich' not in sys.modules
         self.assertIn("--raw", help_for("show"))
         for spelling in ("material_failure", "material-failure"):
             self.assertIn(spelling, help_for("assess"))
-        for flag in ("--limit", "--role", "--attempt-id", "--task-id", "--home", "--color", "--json", "-v"):
+        for flag in ("--limit", "--role", "--attempt-id", "--task-id", "--home", "--no-color", "--json", "-v"):
             self.assertIn(flag, help_for("log"))
 
     @has_rich
@@ -926,7 +925,7 @@ assert 'rich' not in sys.modules
             with patch("gongyu.ledger.now", return_value=now - timedelta(minutes=2)):
                 self.call("grant", "add", "--actor", "owner", "--reason", "fixture",
                           "--target", "expired fixture", "--expires-at", "2026-12-12T05:07:00+00:00")
-            flags = ("status", "--home", self.home, "--color=never")
+            flags = ("status", "--home", self.home, "--no-color")
             with patch.dict(os.environ, COLUMNS="80"):
                 text = self.output(*flags)
             self.assertIn("expires in 13m (2026-12-12 05:21 UTC)", text)
@@ -962,7 +961,7 @@ assert 'rich' not in sys.modules
             tied_first = grant("tied grant first ID", timedelta(hours=1))
             near_cooldown = cooldown(timedelta(minutes=10))
             tied_second = grant("tied grant second ID", timedelta(hours=1))
-            text = self.output("status", "--home", self.home, "--color=never")
+            text = self.output("status", "--home", self.home, "--no-color")
             lines = text.splitlines()
             headings = [line for line in lines if line.startswith(("Unassessed", "Active "))]
             self.assertEqual(headings, ["Unassessed Assignments (1)", "Active Cooldowns (2)", "Active Grants (3)"])
@@ -976,7 +975,7 @@ assert 'rich' not in sys.modules
             report["decisions"][1]["expires_at"] = None
             stream = io.StringIO()
             args = SimpleNamespace(verbose=False, home=None)
-            ui.open_work(ui.Display(stream, "never"), args,
+            ui.open_work(ui.Display(stream, no_color=True), args,
                          {"assignments": [], "decisions": list(reversed(report["decisions"]))})
             direct_lines = stream.getvalue().splitlines()
             direct_ids = [int(re.match(r"  #(\d+) ", line)[1]) for line in direct_lines if line.startswith("  #")]
@@ -1003,7 +1002,7 @@ assert 'rich' not in sys.modules
                 ids[name] = self.call("grant", "add", "--actor", "owner",
                                       "--reason", "fixture", "--target", target,
                                       "--expires-at", (now + remaining).isoformat())["decision_id"]
-            flags = ("status", "--home", self.home, "--color=never")
+            flags = ("status", "--home", self.home, "--no-color")
             text = self.output(*flags)
             for name in ("below", "exact"):
                 self.assertEqual(text.count(f"  #{ids[name]} "), 1)
@@ -1042,7 +1041,7 @@ assert 'rich' not in sys.modules
                 self.assertEqual(set(row), decision_fields)
 
             with patch.dict(sys.modules, {"rich": None}):
-                plain = self.output("status", "--home", self.home, "--color=always", stream=AsciiTerminal())
+                plain = self.output("status", "--home", self.home, stream=AsciiTerminal())
             self.assertNotIn("\x1b", plain)
             self.assertIn("Standing (>7d, 6 folded", plain)
             self.assertIn("unprefixed (2) | expires in 8d..9d", plain)
@@ -1057,8 +1056,7 @@ assert 'rich' not in sys.modules
                                              "--actor", "owner", "--reason", "fixture", "--target",
                                              "example category: /work/repo", "--expires-at",
                                              (now + timedelta(days=8)).isoformat(), "--json"))
-            text = self.output("status", "--home", home, "--color=never", stream=io.StringIO())
-            quoted = guidance.quote(str(home))
+            text = self.output("status", "--home", home, "--no-color")
             headers = [line for line in text.splitlines() if line.startswith("  Standing (")]
             self.assertIn("Active Grants (1)", text)
             self.assertEqual(headers, ["  Standing (>7d, 1 folded; rerun with -v to list):"])
@@ -1068,8 +1066,44 @@ assert 'rich' not in sys.modules
             self.assertIn("    example category (1) | expires in 8d", text)
             self.assertNotIn(f"  #{receipt['decision_id']} ", text)
             self.assertNotIn("Target:", text)
-            self.assertEqual(text.count("Next:"), 1)
-            self.assertIn(f"Next: gongyu matrix --home {quoted}\n", text)
+            self.assertNotIn("Next:", text)
+
+    def test_redirected_status_and_log_preserve_long_grants_and_attempts(self):
+        attempt = "attempt-" + "a" * 80
+        target = "Read: " + "target with spaces " * 8 + "end"
+        reason = "Approved for " + "a long reason " * 9 + "end"
+        self.call("assign", "--attempt-id", attempt, "--task-id", "work", "--role", "code-review",
+                  "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
+        grant = self.call("grant", "add", "--actor", "owner", "--expires-in", "9d", "--target", target,
+                          "--reason", reason)
+        with patch.dict(os.environ, COLUMNS="40", FORCE_COLOR="1"):
+            for command in ("status", "log"):
+                argv = (command, "--home", self.home)
+                text = self.output(*argv, stream=io.StringIO())
+                self.assertEqual(text, self.output(*argv, "-v", stream=io.StringIO()))
+                for value in (attempt, target, reason, f"#{grant['decision_id']}"):
+                    self.assertIn(value, text)
+                for marker in ("\x1b", "folded", "...", "…", "╭", "│"):
+                    self.assertNotIn(marker, text)
+                if command == "status":
+                    self.assertIn("Next: " + self.call("status")["next"], text.splitlines())
+
+    def test_redirected_install_views_include_ok_and_absent_paths(self):
+        self.call("apply", "--harnesses", "codex", "--runtime", "none")
+        for command, options, status in (("doctor", (), "ok"), ("apply", ("--dry-run",), "ok"),
+                                         ("uninstall", ("--dry-run",), "absent")):
+            with self.subTest(command=command), patch.dict(os.environ, COLUMNS="40", FORCE_COLOR="1"):
+                report = self.call(command, *options)
+                paths = [row["path"] for row in report["actions"] if row["status"] == status]
+                self.assertTrue(paths)
+                flags = (command, "--home", self.home, *options)
+                text = self.output(*flags, stream=io.StringIO())
+                self.assertEqual(text, self.output(*flags, "-v", stream=io.StringIO()))
+                self.assertIn(f"[{status}]", text)
+                for path in paths:
+                    self.assertTrue(any(path in line for line in text.splitlines()), path)
+                for marker in ("\x1b", "pass -v to list", "╭", "│"):
+                    self.assertNotIn(marker, text)
 
     def test_open_uses_one_clock_and_unfolds_at_seven_days(self):
         now = datetime(2026, 12, 12, 5, 8, tzinfo=timezone.utc)
@@ -1080,7 +1114,7 @@ assert 'rich' not in sys.modules
             decision_id = self.call("grant", "add", "--actor", "owner", "--reason",
                                     "fixture", "--target", "example category: /work/repo", "--expires-at",
                                     (now + timedelta(days=8)).isoformat())["decision_id"]
-            flags = ("status", "--home", self.home, "--color=never")
+            flags = ("status", "--home", self.home, "--no-color")
             clock.now.reset_mock()
             folded = self.output(*flags)
             self.assertEqual(clock.now.call_count, 1)
@@ -1114,7 +1148,7 @@ assert 'rich' not in sys.modules
         stream = io.StringIO()
         with patch("gongyu.ui.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            ui.open_work(ui.Display(stream, "never"), SimpleNamespace(verbose=False, home=None),
+            ui.open_work(ui.Display(stream, no_color=True), SimpleNamespace(verbose=False, home=None),
                          {"assignments": [], "decisions": rows})
         lines = stream.getvalue().splitlines()
         rendered_ids = [int(re.match(r"  #(\d+) ", line)[1]) for line in lines if line.startswith("  #")]
@@ -1140,7 +1174,7 @@ assert 'rich' not in sys.modules
         stream = io.StringIO()
         with patch("gongyu.ui.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            ui.open_work(ui.Display(stream, "never"), SimpleNamespace(verbose=False, home=None),
+            ui.open_work(ui.Display(stream, no_color=True), SimpleNamespace(verbose=False, home=None),
                          {"assignments": [], "decisions": rows})
         text = stream.getvalue()
         self.assertIn("Standing (>7d, 5 folded", text)
@@ -1161,7 +1195,7 @@ assert 'rich' not in sys.modules
         stream = Terminal()
         with patch.dict(os.environ, COLUMNS="40"), patch("gongyu.ui.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            ui.open_work(ui.Display(stream, "always"), SimpleNamespace(verbose=False, home=None),
+            ui.open_work(ui.Display(stream), SimpleNamespace(verbose=False, home=None),
                          {"assignments": [], "decisions": [row]})
         raw = stream.getvalue()
         text = SGR.sub("", raw)
@@ -1185,7 +1219,7 @@ assert 'rich' not in sys.modules
                              "--harness", "codex",
                              "--route", "default", "--reason", "fixture",
                              "--expires-at", (now + timedelta(days=40)).isoformat())["decision_id"]
-            text = self.output("status", "--home", self.home, "--color=never")
+            text = self.output("status", "--home", self.home, "--no-color")
             self.assertIn("Active Cooldowns (2)", text)
             self.assertNotIn("Active Grants", text)
             self.assertNotIn("Unassessed Assignments", text)
@@ -1205,7 +1239,7 @@ assert 'rich' not in sys.modules
                 ids.append(self.call("grant", "add", "--actor", "owner", "--reason",
                                      "fixture", "--target", f"example category: /work/{name}", "--expires-at",
                                      (now + timedelta(days=days)).isoformat())["decision_id"])
-            flags = ("status", "--home", self.home, "--color=never")
+            flags = ("status", "--home", self.home, "--no-color")
             self.assertIn("Standing (>7d, 2 folded", self.output(*flags))
             self.call("grant", "revoke", "--actor", "tech-lead", "--decision-id", ids[0], "--reason", "done")
             inactive = self.call("grant", "revoke", "--actor", "tech-lead", "--decision-id", ids[0], "--reason",
@@ -1225,50 +1259,65 @@ assert 'rich' not in sys.modules
             self.assertEqual([row["target"] for row in report["decisions"]], ["example category: /work/second"])
 
     def test_json_next_and_hint_match_human_guidance(self):
-        def compare(command, *options, code=0):
-            argv = [*command.split(), "--color=never", *map(str, options)]
-            human = self.output(*argv, stream=io.StringIO(), code=code)
+        def compare(command, *options, expected=None, code=0):
+            argv = [*command.split(), *map(str, options)]
             report = json.loads(self.output(*argv, "--json", stream=io.StringIO(), code=code))
-            self.assertEqual(report["schema_version"], 4)
-            step = report["next"]
-            if report.get("overlay"):
-                path = report["overlay"]["path"]
-                step = step.replace(path, "<home>/.agents/local/tech-lead.md", 1)
-            self.assertIn("Next: " + step + "\n", human)
+            if expected:
+                self.assertTrue(report["next"].startswith(expected), report)
+            else:
+                self.assertNotIn("next", report)
+            for stream in (Terminal(), io.StringIO()):
+                human = SGR.sub("", self.output(*argv, stream=stream, code=code))
+                self.assertEqual([line for line in human.splitlines() if line.startswith("Next: ")],
+                                 ["Next: " + report["next"]] if expected else [])
             return report
 
         flags = ("--home", self.home, "--codex-home", self.root / "codex config",
                  "--copilot-home", self.root / "copilot owner's config", "--harnesses", "codex", "--runtime", "none")
         seed_permissions(self.root / "codex config", "codex")
-        fresh = compare("doctor", *flags)
-        compare("apply", "--dry-run", *flags)
-        applied = compare("apply", *flags)
+        fresh = compare("doctor", *flags, expected="gongyu apply --dry-run")
+        for flag in flags[::2]:
+            self.assertIn(flag, fresh["next"])
+        if os.name != "nt":
+            self.assertEqual(shlex.split(fresh["next"]), ["gongyu", "apply", "--dry-run", *map(str, flags)])
+        for mode, code in (("--dry-run", 0), ("--check", 1)):
+            plan = compare("apply", mode, *flags, expected="gongyu apply --home", code=code)
+            if code:
+                self.assertEqual(plan["error"]["code"], "pending_changes")
+        applied = compare("apply", *flags, expected="Replace the remaining")
+        self.assertIn("then run gongyu apply --dry-run", applied["next"])
+        compare("doctor", *flags, expected="Replace the remaining")
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        compare("doctor", *flags, expected="gongyu apply --dry-run")
+        compare("apply", *flags, expected="gongyu doctor --strict")
+        compare("doctor", *flags, expected="To set a lead")
         self.set_lead()
-        onboarding = compare("doctor", *flags)
-        for report, options in ((fresh, ["--dry-run"]), (applied, []), (onboarding, [])):
-            for flag in flags[::2]:
-                self.assertIn(flag, report["next"])
-            self.assertIn("copilot owner", report["next"])
-            self.assertNotIn("same options", report["next"])
-            if os.name != "nt":
-                command = report["next"].split("then run ", 1)[-1]
-                try:
-                    argv = shlex.split(command)
-                except ValueError as exc:
-                    self.fail(f"Invalid POSIX follow-up command: {exc}")
-                self.assertEqual(argv, ["gongyu", "apply", *options, *map(str, flags)])
-        compare("uninstall", "--dry-run", *flags[:6])
+        compare("doctor", "--strict", *flags)
+        for mode in ("--dry-run", "--check"):
+            compare("apply", mode, *flags)
+        compare("apply", *flags, expected="gongyu doctor --strict")
+        compare("uninstall", "--dry-run", *flags[:6], expected="gongyu uninstall --home")
+
+        home = ("--home", self.home)
+        compare("status", *home)
+        oldest = "z-oldest-attempt-with-full-id"
+        assign = ("--attempt-id", oldest, "--task-id", "work", "--role", "code-review", "--harness", "codex",
+                  "--model", "example", "--effort", "default", "--trust-level", "trusted")
+        step = "gongyu assess --attempt-id " + oldest + " --outcome <pass|material_failure|inconclusive> --scope-clean <true|false>"
+        compare("assign", *home, *assign, expected=step)
+        self.call("assign", *assign[:1], "a-newer-attempt", *assign[2:])
+        compare("status", *home, expected=step)
+        for attempt in (oldest, "a-newer-attempt"):
+            compare("assess", *home, "--attempt-id", attempt, "--outcome", "pass", "--scope-clean", "true")
+        compare("assign", *home, *assign)
+        compare("status", *home)
+        for command in ("matrix", "log", "grant list", "cooldown list", "acceptance list", "harness list", "lead list",
+                        "worker list", "note list", "role list", "capability list"):
+            compare(command, *home)
+        compare("agent show", *home, "--harness", "codex", "--model", "example")
         compare("show")
-        for sub, options in (
-            ("assign", ("--attempt-id", "example", "--task-id", "work", "--role", "code-review", "--harness", "codex",
-                        "--model", "example", "--effort", "default", "--trust-level", "trusted")),
-            ("status", ()),
-            ("assess", ("--attempt-id", "example", "--outcome", "pass", "--scope-clean", "true")),
-            ("binding retire", ("--attempt-id", "example", "--actor", "tech-lead", "--reason", "Example")),
-            ("matrix", ("--color", "always")),
-        ):
-            report = compare(sub, "--home", self.home, *options)
-            self.assertIn("--home", report["next"])
+        compare("uninstall", *flags[:6])
+        compare("uninstall", "--dry-run", *flags[:6])
 
         for cmd in (("show", "unknown"), ("assess", "--home", str(self.home)), ("uninstall", "--home", "")):
             out, err = io.StringIO(), io.StringIO()
@@ -1293,18 +1342,18 @@ assert 'rich' not in sys.modules
     def test_catalog_and_markdown_only_on_tty(self):
         for group in ("Docs", "Roles", "Skills", "Herdr Templates"):
             self.assertIn(group, self.output("show"))
-        self.assertIn("Next: gongyu show docs/setup.md", SGR.sub("", self.output("show")))
+        self.assertNotIn("Next:", self.output("show"))
         raw = assets.read("docs/setup.md").decode()
         rich = self.output("show", "docs/setup.md")
         self.assertIn("\x1b[", rich)
         self.assertFalse(SGR.sub("", rich).startswith("# Setup"))
         self.assertIn("Setup", rich)
-        self.assertEqual(self.output("show", "docs/setup.md", "--color=never"), raw)
+        self.assertEqual(self.output("show", "docs/setup.md", "--no-color"), raw)
         self.assertEqual(self.output("show", "herdr/config.toml"), assets.read("herdr/config.toml").decode())
 
     def test_no_rich_and_ascii_streams(self):
         with patch.dict(sys.modules, {"rich": None}):
-            out = self.output("doctor", "--home", self.home, "--color=always")
+            out = self.output("doctor", "--home", self.home)
             self.assertNotIn("\x1b", out)
             self.assertIn("Status: Not installed (fresh)", out)
             self.assertEqual(self.output("show", "docs/setup.md"), assets.read("docs/setup.md").decode())
@@ -1325,7 +1374,8 @@ assert 'rich' not in sys.modules
         self.assertEqual(json.loads(data)["assignments"][0]["agent"]["model"], model)
         raw = self.output("matrix", "--refresh", "--home", self.home, stream=io.StringIO())
         self.assertNotIn("\x1b", raw)
-        self.assertEqual(raw.encode(), (self.home / ".agents/local/matrix.md").read_bytes())
+        self.assertIn("[/][bold]example-\u03a9\u4e2d\\x1b[2J\\nrow", raw)
+        self.assertTrue((self.home / ".agents/local/matrix.md").is_file())
 
     def test_json_output_is_ascii_escaped_for_non_ascii_paths_and_errors(self):
         special_home = self.root / "o'brien \u6d4b\u8bd5 100% %TESTVAR%"

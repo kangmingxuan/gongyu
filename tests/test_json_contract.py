@@ -160,19 +160,62 @@ class JsonContractTests(HostCase):
         for line in table.splitlines():
             if line.startswith(("| 1 |", "| 2 |")):
                 documented.update(re.findall(r"`([a-z_]+)`", line.split("|")[2]))
-        cli_only = {"invalid_usage", "unknown_asset", "io_error", "database_error", "operation_failed"}
+        cli_only = {"invalid_usage", "unknown_asset", "io_error", "database_error", "operation_failed",
+                    "not_converged", "pending_changes"}
         self.assertFalse(emitted & cli_only)
         self.assertEqual(documented, emitted | cli_only)
 
-    def test_command_reports_match_v4_golden(self):
-        fixture = ROOT / "tests/fixtures/json-v4.json"
+    def test_command_reports_match_v5_golden(self):
+        fixture = ROOT / "tests/fixtures/json-v5.json"
         expected = json.loads(fixture.read_text(encoding="utf-8"))
         actual = self.normalized_reports()
-        self.assertTrue(all(report["schema_version"] == 4 for report in actual.values()))
+        self.assertTrue(all(report["schema_version"] == 5 for report in actual.values()))
         self.assertEqual(expected.keys(), actual.keys())
         for command, report in expected.items():
             with self.subTest(command=command):
                 self.assert_contract(report, actual[command])
+                self.assertNotIn('subcommand', actual[command])
+
+    def test_json_is_one_compact_line_for_read_write_and_error(self):
+        for argv, command, code in (
+                (["capability", "list"], "capability list", 0),
+                (["grant", "add", "--target", "Exact operation \u03a9", "--expires-in", "1h",
+                  "--actor", "owner", "--reason", "Approved"], "grant add", 0),
+                (["uninstall", "--unknown"], "uninstall", 2)):
+            with self.subTest(argv=argv), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main([*argv, "--home", str(self.home), "--json"]), code)
+                raw = out.getvalue()
+                report = json.loads(raw)
+                self.assertEqual(raw, json.dumps(report, ensure_ascii=True, separators=(",", ":")) + "\n")
+                self.assertEqual(report["command"], command)
+                self.assertEqual(report["schema_version"], 5)
+                self.assertEqual(report["exit_code"], code)
+                self.assertEqual(err.getvalue(), "")
+                self.assertNotIn('subcommand', report)
+                self.assertNotIn("next", report)
+                if code:
+                    self.assertEqual(report.keys(), {"schema_version", "command", "version", "exit_code", "error"})
+                    self.assertEqual(report["error"].keys(), {"code", "message", "hint"})
+
+    def test_removed_color_option_in_any_position(self):
+        cases = ((["--color=auto", "status"], "status"), (["--color", "always", "grant", "list"], "grant list"),
+                 (["grant", "--color=never", "list"], "grant list"), (["status", "--color", "unknown"], "status"),
+                 (["ledger", "open", "--color"], "ledger open"), (["status", "--", "--color"], "status"))
+        with patch("gongyu.cli.run") as dispatch:
+            for argv, path in cases:
+                for json_before in (True, False):
+                    with self.subTest(argv=argv, json_before=json_before), redirect_stdout(io.StringIO()) as out:
+                        command = ["--json", *argv] if json_before else [*argv, "--json"]
+                        self.assertEqual(main(command), 2)
+                        report = json.loads(out.getvalue())
+                        self.assertEqual(report["command"], path)
+                        error = report["error"]
+                        self.assertEqual(error["code"], "invalid_usage")
+                        self.assertEqual(error["hint"], "Use --no-color.")
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main(["status", "--color"]), 2)
+                self.assertIn("hint: Use --no-color.", err.getvalue())
+            dispatch.assert_not_called()
 
     def test_root_help_groups(self):
         with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as stop:
@@ -246,11 +289,11 @@ class JsonContractTests(HostCase):
             (["ledger", "--json", "open"], "ledger", "open", "status"),
             (["ledger", "--home", str(self.home), "open", "--json"], "ledger", "open", "status"),
             (["--json", "--home", str(self.home), "ledger", "open"], "ledger", "open", "status"),
-            (["--color=never", "config", "--home=" + str(self.home), "lead", "--json", "add"],
+            (["--no-color", "config", "--home=" + str(self.home), "lead", "--json", "add"],
              "config", "lead add", "lead set"),
             (["ledger", "decide", "--reason", "--json", "--action", "retire", "--json"],
              "ledger", "decide", "binding retire"),
-            (["config", "--color", "never", "show", "--json"],
+            (["config", "--no-color", "show", "--json"],
              "config", "show", "harness list, gongyu lead list, and gongyu worker list"),
             (["--home", "ledger", "config", "--json", "route"], "config", "route", "harness set"),
         )
@@ -259,12 +302,13 @@ class JsonContractTests(HostCase):
                 with self.subTest(argv=argv), redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(main(argv), 2)
                     report = json.loads(out.getvalue())
-                    self.assertEqual((report["command"], report["subcommand"]), (command, subcommand))
+                    self.assertEqual(report["command"], f"{command} {subcommand}")
+                    self.assertNotIn('subcommand', report)
                     self.assertEqual(report["error"]["code"], "invalid_usage")
                     self.assertEqual(report["error"]["hint"], f"Use gongyu {replacement}.")
             dispatch.assert_not_called()
 
-    def test_legacy_hint_stays_on_stderr_when_json_token_is_a_value(self):
+    def test_legacy_hint_is_json_even_when_json_token_is_a_value(self):
         cases = (
             (["ledger", "--home", "--json", "open"], "status"),
             (["--home", "--json", "ledger", "open"], "status"),
@@ -277,6 +321,6 @@ class JsonContractTests(HostCase):
             for argv, replacement in cases:
                 with self.subTest(argv=argv), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                     self.assertEqual(main(argv), 2)
-                    self.assertEqual(out.getvalue(), "")
-                    self.assertIn(f"hint: Use gongyu {replacement}.", err.getvalue())
+                    self.assertEqual(err.getvalue(), "")
+                    self.assertEqual(json.loads(out.getvalue())["error"]["hint"], f"Use gongyu {replacement}.")
             dispatch.assert_not_called()

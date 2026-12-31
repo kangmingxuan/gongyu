@@ -4,14 +4,13 @@ Gongyu runs worker dispatch through **Herdr GUI** (`herdr-app` + `hc`) with dire
 
 ## CLI Output Modes and Redirection
 
-- Use `-v` or `--verbose` with `doctor`, `apply`, `uninstall`, `status`, `log`, or `matrix` for more detail, such as full paths and records.
-- Each command that accepts `--json` also accepts `--color auto|always|never`.
-- `--json` writes ASCII-escaped JSON so non-ASCII paths survive shell piping across Windows code pages.
+- Use `-v` or `--verbose` where supported for full detail on a terminal. Redirected text includes this detail by default.
+- Pass `--no-color` or set `NO_COLOR` to a nonempty value to disable terminal styling.
+- Redirected text includes full IDs, paths, reasons, and commands without folding or terminal styling.
+- `--json` writes one compact line of ASCII-escaped JSON so non-ASCII paths survive shell piping across Windows code pages.
 - On Windows, printed `Next:` and `Launch:` commands (and commands in JSON `next` and `launch_commands`) use PowerShell quoting. Replace any `<...>` placeholders and run those commands in PowerShell, not `cmd.exe`. If a legacy code-page terminal escapes characters in a path, read the command from parsed JSON (for example, `--json | ConvertFrom-Json`).
-- A nonempty `NO_COLOR` selects plain output.
 - Redirect `show ASSET` or use `show ASSET --raw` on a terminal to read the original file.
-- Redirect `matrix` to render Markdown from the ledger without changing `matrix.md`. Use `matrix --refresh` to write the snapshot for all roles on current routes.
-- An explicit `matrix --color=always` selects the table in a pipe, with no ANSI escapes.
+- Read the `markdown` field from `matrix --json` for a Markdown view. Use `matrix --refresh` to write the snapshot for all roles on current routes.
 
 ## Upgrade to the New Command Tree
 
@@ -48,6 +47,10 @@ Update scripts and saved commands using this table. Old commands exit with code 
 | `config capability list` / `config capability add NAME` | `capability list` / `capability add NAME` |
 
 For `harness set`, pass `--route`, repeat `--capability` for each tag in the replacement set, or use `--clear-capabilities` to empty the set. You can change both the route and the set in one call. Use `grant list` or `cooldown list` to find the full decision ID for revocation.
+
+Update JSON consumers to [schema v5](json.md). Read the full command path from `command` and remove dependencies on `subcommand`. Parse one compact JSON line per invocation. Every handled failure includes `error`. Uninstall usage errors omit the plan fields. Read `next` only when present.
+
+Remove `--color auto` and `--color always` from saved commands. Replace `--color never` with `--no-color`. For redirected Markdown from `matrix`, read the `markdown` field from `matrix --json`.
 
 ## 1. Herdr GUI Integration (`herdr-app` + `hc`)
 

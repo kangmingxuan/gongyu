@@ -129,7 +129,8 @@ class WorktreeTests(unittest.TestCase):
                   '{"worktrees":null}', '{"worktrees":false}',
                   '{"worktrees":{},"worktrees":{}}', '{"worktrees":{"directory":12}}',
                   '{"worktrees":{"directory":""}}', '{"worktrees":{"directory":"relative"}}',
-                  '{"worktrees":{"directory":" ~/outside"}}', '{"worktrees":{"directory":"~/../outside"}}')
+                  '{"worktrees":{"directory":" ~/outside"}}', '{"worktrees":{"directory":"~/outside "}}',
+                  '{"worktrees":{"directory":"~/outside\u00a0"}}', '{"worktrees":{"directory":"~/../outside"}}')
         for value in values:
             with self.subTest(value=value):
                 self.settings.write_text(value, encoding="utf-8")

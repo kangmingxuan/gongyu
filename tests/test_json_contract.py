@@ -147,6 +147,13 @@ class JsonContractTests(HostCase):
             self.assertIs(type(actual), type(expected))
             self.assertEqual(expected, actual)
 
+    def test_release_smoke_expects_the_current_schema_version(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["show", "docs/setup.md", "--json"]), 0)
+        schema = json.loads(out.getvalue())["schema_version"]
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn(f'{schema}, "show", version, 0', workflow)
+
     def test_documented_error_codes_match_ledger_error_calls(self):
         source = (ROOT / "src/gongyu/ledger.py").read_text(encoding="utf-8")
         emitted = set()

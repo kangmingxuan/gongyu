@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -61,7 +62,6 @@ class Fixture(unittest.TestCase):
 
     def staged(self, stage):
         return {p.name: p.read_bytes() for p in stage.iterdir()} if stage.exists() else {}
-
 
 
 class ReleaseCheckTests(Fixture):
@@ -175,12 +175,49 @@ class ReleaseCheckCliTests(Fixture):
             self.rc.fetch_github, self.rc.fetch_pypi = originals
         return code, calls, output.read_text(encoding="utf-8"), self.staged(stage)
 
-    def test_github_lookup_error_stops_before_pypi_staging_or_output(self):
-        error = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+    def http(self, routes):
+        """Serve fake HTTP responses by host so the real fetch functions run."""
+        def urlopen(request, timeout=None):
+            host = "pypi" if "pypi.org" in request.full_url else "github"
+            status, body = routes[host]
+            if status != 200:
+                error = urllib.error.HTTPError(request.full_url, status, "error", {}, io.BytesIO())
+                self.addCleanup(error.close)
+                raise error
+            return io.BytesIO(json.dumps(body).encode())
+        self.enterContext(patch.object(self.rc.urllib.request, "urlopen", urlopen))
+        self.enterContext(patch.dict(self.rc.os.environ, GH_TOKEN="t"))
+
+    def run_http(self, *args):
+        self.runs = getattr(self, "runs", 0) + 1
+        stage, output = self.dist / f"http-stage-{self.runs}", self.dist / f"http-out-{self.runs}"
+        output.write_text("", encoding="utf-8")
+        extra = ["--stage", str(stage), "--output", str(output)] if args[0].endswith("-plan") else []
+        repo = [] if args[0] == "pypi-verify" else ["--repository", "o/r"]
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = self.rc.main([*args, "--dist", str(self.dist), "--tag", f"v{self.version}", *repo, *extra])
+        return code, output.read_text(encoding="utf-8"), self.staged(stage)
+
+    def test_http_errors_stop_and_only_a_pypi_404_means_absent(self):
+        self.http({"github": (404, None), "pypi": (404, None)})
         for command in ("pypi-plan", "github-plan"):
             with self.subTest(command=command):
-                code, calls, output, staged = self.run_cli(command, github=error)
-                self.assertEqual((code, calls, output, staged), (1, ["github"], "", {}))
+                self.assertEqual(self.run_http(command), (1, "", {}))
+        self.http({"github": (200, []), "pypi": (404, None)})
+        self.assertEqual(self.run_http("pypi-plan")[:2], (0, "upload=true\n"))
+        for pypi in ((500, None), (200, None)):
+            with self.subTest(pypi=pypi):
+                self.http({"github": (200, []), "pypi": pypi})
+                self.assertEqual(self.run_http("pypi-plan"), (1, "", {}))
+
+    def test_http_readback_rejects_conflicting_targets(self):
+        release = {"tag_name": f"v{self.version}", **self.release({**self.release_local, self.wheel: "0" * 64})}
+        self.http({"github": (200, [release]), "pypi": (200, self.pypi({self.wheel: "0" * 64}))})
+        self.assertEqual(self.run_http("github-verify")[0], 1)
+        self.assertEqual(self.run_http("pypi-verify")[0], 1)
+        good = {"tag_name": f"v{self.version}", **self.release(self.release_local)}
+        self.http({"github": (200, [good]), "pypi": (200, self.pypi(self.local))})
+        self.assertEqual((self.run_http("github-verify")[0], self.run_http("pypi-verify")[0]), (0, 0))
 
     def test_cli_outputs_match_the_staged_files(self):
         full = {self.wheel: b"wheel", self.sdist: b"sdist"}

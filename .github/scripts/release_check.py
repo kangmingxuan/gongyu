@@ -89,11 +89,14 @@ def get_json(url, headers=None):
 def fetch_pypi(version):
     """Return the PyPI version payload, or None when PyPI reports that the version does not exist."""
     try:
-        return get_json(f"https://pypi.org/pypi/{PROJECT}/{version}/json")
+        payload = get_json(f"https://pypi.org/pypi/{PROJECT}/{version}/json")
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
         raise
+    if not isinstance(payload, dict):
+        raise ReleaseError("PyPI did not return a version object. Stop before any upload.")
+    return payload
 
 
 def fetch_github(repository, tag):

@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from difflib import get_close_matches
 from pathlib import Path
 
-from . import __version__, apply, assets, doctor, harnesses, ledger, ledger_values, terminal_activity, uninstall
+from . import __version__, apply, assets, doctor, harnesses, ledger, ledger_values, terminal_activity, uninstall, worktree
 from .guidance import follow, next_step, usage_hint
 from .paths import Homes, absolute, installation_lock
 from .scope import HARNESSES, Scope, UsageError, harness_list
@@ -289,7 +289,7 @@ def decisions_parser(commands):
 
 
 COMMAND_GROUPS = {
-    "Daily": ("status", "matrix", "assign", "assess", "log"),
+    "Daily": ("status", "matrix", "assign", "assess", "log", "worktree"),
     "Decisions": ("grant", "cooldown", "binding", "agent"),
     "Settings": ("harness", "acceptance", "lead", "worker", "note", "role", "capability"),
     "Install": ("doctor", "apply", "uninstall", "show"),
@@ -332,12 +332,23 @@ def make_parser():
     show.add_argument("asset", metavar="ASSET", nargs="?", help="Exact asset ID or unique short name (omit to list assets).")
     show.add_argument("--raw", action="store_true", help="Write the original asset bytes even on a terminal.")
     daily_parser(commands)
+    example = "worktree add --repo . --branch feat/example --base HEAD"
+    worktrees = operations(commands, "worktree", "Create an isolated Git worktree at Herdr's path.", example)
+    add = command(worktrees, "add", "Create and verify a Git worktree on a new branch.", example)
+    add.add_argument("--repo", required=True, metavar="DIR", help="Directory inside an existing working tree.")
+    add.add_argument("--branch", required=True, metavar="BRANCH", help="New portable local branch name.")
+    add.add_argument("--base", required=True, metavar="REF", help="Unambiguous ref or object ID to check out.")
+    add.add_argument("--home", metavar="DIR", help="Use this home and ignore HERDR_APP_HOME.")
+    add.add_argument("--herdr-app-home", metavar="DIR", help="Use this Herdr GUI configuration directory.")
+    output_options(add)
     decisions_parser(commands)
     settings_parser(commands)
     return parser
 
 
 def run(args):
+    if args.command == "worktree":
+        return 0, worktree.add(args)
     if args.command not in INSTALL_COMMANDS:
         raw = str(Path.home()) if args.home is None else args.home
         try:
@@ -634,7 +645,9 @@ def main(argv=None):
         else:
             error_code = "operation_failed"
         message, error_notes = exception_details(exc, cmd, json_output=json_output)
-        if cmd not in INSTALL_COMMANDS and args is not None:
+        if isinstance(exc, worktree.WorktreeError):
+            error_hint = exc.hint
+        elif cmd not in (*INSTALL_COMMANDS, "worktree") and args is not None:
             home = Path(args.home).expanduser() if args.home else Path.home()
             path = home / ".agents/local/ledger.db"
             ledger_files = {str(path) + suffix for suffix in ("", "-wal", "-shm", "-journal")}

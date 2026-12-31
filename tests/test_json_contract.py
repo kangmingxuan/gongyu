@@ -245,7 +245,7 @@ class JsonContractTests(HostCase):
             main(["--help"])
         self.assertEqual(stop.exception.code, 0)
         labels = {
-            "Daily": "status, matrix, assign, assess, log",
+            "Daily": "status, matrix, assign, assess, log, worktree",
             "Decisions": "grant, cooldown, binding, agent",
             "Settings": "harness, acceptance, lead, worker, note, role, capability",
             "Install": "doctor, apply, uninstall, show",

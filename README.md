@@ -63,7 +63,7 @@ After the owner approves the plan, run the exact `Next:` command. Register each 
 
 ```text
 $ gongyu doctor --strict
-gongyu doctor  ● Ready (converged)  v0.25.0
+gongyu doctor  ● Ready (converged)  v0.26.0
 
   Harnesses        codex (saved)
   Runtime          none (no worker dispatch)

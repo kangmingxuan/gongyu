@@ -245,9 +245,10 @@ jobs:
       SHA: ${{ needs.prepare.outputs.sha }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      # The helper is part of the workflow, so check out the workflow's own commit.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - uses: actions/setup-python@v5
@@ -268,13 +269,14 @@ jobs:
           python3 -B .github/scripts/release_check.py tag \
             --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" --tag "$TAG" --sha "$SHA"
           python3 -B .github/scripts/release_check.py pypi-plan --dist "$RUNNER_TEMP/release-dist" --tag "$TAG" \
-            --repository "$GITHUB_REPOSITORY" --stage "$RUNNER_TEMP/pypi-dist" --output "$GITHUB_OUTPUT"
+            --repository "$GITHUB_REPOSITORY" --stage "$GITHUB_WORKSPACE/pypi-dist" --output "$GITHUB_OUTPUT"
 
       - name: Publish to PyPI
         if: steps.plan.outputs.upload == 'true'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: ${{ runner.temp }}/pypi-dist
+          # The publisher runs in a Docker container that mounts only the workspace.
+          packages-dir: pypi-dist/
 
       - name: Read back PyPI file digests
         shell: bash
@@ -296,9 +298,10 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
+      # The helper is part of the workflow, so check out the workflow's own commit.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - uses: actions/setup-python@v5

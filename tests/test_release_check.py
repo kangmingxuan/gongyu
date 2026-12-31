@@ -2,12 +2,12 @@ import hashlib
 import importlib.util
 import io
 import json
-import urllib.error
-from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
 import re
 import tempfile
 import unittest
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 from pathlib import Path
 
 from tests import ROOT
@@ -135,6 +135,28 @@ class ReleaseCheckTests(Fixture):
         with self.assertRaisesRegex(self.rc.ReleaseError, "draft"):
             self.rc.wait_until_served(self.release_local, lambda: self.rc.github_files(self.release({}, True)),
                                       "The GitHub Release", sleep=sleeps.append)
+
+    def test_readback_retries_transient_failures_only(self):
+        def flaky(errors):
+            items = iter(errors)
+            def read():
+                item = next(items)
+                if isinstance(item, Exception):
+                    raise item
+                return item
+            return read
+        server = urllib.error.HTTPError("u", 503, "busy", {}, io.BytesIO())
+        self.addCleanup(server.close)
+        sleeps = []
+        self.rc.wait_until_served(self.local, flaky([server, urllib.error.URLError("down"), dict(self.local)]),
+                                  "PyPI", sleep=sleeps.append)
+        self.assertEqual(len(sleeps), 2)
+        forbidden = urllib.error.HTTPError("u", 403, "no", {}, io.BytesIO())
+        self.addCleanup(forbidden.close)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.rc.wait_until_served(self.local, flaky([forbidden]), "PyPI", sleep=sleeps.append)
+        with self.assertRaisesRegex(self.rc.ReleaseError, "last read failed"):
+            self.rc.wait_until_served(self.local, flaky([server, server]), "PyPI", attempts=2, sleep=sleeps.append)
 
     def test_tag_check_uses_the_peeled_commit_of_an_annotated_tag(self):
         sha = "a" * 40
@@ -277,11 +299,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         plan = step(pypi, "Verify tag and stage files PyPI still needs")
         self.assertIn("release_check.py tag", plan)
         self.assertIn('pypi-plan --dist "$RUNNER_TEMP/release-dist"', plan)
-        self.assertIn('--stage "$RUNNER_TEMP/pypi-dist" --output "$GITHUB_OUTPUT"', plan)
+        self.assertIn('--stage "$GITHUB_WORKSPACE/pypi-dist" --output "$GITHUB_OUTPUT"', plan)
         self.assertIn("id: plan", plan)
         upload = step(pypi, "Publish to PyPI")
         self.assertIn("if: steps.plan.outputs.upload == 'true'", upload)
-        self.assertIn("packages-dir: ${{ runner.temp }}/pypi-dist", upload)
+        self.assertIn("packages-dir: pypi-dist/", upload)
         self.assertIn("pypi-verify", step(pypi, "Read back PyPI file digests"))
 
         publish = job("publish")
@@ -296,6 +318,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('gh release upload "$TAG" "$RUNNER_TEMP"/github-dist/*', upload)
         self.assertIn("github-verify", step(publish, "Read back GitHub Release file digests"))
         self.assertNotIn("--clobber", self.text)
+
+    def test_publish_jobs_run_the_helper_from_the_workflow_commit(self):
+        for name in ("pypi", "publish"):
+            self.assertIn("ref: ${{ github.workflow_sha }}", job(name))
+        self.assertIn("ref: ${{ needs.prepare.outputs.sha }}", job("build"))
 
     def test_only_the_pypi_job_can_mint_an_upload_token(self):
         self.assertEqual(len(re.findall(r"id-token\s*:\s*write", self.text)), 1)

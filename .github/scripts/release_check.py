@@ -156,14 +156,33 @@ def plan_github(dist, version, stage_dir, release):
     return needed, release is None
 
 
+def transient(exc):
+    """Return True for read failures that a later poll can resolve."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429 or exc.code >= 500
+    return isinstance(exc, (urllib.error.URLError, TimeoutError, json.JSONDecodeError))
+
+
 def wait_until_served(local, read, target, *, attempts=30, delay=10, sleep=time.sleep):
-    """Wait until a target lists exactly the local files with matching published SHA-256 digests."""
+    """Wait until a target lists exactly the local files with matching published SHA-256 digests.
+
+    Retry transient read failures. Fail at once on conflicting files or a non-transient error.
+    """
+    last = "files still missing"
     for attempt in range(attempts):
-        if not missing_uploads(local, read(), target):
-            return
+        try:
+            remote = read()
+        except Exception as exc:
+            if not transient(exc):
+                raise
+            last = f"last read failed: {exc}"
+        else:
+            if not missing_uploads(local, remote, target):
+                return
+            last = "files still missing"
         if attempt + 1 < attempts:
             sleep(delay)
-    raise ReleaseError(f"{target} does not list every release file yet. Check it before any retry.")
+    raise ReleaseError(f"{target} does not list every release file yet ({last}). Check it before any retry.")
 
 
 def main(argv=None):

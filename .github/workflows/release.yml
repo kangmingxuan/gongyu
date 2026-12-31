@@ -275,7 +275,7 @@ jobs:
         if: steps.plan.outputs.upload == 'true'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          # The publisher runs in a Docker container that mounts only the workspace.
+          # The Docker action resolves relative paths from /github/workspace.
           packages-dir: pypi-dist/
 
       - name: Read back PyPI file digests

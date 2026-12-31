@@ -98,7 +98,7 @@ A **worker** contains strings `harness`, `model`, and `effort`, and a string or 
 | `assess` | Integer `assessment_id`, string `attempt_id` and `state`. New assessments require `--scope-clean true\|false`. An exact replay, including a historical assessment with unknown scope, reports the state at the original event. |
 | `grant add`, `grant revoke`, `cooldown add`, `cooldown revoke`, `binding promote`, `binding clear-primary`, `binding retire`, `binding retest` | Requires `--actor owner\|tech-lead`. Integer `decision_id`, strings `action` and `actor`, string or null `attempt_id`, binding or null `binding`, and boolean `binding_created`. String or null `target` is the exact grant target. String or null `expires_at` is the resolved UTC expiry for a grant or cooldown. A revoke adds integer `revoked_decision_id`. Revoking an active decision of the other kind returns exit code 1 and `decision_kind_mismatch`. An inactive ID returns `inactive_decision`. A cooldown adds string `scope` with value `binding`, `agent`, or `pool`. An agent or pool cooldown also includes its target in `agent` or `pool`. A pool has string `route` and string or null `harness`. |
 | `matrix` | String `routes` (`current` by default, `all` with `--all-routes`), string `markdown`, and array `rows`. Each row contains the binding fields, string `state`, string or null `last_verified_at`, and booleans `active`, `cooldown`, `is_primary`, `owner_excluded`, and `reverify`. The `roles` array gives `name`, `definition`, and `verification` for each role in the rows or the explicitly filtered role. The `capabilities` object maps each harness in the rows to its current array of tags. |
-| `status` | `assignments` has objects with string `attempt_id`, `task_id`, `role`, `mode`, `trust_level`, `terminal_id`, `worktree`, and `created_at`, plus an `agent` object and a `notes` array. `decisions` holds active decision objects. |
+| `status` | `assignments` has objects with string `attempt_id`, `task_id`, `role`, `mode`, `trust_level`, `terminal_id`, `worktree`, and `created_at`, plus an `agent` object and a `notes` array. With `--terminals`, each assignment also has a [terminal observation](#terminal-observations). `decisions` holds active decision objects. |
 | `grant list` / `cooldown list` | Array `decisions` with every active decision of the requested kind, in ascending ID order. Each decision has its full integer `decision_id`. |
 | `note set` | Saved `note`, boolean `known_model`, and string or null `suggestion`. `known_model` is true for a harness-wide note or an exact model in the harness's agent records. `suggestion` contains a close model ID from that harness when one is available for an unknown model. |
 | `note list` | Array `notes`, ordered by harness and then model with harness-wide notes first within each harness. A missing ledger or notes table yields an empty array. |
@@ -137,6 +137,14 @@ Settings have string `harness` and `default_route`, a string array `capabilities
 Settings include `worker_permission_modes` as a string array. An empty array means the harness has no Gongyu worker mode option. The `effort_choices` field is either a string array that contains `default` and the values from captured help, or null when no choices have been verified. A new assignment, lead selection, or decision that creates a binding can include a `warnings` string array when the supplied effort falls outside the captured choices. A new worker registration returns `invalid_usage` in that case.
 
 An undeclared `--role` on `matrix` or `log` returns exit code 2 and `unknown_role`.
+
+### Terminal observations
+
+`assignments[].terminal` appears only with `status --terminals`. It describes a read-only query to Herdr for a label that matches the full attempt ID.
+
+- `lookup` is `found` for one match, `none` for zero matches, `ambiguous` for multiple matches, or `unavailable` if the lookup could not be completed.
+- On `found`, `address` is a string and `state` is `live` or `finished`. `parent`, `status`, and `reason` are strings or null. `status` preserves Herdr's program-reported value for a live terminal. `exit_code` is an integer or null. A finished terminal can have a `reason` and no exit code. These fields are all null for other lookup values.
+- `error` is null unless `lookup` is `unavailable`. Its values are `outside_herdr`, `hc_not_found`, `timeout`, `exec_failed`, `exit_N` (the nonzero process exit status), `bad_response`, `output_too_large`, and `budget` (lookup time budget exhausted). A lookup failure leaves the command's exit code unchanged.
 
 ### Agent cards
 

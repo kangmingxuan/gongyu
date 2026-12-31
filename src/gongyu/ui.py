@@ -764,6 +764,47 @@ def worker_note_receipt(view, report):
         view.line("No worker notes.")
 
 
+TERMINAL_ERRORS = {
+    "outside_herdr": "outside Herdr",
+    "hc_not_found": "hc not found",
+    "timeout": "lookup timed out",
+    "exec_failed": "could not run hc",
+    "bad_response": "invalid response from hc",
+    "output_too_large": "hc response too large",
+    "budget": "lookup time budget exhausted",
+}
+
+
+def herdr_activity(view, terminal):
+    lookup = terminal["lookup"]
+    style = ""
+    if lookup == "found":
+        state, status = terminal["state"], terminal["status"]
+        detail = f"{terminal['address']} {state}"
+        if state == "live" and status is not None:
+            detail += f", {status}"
+            if status == "blocked":
+                style = YELLOW
+        parts = []
+        if terminal["reason"] is not None:
+            parts.append(terminal["reason"])
+        if state == "finished" and terminal["exit_code"] is not None:
+            parts.append(f"exit {terminal['exit_code']}")
+        if parts:
+            detail += " (" + ", ".join(parts) + ")"
+        if terminal["parent"] is not None:
+            detail += f" | parent {terminal['parent']}"
+    elif lookup == "none":
+        detail = "none labeled"
+    elif lookup == "ambiguous":
+        detail, style = "ambiguous", YELLOW
+    else:
+        error = terminal["error"]
+        reason = f"hc exited with status {error[5:]}" if error.startswith("exit_") else TERMINAL_ERRORS[error]
+        detail = f"unavailable ({reason})"
+    view.line("    Herdr: " + detail, style)
+
+
 def open_work(view, args, report):
     current = datetime.now(timezone.utc)
     assignments, decisions = report["assignments"], report["decisions"]
@@ -789,6 +830,8 @@ def open_work(view, args, report):
             age = elapsed(row.get("created_at"), now=current)
             suffix = f" | elapsed {age}" if age is not None else ""
             view.line(f"    {binding(row['agent'])} | {row['mode']} | {row['trust_level']}{suffix}")
+            if "terminal" in row:
+                herdr_activity(view, row["terminal"])
             note_lines(view, row["notes"], indent="    ")
             if args.verbose:
                 if view.tty:

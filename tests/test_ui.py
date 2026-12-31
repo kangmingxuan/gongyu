@@ -8,7 +8,7 @@ import re
 import shlex
 import subprocess
 import sys
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,6 +55,92 @@ class UITests(HostCase):
         self.assertEqual(rc, code, err.getvalue() + out.getvalue())
         self.assertEqual(err.getvalue(), "")
         return out.getvalue()
+
+    def test_status_default_does_not_discover_or_probe_herdr(self):
+        self.call("assign", "--task-id", "task", "--role", "implementation", "--harness", "codex",
+                  "--model", "example", "--effort", "default", "--trust-level", "trusted")
+        with (patch.dict(os.environ, HC_TERMINAL_ID="t3"),
+              patch.object(harnesses, "resolve_executable", side_effect=AssertionError) as resolve):
+            for options, stream in (((), Terminal()), (("-v",), Terminal()), ((), io.StringIO())):
+                text = self.output("status", "--home", self.home, *options, stream=stream)
+                self.assertNotIn("Herdr:", text)
+            self.assertNotIn("terminal", self.call("status")["assignments"][0])
+        resolve.assert_not_called()
+        self.terminal_listing.assert_not_called()
+
+    def test_status_terminals_does_not_probe_empty_or_failed_ledger(self):
+        self.assertTrue(self.call("status", "--terminals")["missing"])
+        self.call("grant", "add", "--actor", "owner", "--target", "fixture", "--expires-in", "1d",
+                  "--reason", "fixture")
+        self.executable.reset_mock()
+        with patch.dict(os.environ, HC_TERMINAL_ID="t3"):
+            self.assertEqual(self.call("status", "--terminals")["assignments"], [])
+            with patch.object(ledger, "run", side_effect=ledger.LedgerError("invalid_ledger", "Invalid fixture")):
+                self.assertEqual(self.call("status", "--terminals", code=1)["error"]["code"], "invalid_ledger")
+        self.executable.assert_not_called()
+        self.terminal_listing.assert_not_called()
+
+    def test_status_terminals_text_keeps_recorded_ids_and_guidance(self):
+        self.enterContext(patch.object(ui, "elapsed", return_value="0s"))
+        attempt = "full-attempt id"
+        self.call("assign", "--task-id", "task", "--attempt-id", attempt, "--role", "implementation",
+                  "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted",
+                  "--terminal-id", "recorded")
+        hc = str(self.root / "bin" / "hc.exe")
+        self.which.side_effect = lambda name: hc if name == "hc" else None
+        data = {"terminals": [{"address": "live\x1b", "state": "live", "status": "blocked",
+                               "reason": "spawn_pending\n", "parent": "parent"}]}
+        read_database = ledger.read_database
+        read_finished = False
+
+        @contextmanager
+        def track_database_read(path):
+            nonlocal read_finished
+            read_finished = False
+            with read_database(path) as db:
+                yield db
+            read_finished = True
+
+        def capture(argv, timeout):
+            self.assertTrue(read_finished)
+            return 0, json.dumps(data).encode()
+
+        self.terminal_listing.side_effect = capture
+        status = ("status", "--home", self.home, "--no-color")
+        redirected = self.output(*status, stream=io.StringIO())
+        with (patch.dict(os.environ, HC_TERMINAL_ID="t3", COLUMNS="44"),
+              patch.object(ledger, "read_database", track_database_read)):
+            compact = self.output(*status, "--terminals")
+            verbose = self.output(*status, "-v", "--terminals")
+            piped = self.output(*status, "--terminals", stream=io.StringIO())
+            self.assertEqual(self.call("status", "--terminals")["assignments"][0]["terminal"], {
+                "lookup": "found", "address": "live\x1b", "parent": "parent", "state": "live",
+                "status": "blocked", "exit_code": None, "reason": "spawn_pending\n", "error": None,
+            })
+        for text in (compact, verbose, piped):
+            self.assertIn(r"Herdr: live\x1b live, blocked", text)
+            self.assertIn(r"(spawn_pending\n)", text)
+            self.assertIn("| parent parent", text)
+            self.assertNotIn("\x1b", text)
+        self.assertNotIn("Terminal: recorded", compact)
+        self.assertIn("Terminal: recorded", verbose)
+        self.assertEqual("\n".join(line for line in piped.splitlines() if "Herdr:" not in line) + "\n", redirected)
+        for args, _ in self.terminal_listing.call_args_list:
+            self.assertEqual(args[0][-1], "gongyu.attempt=" + attempt)
+
+    @has_rich
+    def test_status_terminal_activity_emphasizes_blocked_and_ambiguous(self):
+        for terminal, label in (
+            ({"lookup": "ambiguous"}, "Herdr: ambiguous"),
+            ({"lookup": "found", "address": "t7", "state": "live", "status": "blocked",
+              "parent": None, "reason": None, "exit_code": None}, "Herdr: t7 live, blocked"),
+        ):
+            with self.subTest(label=label):
+                stream = Terminal()
+                view = ui.Display(stream)
+                ui.herdr_activity(view, terminal)
+                self.assertIn(label, SGR.sub("", stream.getvalue()))
+                self.assertIn("\x1b[", stream.getvalue())
 
     def test_human_reports_are_frameless(self):
         self.which.side_effect = lambda name: name

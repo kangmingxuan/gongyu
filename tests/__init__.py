@@ -3,6 +3,7 @@
 import sys
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
@@ -58,6 +59,10 @@ class HostCase(unittest.TestCase):
             return selected
 
         self.enterContext(patch("shutil.which", side_effect=which_fixture))
+        self.enterContext(patch.dict(os.environ, HC_TERMINAL_ID=""))
+        self.terminal_listing = self.enterContext(patch(
+            "gongyu.terminal_activity.capture_listing", side_effect=AssertionError("Unexpected Herdr lookup"),
+        ))
         self.executable = self.enterContext(patch("gongyu.harnesses.resolve_executable", side_effect=which_fixture))
         self.version_probe = self.enterContext(patch("gongyu.harnesses.probe_version", return_value="0.177.4"))
         self.policy_check = self.enterContext(patch(

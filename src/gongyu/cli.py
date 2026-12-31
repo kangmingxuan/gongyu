@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from difflib import get_close_matches
 from pathlib import Path
 
-from . import __version__, apply, assets, doctor, harnesses, ledger, ledger_values, uninstall
+from . import __version__, apply, assets, doctor, harnesses, ledger, ledger_values, terminal_activity, uninstall
 from .guidance import follow, next_step, usage_hint
 from .paths import Homes, absolute, installation_lock
 from .scope import HARNESSES, Scope, UsageError, harness_list
@@ -175,6 +175,8 @@ def daily_parser(commands):
     opened = command(commands, "status", "Show unassessed assignments and active grants and cooldowns. "
                      "On a terminal, grants with more than 7 days remaining fold unless you use -v.", "status -v",
                      summary="Show open attempts, grants, and cooldowns.")
+    opened.add_argument("--terminals", action="store_true",
+                        help="Contact Herdr for a read-only listing of terminals labeled with unassessed attempt IDs.")
     matrix = command(commands, "matrix", "Show the routing matrix for current routes without writing by default.",
                      "matrix --role code-review")
     assign = command(commands, "assign", "Record an assignment or replay its attempt ID.",
@@ -343,7 +345,10 @@ def run(args):
         except ValueError as exc:
             label = "--home" if args.home is not None else "HOME"
             raise UsageError(f"{label}: {exc}") from exc
-        return 0, ledger.run(home, args)
+        report = ledger.run(home, args)
+        if args.command == "status" and args.terminals and report["assignments"]:
+            terminal_activity.enrich(report["assignments"])
+        return 0, report
     if args.command == "show":
         if args.asset is not None:
             asset_id = assets.resolve(args.asset)

@@ -1600,8 +1600,10 @@ def run(home, args):
             at = timestamp(now())
             after = high_water(db)
             sync_catalogs(db)
-            rebuild = command in ("assess", "decide", "matrix", "remove-agent")
+            rebuild = command in ("assess", "decide", "matrix", "remove-agent", "route")
             info = paths.regular(matrix) if rebuild else None
+            if command == "route" and info is None:
+                rebuild = False  # A route change refreshes an existing snapshot; it does not create one.
             if info and info.st_nlink != 1:
                 raise ValueError("Expected an independent matrix file")
             if command == "remove-agent":

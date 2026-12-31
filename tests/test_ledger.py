@@ -118,6 +118,15 @@ class LedgerTests(HostCase):
         self.call("apply")
         self.assertEqual(self.matrix.read_bytes(), snapshot)
 
+    def test_route_change_rebuilds_snapshot(self):
+        old = self.assign("old", "--model", "old-model")["attempt_id"]
+        self.call("ledger", "assess", "--attempt-id", old, "--outcome", "pass", "--scope-clean", "true")
+        self.assertIn(b"old-model", self.matrix.read_bytes())
+        self.call("config", "route", "--harness", "codex", "--route", "gateway")
+        snapshot = self.matrix.read_bytes()
+        self.assertNotIn(b"old-model", snapshot)
+        self.assertIn(b"1 row hidden on other routes. Use --all-routes.", snapshot)
+
     def test_capability_matrix_reports_current_rows_without_hidden_route_notice(self):
         self.assign("old", "--model", "old-model")
         self.call("config", "route", "--harness", "codex", "--route", "gateway")

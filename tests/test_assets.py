@@ -67,6 +67,7 @@ class AssetTests(unittest.TestCase):
         quote = re.search(r"The response quotes “([^”]+)”", guide)
         self.assertIsNotNone(quote)
         self.assertIn(quote[1], roles.OVERLAY_PRECEDENCE.splitlines())
+        self.assertIn("It names `gongyu lead list`.", guide)
 
     def test_overlay_precedence_preserves_lifecycle_limits(self):
         precedence = roles.OVERLAY_PRECEDENCE

@@ -476,32 +476,61 @@ LEGACY_DECISIONS = {
     "retire": "binding retire",
     "retest": "binding retest",
 }
+# These retired options can consume a token that looks like an output flag.
+LEGACY_VALUE_OPTIONS = {
+    "--action", "--actor", "--assessor", "--attempt-id", "--brief", "--capability", "--decision-id",
+    "--definition", "--description", "--effort", "--elapsed-s", "--evidence", "--evidence-ids",
+    "--expires-at", "--expires-in", "--false-positives", "--harness", "--harness-version",
+    "--launch-mode", "--lesson", "--limit", "--mode", "--model", "--note", "--outcome", "--permission-mode",
+    "--reason", "--report", "--result", "--rework", "--role", "--route", "--scope", "--scope-clean", "--set",
+    "--supersedes", "--target", "--target-rev", "--task-id", "--terminal-id", "--true-catches", "--trust-level",
+    "--verification", "--worktree",
+}
 
 
 def legacy_usage(argv):
-    root, *tokens = argv
+    """Recognize retired command paths for usage errors."""
+    tokens = iter(argv)
+    root = action = None
     topic = []
+    reading_topic = True
+    json_output = False
     for token in tokens:
-        if token.startswith("-") or len(topic) == 2:
+        if token == "--":
             break
-        topic.append(token)
+        option, equals, value = token.partition("=")
+        if option == "--json":
+            json_output = json_output or not equals
+        elif option in ("--home", "--color"):
+            if not equals and next(tokens, None) == "--":
+                break
+        elif root is None:
+            if token not in ("ledger", "config"):
+                return None
+            root = token
+        elif reading_topic and not token.startswith("-") and len(topic) < 2:
+            topic.append(token)
+        else:
+            reading_topic = False
+            if option in LEGACY_VALUE_OPTIONS:
+                if not equals:
+                    value = next(tokens, None)
+                    if value == "--":
+                        break
+                if option == "--action":
+                    action = value
+    if root is None:
+        return None
+
     while topic:
         name = " ".join((root, *topic))
         if name == "ledger decide":
-            action = None
-            for i, token in enumerate(tokens):
-                if token == "--":
-                    break
-                if token.startswith("--action="):
-                    action = token.partition("=")[2]
-                elif token == "--action" and i + 1 < len(tokens):
-                    action = tokens[i + 1]
             target = LEGACY_DECISIONS.get(action, "grant, gongyu cooldown, or gongyu binding")
-            return root, "decide", f"Use gongyu {target}."
+            return root, "decide", f"Use gongyu {target}.", json_output
         if name in LEGACY_COMMANDS:
-            return root, " ".join(topic), f"Use gongyu {LEGACY_COMMANDS[name]}."
+            return root, " ".join(topic), f"Use gongyu {LEGACY_COMMANDS[name]}.", json_output
         topic.pop()
-    return root, "", "Run gongyu --help for the current command tree."
+    return root, "", "Run gongyu --help for the current command tree.", json_output
 
 
 def main(argv=None):
@@ -536,9 +565,10 @@ def main(argv=None):
     args = None
     error_hint = None
     error_notes = ()
+    migration = legacy_usage(argv)
     try:
-        if argv[0] in ("ledger", "config"):
-            cmd, subcommand, error_hint = legacy_usage(argv)
+        if migration is not None:
+            cmd, subcommand, error_hint, json_output = migration
             raise UsageError(f"The 'gongyu {cmd}' command group was removed.")
         args = parser.parse_args(argv)
         if args.command is None:
@@ -547,7 +577,7 @@ def main(argv=None):
         cmd = args.command
         code, data = run(args)
     except (UsageError, assets.UnknownAsset) as exc:
-        if args is None:
+        if args is None and migration is None:
             suggestions = selected.suggestions
             # An empty list means a choice failed without a match. Only scan flags for other errors.
             scan_options = suggestions is None

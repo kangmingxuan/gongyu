@@ -283,10 +283,10 @@ class PhaseCViewModesTests(HostCase):
                 ui.render(parsed, report, redirected)
             text = redirected.getvalue()
             self.assertNotIn('\x1b', text)
-            if command[:2] == ['matrix']:
+            if command[0] == 'matrix':
                 self.assertEqual(text, report['markdown'])
-            elif command[:2] == ['acceptance']:
-                self.assertIn('ID  Harness  Route', text)
+            elif command[0] == 'acceptance':
+                self.assertRegex(text, r'(?m)^ID +Harness +Route +Mode +Version +Result *$')
                 self.assertIn('Next: ', text)
             else:
                 self.assertTrue(text.strip(), command)

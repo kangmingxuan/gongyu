@@ -871,11 +871,13 @@ class LedgerV2Tests(HostCase):
     def test_harness_set_validates_and_updates_both_settings_together(self):
         cmd = ("harness", "set", "--harness", "codex")
         for flags in ((), ("--capability", ""), ("--capability", " "),
-                      ("--capability", "browser,image-input"),
+                      ("--capability", "browser,image-input"), ("--capability", "browser", "--capability", "browser"),
                       ("--capability", "browser", "--clear-capabilities")):
             with self.subTest(flags=flags):
                 self.assertEqual(self.call(*cmd, *flags, code=2)["error"]["code"], "invalid_usage")
                 self.assertFalse(self.db_path.exists())
+        self.call(*cmd, "--route", "initial")
+        self.assertFalse((self.local / "matrix.md").exists())
         self.assign("one")
         self.call("matrix", "--refresh")
         snapshot = self.local / "matrix.md"
@@ -883,7 +885,7 @@ class LedgerV2Tests(HostCase):
         self.assertEqual(self.call(*cmd, "--route", "edge", "--capability", "unknown", code=2)["error"]["code"],
                          "unknown_capability")
         self.assertEqual(snapshot.read_bytes(), before)
-        self.assertEqual(self.call("matrix")["rows"][0]["route"], "default")
+        self.assertEqual(self.call("matrix")["rows"][0]["route"], "initial")
         report = self.call(*cmd, "--route", "edge", "--capability", "browser", "--capability", "image-input")
         self.assertEqual(report["settings"]["capabilities"], ["browser", "image-input"])
         self.assertEqual(report["settings"]["default_route"], "edge")

@@ -1403,7 +1403,7 @@ assert 'rich' not in sys.modules
                     self.assertEqual(rc, 0)
                     text = buf.getvalue().decode(enc, errors="strict")
                     self.assertTrue(text)
-                    if argv[:2] == ["matrix"]:
+                    if argv[0] == "matrix":
                         self.assertIn("primary", text)
                         self.assertNotIn("\u2605", text)
                     if argv[0] == "doctor":

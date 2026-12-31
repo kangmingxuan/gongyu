@@ -206,6 +206,8 @@ class JsonContractTests(HostCase):
             "ledger role": "role",
             "ledger role list": "role list",
             "ledger role add": "role add",
+            "ledger decide": "grant, gongyu cooldown, or gongyu binding",
+            "ledger decide --action unknown": "grant, gongyu cooldown, or gongyu binding",
             "ledger decide --action approve-grant": "grant add",
             "ledger decide --action=cooldown": "cooldown add",
             "ledger decide --action revoke": "grant revoke or gongyu cooldown revoke, according to the decision kind",
@@ -238,3 +240,43 @@ class JsonContractTests(HostCase):
             with self.subTest(group=group), redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(main([group]), 2)
                 self.assertIn("gongyu --help", err.getvalue())
+
+    def test_legacy_hint_with_output_options_before_the_command_or_operation(self):
+        cases = (
+            (["ledger", "--json", "open"], "ledger", "open", "status"),
+            (["ledger", "--home", str(self.home), "open", "--json"], "ledger", "open", "status"),
+            (["--json", "--home", str(self.home), "ledger", "open"], "ledger", "open", "status"),
+            (["--color=never", "config", "--home=" + str(self.home), "lead", "--json", "add"],
+             "config", "lead add", "lead set"),
+            (["ledger", "decide", "--reason", "--json", "--action", "retire", "--json"],
+             "ledger", "decide", "binding retire"),
+            (["config", "--color", "never", "show", "--json"],
+             "config", "show", "harness list, gongyu lead list, and gongyu worker list"),
+            (["--home", "ledger", "config", "--json", "route"], "config", "route", "harness set"),
+        )
+        with patch("gongyu.cli.run") as dispatch:
+            for argv, command, subcommand, replacement in cases:
+                with self.subTest(argv=argv), redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main(argv), 2)
+                    report = json.loads(out.getvalue())
+                    self.assertEqual((report["command"], report["subcommand"]), (command, subcommand))
+                    self.assertEqual(report["error"]["code"], "invalid_usage")
+                    self.assertEqual(report["error"]["hint"], f"Use gongyu {replacement}.")
+            dispatch.assert_not_called()
+
+    def test_legacy_hint_stays_on_stderr_when_json_token_is_a_value(self):
+        cases = (
+            (["ledger", "--home", "--json", "open"], "status"),
+            (["--home", "--json", "ledger", "open"], "status"),
+            (["ledger", "decide", "--action", "retire", "--reason", "--json"], "binding retire"),
+            (["ledger", "decide", "--action", "retire", "--reason", "--action", "--", "--json"], "binding retire"),
+            (["ledger", "matrix", "--capability", "--json"], "matrix"),
+            (["config", "capabilities", "--set", "--json"], "harness set"),
+        )
+        with patch("gongyu.cli.run") as dispatch:
+            for argv, replacement in cases:
+                with self.subTest(argv=argv), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(main(argv), 2)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn(f"hint: Use gongyu {replacement}.", err.getvalue())
+            dispatch.assert_not_called()

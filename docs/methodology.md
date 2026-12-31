@@ -53,19 +53,19 @@ Read current lifecycle state with `gongyu matrix`. Each `(harness, route, model,
 ```mermaid
 stateDiagram-v2
     [*] --> Untested
-    Untested --> Trial : first non-inconclusive assess / decide retest
+    Untested --> Trial : first non-inconclusive assess / binding retest
     Trial --> Qualified : 3 consecutive pass (3 distinct task_ids)
     Trial --> Retired : 2 material_failure in last 3 distinct task_ids
     Qualified --> Trial : 2 material_failure in last 3 distinct task_ids (clears Primary)
     Qualified --> Trial : 1 material_failure while reverify active (clears Primary)
-    Qualified --> Qualified : decide promote-primary / clear-primary
-    Untested --> Qualified : decide promote-primary (--actor owner, sets Primary)
-    Trial --> Qualified : decide promote-primary (--actor owner, sets Primary)
-    Retired --> Qualified : decide promote-primary (--actor owner, sets Primary, clears excluded)
-    Untested --> Retired : guardrail-breach / decide retire
-    Trial --> Retired : guardrail-breach / decide retire
-    Qualified --> Retired : guardrail-breach / decide retire
-    Retired --> Trial : decide retest (--actor owner required if owner_excluded)
+    Qualified --> Qualified : binding promote / clear-primary
+    Untested --> Qualified : binding promote (--actor owner, sets Primary)
+    Trial --> Qualified : binding promote (--actor owner, sets Primary)
+    Retired --> Qualified : binding promote (--actor owner, sets Primary, clears excluded)
+    Untested --> Retired : guardrail-breach / binding retire
+    Trial --> Retired : guardrail-breach / binding retire
+    Qualified --> Retired : guardrail-breach / binding retire
+    Retired --> Trial : binding retest (--actor owner required if owner_excluded)
 ```
 
 - **Streak, retry & `--supersedes` rules**: `inconclusive` outcomes neither advance nor break a streak, and an `inconclusive` retry on an already-scored `task_id` preserves that task's prior score. Non-inconclusive retries on the same `task_id` update that task's entry in the active state's score window so retrying one broken task cannot fabricate a 3-task promotion streak. Passing `--supersedes <assessment-id>` on `gongyu assess` replaces an earlier assessment for the same `task_id` and role binding during event replay (except `--guardrail-breach` assessments, which cannot be superseded), which is required when correcting an assessment that already triggered a state transition.

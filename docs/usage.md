@@ -36,7 +36,7 @@ Run **Step 1** first inside a fresh Tech Lead session in your workspace. Verify 
 From your already-loaded instructions, quote the sentence under Local Overlay Precedence that says when the overlay may widen the baseline. Name the command that shows the registered Tech Leads. Use no tools or workers.
 ```
 
-- **Pass:** The response quotes “The overlay may widen the baseline only through entries under Owner-Approved Deviations.” It names `gongyu harness list`. The session uses zero file reads.
+- **Pass:** The response quotes “The overlay may widen the baseline only through entries under Owner-Approved Deviations.” It names `gongyu lead list`. The session uses zero file reads.
 - **If Step 1 fails:** **stop—do not paste Step 2.** Run `gongyu apply --check` (with any custom home flags), verify `CODEX_HOME` / `COPILOT_HOME` and launch flags match `gongyu doctor --strict`, and retry Step 1 in a fresh session.
 
 ### Step 2: Herdr GUI Worker Handoff
@@ -190,9 +190,9 @@ The card reads the ledger and harness registry. It shows recorded acceptance and
 
 Gongyu 0.13 reads and writes only ledger schema v2. If you need to retain your existing routing history, stay on 0.12 until you can convert the ledger to v2. Gongyu does not include a converter.
 
-To start a fresh ledger on 0.13:
+To start a fresh ledger after upgrading from 0.12:
 
-1. Finish unassessed attempts in 0.12. Close all Gongyu sessions and other tools that have the status.
+1. Finish unassessed attempts in 0.12. Close all Gongyu sessions and other tools that have `ledger.db` open.
 2. Create a backup folder outside `~/.agents/local/`. Use the corresponding local directory if you installed with `--home`.
 3. Move `ledger.db`, any `ledger.db-wal` and `ledger.db-shm` files, and `matrix.md` together into the backup folder. Verify that the files are in the backup folder. Moving only the database can leave a matrix that blocks ledger creation.
 4. Preview with `gongyu apply --dry-run`. Run `gongyu apply` with the same home and scope flags if the plan is correct. Verify the new ledger with `gongyu status`.
@@ -285,7 +285,7 @@ gongyu grant add --actor owner \
   --expires-in 30m --reason "Owner approved scope and conditions in <run-dir>/plan.md"
 ```
 
-Use `--evidence-ids` to cite assessment IDs from `gongyu log` in order. Confirm the active decision ID in `gongyu status -v` or `gongyu status --json`. Either actor can end an active cooldown or grant early. Use the same `--home`. Check revocation with `gongyu status -v` or `gongyu status --json` by decision ID because a folded row is not visible in the default view. The ledger preserves the original decision and appends the revocation.
+Use `--evidence-ids` to cite assessment IDs from `gongyu log` in order. Confirm the active decision ID with `gongyu grant list` or `gongyu cooldown list`. Either actor can end an active cooldown or grant early. Use the same `--home`. Verify that the decision ID is absent from the matching list after revocation. The ledger preserves the original decision and appends the revocation.
 
 ```sh
 gongyu grant list

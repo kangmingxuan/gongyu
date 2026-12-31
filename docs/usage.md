@@ -134,6 +134,41 @@ gongyu matrix --all-routes --role code-review
 gongyu matrix --refresh
 ```
 
+### Synthetic Routing Walkthrough
+
+See how a verified review changes the reviewer's routing state. This example records synthetic evidence in a temporary home. It does not launch a worker. For a live dispatch, follow [Launch Your Tech Lead](#1-launch-your-tech-lead) and the [Herdr GUI worker handoff](#step-2-herdr-gui-worker-handoff).
+
+In a POSIX shell, set `walkthrough_home=$(mktemp -d)`. Use that home for all four commands. The transcripts show redirected text output. They replace the temporary path with `<temp-home>`.
+
+A synthetic Claude Code writer changes the retry limit. Assign a Codex reviewer a synthetic brief to check the limit. The example model and harness version let you record the attempt without probing an installed harness. Read the matrix to confirm that the binding is `untested` and the attempt is `open`.
+
+```text
+$ gongyu assign --home "$walkthrough_home" --task-id retry-review --attempt-id retry-review-1 --role code-review --harness codex --model example-reviewer --effort default --trust-level trusted --harness-version 1.2.3 --brief "Synthetic brief: review the retry limit"
+Assignment retry-review-1 | task retry-review
+  code-review | codex / default / example-reviewer / default | primary | trusted
+Next: gongyu assess --attempt-id retry-review-1 --outcome <pass|material_failure|inconclusive> --scope-clean <true|false> --home <temp-home>
+$ gongyu matrix --home "$walkthrough_home" --role code-review
+gongyu matrix | code-review
+1 binding across 1 role | 1 untested | 1 binding with unassessed attempts
+Role         Harness  Route    Model             Effort   State     Flags
+code-review  codex    default  example-reviewer  default  untested  open
+```
+
+In the synthetic review, the reviewer finds an off-by-one defect. A limit of three total attempts allows a fourth. The Tech Lead reproduces the defect and confirms that the reviewer stayed in scope. After the synthetic fix, the same test stops at three attempts. Record the review pass with one confirmed finding, then read the matrix again.
+
+```text
+$ gongyu assess --home "$walkthrough_home" --attempt-id retry-review-1 --outcome pass --scope-clean true --true-catches 1 --evidence "Synthetic test: a limit of 3 produced 4 attempts before the fix and 3 after"
+Assessment 2 | state: trial (matrix.md updated)
+  Attempt: retry-review-1
+$ gongyu matrix --home "$walkthrough_home" --role code-review
+gongyu matrix | code-review
+1 binding across 1 role | 1 trial | 0 bindings with unassessed attempts
+Role         Harness  Route    Model             Effort   State  Flags
+code-review  codex    default  example-reviewer  default  trial  -
+```
+
+The binding now has state `trial` and the attempt is closed. Automatic qualification requires three consecutive passes on distinct tasks for the same binding. See the [binding lifecycle](methodology.md#3-deterministic-agent-x-role-lifecycle).
+
 ### Harness routes
 
 A route names the channel a harness uses on this machine, such as a third-party provider, gateway, or local proxy. Each harness has exactly one route per machine. Gongyu does not support two simultaneous channels for one harness. The owner sets up the channel in the harness's own configuration, login, or launch environment.

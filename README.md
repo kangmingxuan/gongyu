@@ -78,6 +78,8 @@ Launch
   codex --no-daemon -p tech-lead -m "example" -c model_reasoning_effort="high"
 ```
 
+See how a review changes routing state in the [synthetic routing walkthrough](docs/usage.md#synthetic-routing-walkthrough).
+
 ## Why Gongyu
 
 A single coding agent checks only its own assumptions, so its blind spots can reach production. Gongyu turns the coding tools you already use into a team that checks each other.

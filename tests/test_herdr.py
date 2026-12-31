@@ -48,17 +48,15 @@ class HerdrTests(HostCase):
             self.assertIn(f"--harnesses {names} --runtime none", preview["next"])
             self.assertNotIn("--manuals", preview["next"])
 
-    def test_blocked_preview_keeps_explicit_options_on_conflict(self):
+    def test_blocked_preview_omits_next_on_conflict(self):
         self.put(".agents/sources/tech-lead.md", "Owner policy")
         for mode in ("--dry-run", "--check"):
             with self.subTest(mode=mode):
                 preview = self.call("apply", mode, "--codex-home", self.root / "custom", code=1)
                 self.assertIn("--update-core", " ".join(preview["issues"]))
-                step = preview["next"]
-                self.assertIn("gongyu apply --dry-run --home", step)
-                self.assertIn("--codex-home", step)
-                for option in ("--manuals", "--runtime", "--harnesses"):
-                    self.assertNotIn(option, step)
+                self.assertNotIn("next", preview)
+                self.assertEqual(preview["error"]["code"], "operation_failed")
+                self.assertEqual(preview["error"]["hint"], "Resolve the reported issues.")
 
     def test_only_single_line_frontmatter_fields_are_accepted(self):
         header = "---\nname: worker\ncommand: example\n"
@@ -266,14 +264,14 @@ class HerdrTests(HostCase):
             report = self.call("doctor", "--strict")
             self.call("apply", "--check")
             self.assertEqual(report["summary"]["state"], "converged")
-            self.assertEqual(report["schema_version"], 4)
+            self.assertEqual(report["schema_version"], 5)
             self.assertEqual(report["herdr"]["issues"], [])
             warnings = report["herdr"]["warnings"]
             self.assertEqual(len(warnings), len(commands) + 1)
             self.assertNotIn("private-value", str(warnings))
             self.assertIsNone(self.call("doctor", "--runtime", "none")["herdr"])
             with redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(main(["doctor", "--home", str(self.home), "--color=never"]), 0)
+                self.assertEqual(main(["doctor", "--home", str(self.home), "--no-color"]), 0)
             self.assertIn("Warning:", out.getvalue())
             self.assertIn("worker-0.md", out.getvalue())
 

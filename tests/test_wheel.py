@@ -110,8 +110,9 @@ class WheelTests(unittest.TestCase):
                 flags = [] if cmd == "show" else ["--home", home]
                 raw = invoke(gongyu, cmd, *args, *flags, "--json", expected=expected, runtime=True)
                 data = json.loads(raw)
+                command_path = f"{cmd} {args[0]}" if cmd == "lead" else cmd
                 self.assertEqual((data["schema_version"], data["command"], data["version"], data["exit_code"]),
-                                 (4, cmd, __version__, expected))
+                                 (5, command_path, __version__, expected))
                 return data
 
             self.assertEqual(len(report("show")["assets"]), len(CATALOG))

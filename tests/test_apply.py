@@ -137,6 +137,20 @@ class ApplyTests(HostCase):
             self.assertEqual(list(self.home.iterdir()), [])
         self.call("apply")
 
+    def test_pending_changes_message_uses_the_count(self):
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        report = self.call("apply", "--check", code=1)
+        count = report["summary"]["planned_writes"]
+        self.assertGreater(count, 1)
+        self.assertEqual(report["error"]["message"], f"{count} file changes are pending.")
+        self.call("apply")
+        role = self.home / ".codex/tech-lead.config.toml"
+        role.chmod(0o600)  # Role files are read-only; Windows refuses to delete them otherwise.
+        role.unlink()
+        report = self.call("apply", "--check", code=1)
+        self.assertEqual(report["summary"]["planned_writes"], 1)
+        self.assertEqual(report["error"]["message"], "1 file change is pending.")
+
     def test_two_phase_and_day_n(self):
         self.seed_permission_baseline("codex")
         globals_ = [self.put(name, "Owner rules") for name in (".agents/AGENTS.md", ".claude/CLAUDE.md",

@@ -13,7 +13,7 @@ class PhaseCTests(HostCase):
     def human(self, *args, code=0):
         out, err = Terminal(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            actual = main([*map(str, args), '--home', str(self.home), '--color=never'])
+            actual = main([*map(str, args), '--home', str(self.home), '--no-color'])
         self.assertEqual(actual, code, err.getvalue())
         return out.getvalue(), err.getvalue()
 

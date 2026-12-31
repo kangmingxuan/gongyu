@@ -733,7 +733,7 @@ class LedgerV2Tests(HostCase):
             for command, name in ((("role", "list"), "local-role"),
                                   (("capability", "list"), "evidence")):
                 with redirect_stdout(io.StringIO()) as out:
-                    self.assertEqual(main([*command, "--home", str(self.home), "--color=never"]), 0)
+                    self.assertEqual(main([*command, "--home", str(self.home), "--no-color"]), 0)
                 self.assertIn(f"{name} (local, packaged name collision)", out.getvalue())
             self.assertEqual(self.assign("one", "--role", "local-role")["assignment"], assignment)
             self.assertEqual(self.assess("one")["state"], "trial")

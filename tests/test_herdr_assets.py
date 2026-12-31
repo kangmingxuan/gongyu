@@ -121,7 +121,7 @@ class HerdrAssetTests(HostCase):
         duplicate = self.worker("add", effort="HIGH", code=1)
         self.assertIn("already exists", duplicate["error"]["message"])
         with redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(main(["worker", "list", "--home", str(self.home), "--color=never"]), 0)
+            self.assertEqual(main(["worker", "list", "--home", str(self.home), "--no-color"]), 0)
         self.assertIn(expected["model"], out.getvalue())
         self.worker("remove")
         self.assertEqual(self.call("worker", "list")["workers"], [])
@@ -296,7 +296,7 @@ class HerdrAssetTests(HostCase):
         self.assertIn({"group": "herdr-programs", "path": str(self.programs), "status": "ok"}, report["actions"])
         self.assertEqual(self.programs.read_bytes(), before)
         receipt = json.loads(self.receipt.read_bytes())
-        self.assertEqual((receipt["schema_version"], report["schema_version"]), (4, 4))
+        self.assertEqual((receipt["schema_version"], report["schema_version"]), (4, 5))
         self.assertRegex(receipt["herdr_assets"]["program_digests"]["codex-tech-lead"], r"^[0-9a-f]{64}$")
         self.call("apply", "--check", *self.flags)
         self.call("uninstall", *self.flags)
@@ -506,7 +506,7 @@ class HerdrAssetTests(HostCase):
 
         def preview(mode, code, status, before, after):
             report = self.call("apply", mode, *self.flags, code=code)
-            self.assertEqual(report["schema_version"], 4)
+            self.assertEqual(report["schema_version"], 5)
             self.assertNotIn("warnings", report)
             template_action = next(a for a in report["actions"] if a["path"] == str(template))
             self.assertEqual(template_action["status"], status)
@@ -574,24 +574,31 @@ class HerdrAssetTests(HostCase):
         args = ["apply", "--dry-run", "--home", str(self.home), *map(str, self.flags)]
 
         def check_preview(expected, *, malformed=False):
-            for stream_type, color, width, force_color in (
-                    (io.StringIO, "never", "45", ""), (io.StringIO, "always", "45", ""),
-                    (io.StringIO, "auto", "45", "1"), (Terminal, "never", "45", ""),
-                    (Terminal, "always", "45", ""), (Terminal, "always", "200", "")):
+            for stream_type, options, width, force_color in (
+                    (io.StringIO, ("--no-color",), "40", ""), (io.StringIO, (), "40", "1"),
+                    (Terminal, ("--no-color",), "45", ""), (Terminal, (), "45", ""),
+                    (Terminal, (), "200", "")):
                 stream = stream_type()
-                with self.subTest(color=color, tty=stream.isatty(), width=width, force_color=force_color):
+                with self.subTest(options=options, tty=stream.isatty(), width=width, force_color=force_color):
                     with redirect_stdout(stream), patch.dict(os.environ, COLUMNS=width, NO_COLOR="",
                                                               TERM="xterm-256color", FORCE_COLOR=force_color):
-                        self.assertEqual(main([*args, "--color", color]), 0)
+                        self.assertEqual(main([*args, *options]), 0)
+                    if not stream.isatty():
+                        self.assertNotIn("\x1b", stream.getvalue())
                     plain = re.sub(r"\x1b\[[0-9;]*m", "", stream.getvalue())
                     self.assertNotIn("<rich.", plain)
                     self.assertIn("Harnesses", plain)
                     self.assertRegex(plain, r"Runtime\s+herdr")
                     lines = [line.strip(" │") for line in plain.splitlines()]
+                    if not stream.isatty():
+                        harnesses_row = next(i for i, line in enumerate(lines) if line.startswith("Harnesses"))
+                        self.assertRegex(lines[harnesses_row + 1], r"^Runtime\s+herdr$", plain)
                     row = next(i for i, line in enumerate(lines) if self.template.name in line)
                     commands = [(i, line) for i, line in enumerate(lines)
                                 if line.startswith(("- ", "+ ", "command unchanged;"))]
                     self.assertEqual(commands, list(enumerate(expected, row + 1)))
+                    if not stream.isatty() and expected[0].startswith("command unchanged;"):
+                        self.assertEqual(lines[row + 2], command)
                     if malformed:
                         self.assertIn("Warning:", plain)
                         self.assertIn(str(self.template), plain)

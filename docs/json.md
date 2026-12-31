@@ -1,22 +1,21 @@
 # JSON Reports
 
-Pass `--json` to a command to read its report from stdout. Output is one UTF-8 JSON object followed by a newline. Non-ASCII characters may use JSON escapes. Help and version flags print text.
+Pass `--json` to a command to read its report from stdout. The report is one compact JSON object on one line, followed by a newline. Gongyu escapes non-ASCII characters. Handled failures use JSON when `--json` appears anywhere in the arguments, including invalid invocations and retired command names. Help and version flags print text.
 
 ## Common Fields
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | Report contract version, currently 4. The installation receipt and ledger schema have their own versions. |
-| `command` | string or null | Top-level command. Null when the parser cannot identify it. |
-| `subcommand` | string, optional | Operation after the top-level command, such as `add` in `grant add`. Single-word commands omit this field. |
+| `schema_version` | integer | Report contract version, currently 5. The installation receipt and ledger schema have their own versions. |
+| `command` | string or null | Full command path, such as `grant add`, `status`, or `matrix`. On usage errors, this is the command path Gongyu could identify, or null. |
 | `version` | string | Gongyu release that produced the report. |
 | `exit_code` | integer | Same value as the process exit code. |
 | `next` | string, optional | Human-readable follow-up. |
-| `error` | object, optional | Failure with string fields `code`, `message`, and `hint`. Branch on the code, and show the message and hint to the operator. |
+| `error` | object, present on exit 1 or 2 | String fields `code`, `message`, and `hint`. Branch on the code, and show the message and hint to the operator. |
 
-Exit code **0** means the command succeeded. Exit code **1** means a state or runtime failure, a diagnostic that needs attention, or pending changes under a check. Exit code **2** means an invalid invocation or an unknown asset or catalog name. A failure can return a diagnostic payload in place of an error object, as documented below.
+Exit code **0** means the command succeeded. Exit code **1** means a state or runtime failure, a diagnostic that needs attention, or pending changes under a check. Exit code **2** means an invalid invocation or an unknown asset or catalog name. When a command produces a diagnostic or preview with a nonzero exit code, the report includes its diagnostic fields alongside `error`.
 
-Clients must accept additive keys within a version. The command tree changes the command names while retaining the v4 envelope. See the [upgrade table](advanced.md#upgrade-to-the-new-command-tree). Treat messages, hints, Markdown, and host paths as display strings.
+Clients must accept additive keys within a version. Treat messages, hints, Markdown, and host paths as display strings. See the [upgrade table](advanced.md#upgrade-to-the-new-command-tree).
 
 ### Error Codes
 
@@ -24,8 +23,25 @@ Clients must accept additive keys within a version. The command tree changes the
 | --- | --- | --- |
 | 2 | `invalid_usage`, `unknown_asset`, `unknown_role`, `unknown_capability` | Correct arguments or query the available names. |
 | 1 | `io_error`, `database_error`, `operation_failed`, `invalid_ledger`, `unsupported_schema`, `archive_failed`, `unsupported_sqlite` | Inspect the reported system or database problem. See the upgrade instructions for an unsupported schema. An unsupported SQLite version requires a newer library for writes. |
+| 1 | `not_converged`, `pending_changes` | Read the doctor diagnostics or the apply check plan. |
 | 1 | `catalog_collision`, `identity_conflict`, `unknown_attempt`, `ambiguous_attempt`, `unknown_binding`, `unknown_agent`, `unknown_evidence` | The supplied identity conflicts with the ledger or cannot be resolved. |
 | 1 | `invalid_correction`, `inactive_decision`, `decision_kind_mismatch`, `owner_required`, `invalid_state`, `primary_conflict`, `removal_blocked` | The current record, authority, or references prevent the requested change. |
+
+### Follow-up Commands
+
+Gongyu emits `next` in these cases. Text output shows the same step as `Next:`.
+
+| Command and condition | Follow-up |
+| --- | --- |
+| `doctor` reports `fresh`, `needs-onboarding`, or `needs-apply` and has a follow-up | Preview the required apply, fix the overlay, or review the lead setup, according to the diagnosis. |
+| `apply --dry-run` or `apply --check` reports pending changes and no blocking issues | Run apply after reviewing the plan. Resolve any reported overlay problems first. |
+| `apply` completes | Run strict doctor to verify the installation, or correct the reported overlay problems and preview the changes. |
+| A write with `apply` or `uninstall` produces a report with blocking issues | Resolve the issues, then preview the write. |
+| `uninstall --dry-run` reports pending removals and no blocking issues | Run uninstall after reviewing the plan. |
+| `status` reports unassessed assignments | Assess the oldest unassessed assignment in event order. The command includes its full attempt ID and placeholders for the required judgment flags. |
+| `assign` records or replays an unassessed assignment | Assess that assignment after verifying its result. |
+
+When `doctor` reports `needs-attention`, `error.hint` asks you to resolve the reported issues and rerun `doctor` to verify the fix. The command preserves explicit home and scope flags and `--strict` when supplied. Text output shows this instruction as `Hint:`.
 
 ## Installation and Assets
 
@@ -40,10 +56,12 @@ In `apply --dry-run` and `apply --check`, `herdr-template` actions with status `
 | `show` | `assets` is an array of objects with string `id` and `description`. |
 | `show ASSET` | String `id` and `content`. |
 | `apply`, `apply --check`, `apply --dry-run` | `selection`, `actions`, `issues`, `legacy_manuals`, `overlay` with string `path` and `status`, `summary` with string `mode` and nonnegative integer `planned_writes`, and optional string arrays `notes` and `warnings`. Issues return 1. In check mode pending file actions also return 1. |
-| `uninstall`, `uninstall --dry-run` | `actions`, `issues`, optional string array `warnings` for edited launch assets and launcher entries without a digest that are skipped, and `summary` with string `mode` and nonnegative integer `planned_removals`. Issues return 1. On exit 2 the report also includes the required fields, with empty actions, the error message in issues, and zero planned removals. |
+| `uninstall`, `uninstall --dry-run` | `actions`, `issues`, optional string array `warnings` for edited launch assets and launcher entries without a digest that are skipped, and `summary` with string `mode` and nonnegative integer `planned_removals`. |
 | `doctor`, `doctor --strict` | `selection`, `actions`, `issues`, `legacy_manuals`, `shadows`, and the diagnostic fields below. Ordinary doctor returns 1 for `needs-attention`. Strict doctor returns 1 for any state other than `converged`. |
 
 Apply notes are informational. The preview and check report planned catalog synchronization for an existing valid ledger and the v2 to v3 migration when applicable. On SQLite older than 3.27, apply reports that it skips that sync. Sync does not contribute to `planned_writes` or the check exit code.
+
+Uninstall failures without a diagnostic plan return only the common fields and `error`. This includes usage errors (exit 2) and runtime exceptions such as an unavailable installation lock (exit 1). A diagnostic plan with blocking issues returns exit 1 and includes its plan fields alongside `error`.
 
 Doctor diagnostic objects:
 
@@ -100,7 +118,7 @@ A **worker** contains strings `harness`, `model`, and `effort`, and a string or 
 | `harness set` | Object `settings` for the updated harness. A route change adds a `warnings` string array with a reminder to probe again. |
 | `capability list` / `capability add NAME` | Array `capabilities` or object `capability`. Each capability has string `name` and `description`, and boolean `builtin`. |
 
-`routes` is an additive field in schema v4. In the current-route view, each row matches its harness's configured route, or `default` when no route is configured. `--all-routes` with `--capability` returns exit code 2 and `invalid_usage`. `--role` applies in either view. Zero matches return an empty array and exit code 0.
+In the current-route view, each row matches its harness's configured route, or `default` when no route is configured. `--all-routes` with `--capability` returns exit code 2 and `invalid_usage`. `--role` applies in either view. Zero matches return an empty array and exit code 0.
 
 A matrix row has `active: true` when its binding has at least one unassessed attempt. The Markdown display shows the `open` flag for the same condition. It displays these flags when the corresponding JSON fields are true.
 

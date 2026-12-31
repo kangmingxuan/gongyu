@@ -32,9 +32,9 @@ class PhaseCFixTests(HostCase):
             options = [] if argv[0] == 'show' else ['--home', str(self.home)]
             if mode == 'no-rich':
                 with patch('builtins.__import__', side_effect=without_rich):
-                    actual = main([*map(str, argv), *options, '--color=always'])
+                    actual = main([*map(str, argv), *options])
             else:
-                actual = main([*map(str, argv), *options, '--color=always'])
+                actual = main([*map(str, argv), *options])
         self.assertEqual(actual, code, err.getvalue() + out.getvalue())
         self.assertEqual(err.getvalue(), '')
         return SGR.sub('', out.getvalue())
@@ -145,10 +145,11 @@ class PhaseCFixTests(HostCase):
             verbose = self.tty(['harness', 'list', '-v'], mode)
             self.assertIn('worker guards:', verbose)
             note = self.tty(['note', 'list'], mode)
-            self.assertIn('Next: gongyu status --home ' + quote(str(self.home)), note)
+            self.assertNotIn('Next: ', note)
             opened = self.tty(['status'], mode)
             self.assertIn('Use -v to show full assignment details.', opened)
-            self.assertIn('Next: gongyu status -v --home ' + quote(str(self.home)), opened)
+            self.assertIn('Next: gongyu assess --attempt-id long-attempt-id ', opened)
+            self.assertIn('--scope-clean <true|false> --home ' + quote(str(self.home)), opened)
 
     def test_open_full_short_id_explains_verbose_details(self):
         self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
@@ -169,7 +170,7 @@ class PhaseCFixTests(HostCase):
         from gongyu.ui import Display
         stream = Terminal()
         with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
-            view = Display(stream, 'never')
+            view = Display(stream, no_color=True)
             block = view.table([], [('Routing history', 'valid ' + 'word ' * 30)], defer=True)
             view.panel('Status', [block], '')
         lines = stream.getvalue().splitlines()
@@ -179,10 +180,10 @@ class PhaseCFixTests(HostCase):
     def test_direct_stacked_table_keeps_spaced_path_intact(self):
         from gongyu.ui import Display
         path = '/tmp/' + ('directory with spaces/' * 5) + 'file'
-        for mode in ('never', 'always'):
+        for no_color in (True, False):
             stream = Terminal()
             with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
-                view = Display(stream, mode)
+                view = Display(stream, no_color=no_color)
                 view.show(view.table(('Action', 'Kind', 'Path'), [('[create]', 'core', path)]))
             lines = SGR.sub('', stream.getvalue()).splitlines()
             self.assertIn(path, lines)
@@ -192,11 +193,11 @@ class PhaseCFixTests(HostCase):
         from gongyu.ui import Display
         for path, isolated in (('/tmp/short', False), ('/tmp/has spaces', True),
                                ('/tmp/' + 'x' * 80, True), ('/tmp/' + '\u4e2d' * 38, True)):
-            for mode in ('never', 'always'):
-                with self.subTest(path=path, mode=mode), patch.dict(
+            for no_color in (True, False):
+                with self.subTest(path=path, no_color=no_color), patch.dict(
                         os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
                     stream = Terminal()
-                    view = Display(stream, mode)
+                    view = Display(stream, no_color=no_color)
                     view.paths.add(path)
                     view.line('Message ' + 'word ' * 16 + path + ' more text', continuation='  ')
                     lines = SGR.sub('', stream.getvalue()).splitlines()
@@ -210,7 +211,7 @@ class PhaseCFixTests(HostCase):
             with self.subTest(path=path), patch.dict(
                     os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
                 stream = Terminal()
-                view = Display(stream, 'always')
+                view = Display(stream)
                 view.paths.add(path)
                 view.panel('Status', [view.table([], [('Routing history', 'valid ' + path + ' word ' * 12)])], '')
                 lines = SGR.sub('', stream.getvalue()).splitlines()
@@ -224,7 +225,7 @@ class PhaseCFixTests(HostCase):
             for value, continuation in (('Label ' + path, '  '), ('    Label ' + path, None)):
                 with self.subTest(size=size, continuation=continuation), patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
                     stream = Terminal()
-                    view = Display(stream, 'never')
+                    view = Display(stream, no_color=True)
                     view.paths.add(path)
                     view.line(value, continuation=continuation)
                     lines = stream.getvalue().splitlines()
@@ -237,7 +238,7 @@ class PhaseCFixTests(HostCase):
         token = "'" + path + "'"
         with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
             stream = Terminal()
-            view = Display(stream, 'never')
+            view = Display(stream, no_color=True)
             view.paths.add(path)
             view.line('Label ' + token, continuation='  ')
         self.assertIn(token, stream.getvalue().splitlines())
@@ -252,7 +253,7 @@ class PhaseCFixTests(HostCase):
                 with self.subTest(grid=grid, token=token), patch.dict(
                         os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
                     stream = Terminal()
-                    view = Display(stream, 'always')
+                    view = Display(stream)
                     view.paths.add(path)
                     block = view.table([], [('Routing history  ', 'valid ' + token)]) if grid else view.text('Message ' + token)
                     view.panel('Status', [block], '')
@@ -266,7 +267,7 @@ class PhaseCFixTests(HostCase):
         path = '/tmp/' + 'x' * 65
         with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
             stream = Terminal()
-            view = Display(stream, 'always')
+            view = Display(stream)
             view.paths.add(path)
             view.panel('Status', [view.text('Message ' + path + '-unrelated')], '')
         self.assertIn('╭', SGR.sub('', stream.getvalue()).splitlines()[0])
@@ -276,7 +277,7 @@ class PhaseCFixTests(HostCase):
         stream = Terminal()
         value = '/tmp/example-suffix'
         with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
-            view = Display(stream, 'never')
+            view = Display(stream, no_color=True)
             view.paths.add('/tmp/example')
             view.line('Message ' + 'word ' * 16 + value)
         self.assertTrue(any(value in line for line in stream.getvalue().splitlines()))
@@ -286,7 +287,7 @@ class PhaseCFixTests(HostCase):
         for suffix in ('.txt', ',suffix', ';option', ':8080', '.\u4e2d'):
             with self.subTest(suffix=suffix), patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
                 stream = Terminal()
-                view = Display(stream, 'never')
+                view = Display(stream, no_color=True)
                 view.paths.add('/tmp/example')
                 token = '/tmp/example' + suffix
                 view.line('Message ' + 'word ' * 16 + token + ' more text here')
@@ -296,13 +297,12 @@ class PhaseCFixTests(HostCase):
             for ending in ('', ' more text', '" more text', "' more text", '] more text', ') more text'):
                 with self.subTest(punctuation=punctuation, ending=ending), patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
                     stream = Terminal()
-                    view = Display(stream, 'never')
+                    view = Display(stream, no_color=True)
                     view.paths.add(path)
                     view.line('Message ' + 'word ' * 16 + path + punctuation + ending)
                     self.assertIn(path, stream.getvalue().splitlines())
 
     def test_open_grant_target_stays_whole_in_tty_modes(self):
-        from textwrap import wrap
         from gongyu.ui import cell_width
         target = 'Read /tmp/' + ('directory with spaces/' * 4) + 'report \u4e2d'
         self.assertGreater(cell_width(target), 80)
@@ -314,13 +314,9 @@ class PhaseCFixTests(HostCase):
                 self.assertIn(target, output.splitlines())
         out, err = io.StringIO(), io.StringIO()
         with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'), redirect_stdout(out), redirect_stderr(err):
-            code = main(['status', '--home', str(self.home), '--color=never'])
+            code = main(['status', '--home', str(self.home), '--no-color'])
         self.assertEqual((code, err.getvalue()), (0, ''))
-        expected = wrap(target, width=80, initial_indent='    Target: ', subsequent_indent=' ' * 12,
-                        drop_whitespace=False, break_long_words=False, break_on_hyphens=False)
-        lines = out.getvalue().splitlines()
-        start = lines.index(expected[0])
-        self.assertEqual(lines[start:start + len(expected)], expected)
+        self.assertIn('    Target: ' + target, out.getvalue().splitlines())
 
     def test_preview_includes_evidence_and_only_last_agent_note(self):
         identity = ('--harness', 'codex', '--model', 'example', '--effort', 'default')
@@ -414,17 +410,17 @@ class PhaseCFixTests(HostCase):
                 missing = patch('builtins.__import__', side_effect=without_rich) if mode == 'no-rich' else nullcontext()
                 with missing:
                     out = Terminal()
-                    view = Display(out, 'always')
+                    view = Display(out)
                     view.paths.add(path)
                     view.line(value)
                     self.assertEqual(SGR.sub('', out.getvalue()).splitlines(), [value])
                     wrapped = Terminal()
-                    Display(wrapped, 'always').line('Message: ' + '\u4e2d ' * 45)
+                    Display(wrapped).line('Message: ' + '\u4e2d ' * 45)
                     lines = SGR.sub('', wrapped.getvalue()).splitlines()
                     self.assertTrue(all(cell_width(line) <= 80 for line in lines), lines)
                     self.assertEqual(sum(line.count('\u4e2d') for line in lines), 45)
 
-    def test_decision_receipt_shows_resolved_attempt_only_on_tty(self):
+    def test_decision_receipt_shows_resolved_attempt_on_tty_and_pipes(self):
         attempt = 'attempt-for-decision-1234'
         self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', attempt, '--effort', 'default', '--trust-level', 'trusted')
@@ -438,9 +434,9 @@ class PhaseCFixTests(HostCase):
         self.assertEqual(report['attempt_id'], attempt)
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = main([*decision, '--home', str(self.home), '--color=never'])
+            code = main([*decision, '--home', str(self.home), '--no-color'])
         self.assertEqual((code, err.getvalue()), (0, ''))
-        self.assertNotIn('  Attempt:', out.getvalue())
+        self.assertIn('  Attempt: ' + attempt, out.getvalue().splitlines())
         grant = self.tty(['grant', 'add', '--actor', 'owner',
                           '--target', 'exact operation', '--expires-in', '1h', '--reason', 'review'], 'plain')
         self.assertNotIn('  Attempt:', grant)
@@ -451,7 +447,7 @@ class PhaseCFixTests(HostCase):
         stream = Terminal()
         role = 'role-' + 'x' * 90
         with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
-            view = Display(stream, 'always')
+            view = Display(stream)
             view.records(('Role', 'State'), [(role, view.text('trial', 'bold yellow'))], wrap_column='State')
         raw = stream.getvalue()
         self.assertIn(role, SGR.sub('', raw).splitlines())

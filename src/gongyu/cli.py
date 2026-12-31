@@ -9,7 +9,7 @@ from difflib import get_close_matches
 from pathlib import Path
 
 from . import __version__, apply, assets, doctor, harnesses, ledger, ledger_values, uninstall
-from .guidance import guidance
+from .guidance import follow, next_step, usage_hint
 from .paths import Homes, absolute, installation_lock
 from .scope import HARNESSES, Scope, UsageError, harness_list
 
@@ -45,8 +45,7 @@ def command(parsers, name, description, example, *, summary=None):
 
 def output_options(parser, *, verbose=False):
     parser.add_argument("--json", action="store_true", help="Write a UTF-8 JSON report.")
-    parser.add_argument("--color", choices=("auto", "always", "never"), default="auto",
-                        help="Select terminal styling (default: auto). NO_COLOR disables styling.")
+    parser.add_argument("--no-color", action="store_true", help="Disable terminal styling. NO_COLOR also disables styling.")
     if verbose:
         parser.add_argument("-v", "--verbose", action="store_true", help=verbose if isinstance(verbose, str) else "Show full paths and individual records.")
 
@@ -64,7 +63,7 @@ def harness_option(parser, *, required=False):
 
 def operations(commands, name, description, example):
     group = command(commands, name, description, example)
-    return group.add_subparsers(dest="subcommand", required=True)
+    return group.add_subparsers(dest="operation", required=True)
 
 
 def catalog_parser(commands, name, fields):
@@ -174,7 +173,7 @@ def binding_options(parser, *, assign=False):
 
 def daily_parser(commands):
     opened = command(commands, "status", "Show unassessed assignments and active grants and cooldowns. "
-                     "Grants with more than 7 days remaining fold by default. Use -v to list every grant.", "status -v",
+                     "On a terminal, grants with more than 7 days remaining fold unless you use -v.", "status -v",
                      summary="Show open attempts, grants, and cooldowns.")
     matrix = command(commands, "matrix", "Show the routing matrix for current routes without writing by default.",
                      "matrix --role code-review")
@@ -360,13 +359,10 @@ def run(args):
         summary = report["summary"]
         return int(not summary["converged"] if args.strict else summary["state"] == "needs-attention"), report
     if args.command == "uninstall":
-        try:
-            with nullcontext() if args.dry_run else installation_lock(homes.home):
-                plan = uninstall.build(homes)
-                if not args.dry_run:
-                    uninstall.execute(plan)
-        except (OSError, ValueError, RuntimeError) as exc:
-            plan = uninstall.Plan(issues=[str(exc)])
+        with nullcontext() if args.dry_run else installation_lock(homes.home):
+            plan = uninstall.build(homes)
+            if not args.dry_run:
+                uninstall.execute(plan)
         summary = {"mode": "dry-run" if args.dry_run else "uninstall",
                    "planned_removals": sum(a.status == "remove" for a in plan.actions)}
         return int(bool(plan.issues)), {"actions": [a.report() for a in plan.actions], "issues": plan.issues,
@@ -418,7 +414,6 @@ def exception_details(exc, command, *, json_output):
 
 
 def ledger_recovery_hint(args):
-    from .guidance import follow
     home = Path(args.home).expanduser() if args.home else Path.home()
     path = home / ".agents/local/ledger.db"
     return (f"Ledger may be damaged or unreadable: {path}. Stop writers and back up the ledger "
@@ -494,14 +489,13 @@ def legacy_usage(argv):
     root = action = None
     topic = []
     reading_topic = True
-    json_output = False
     for token in tokens:
         if token == "--":
             break
         option, equals, value = token.partition("=")
-        if option == "--json":
-            json_output = json_output or not equals
-        elif option in ("--home", "--color"):
+        if token in ("--json", "--no-color"):
+            continue
+        if option in ("--home", "--color"):
             if not equals and next(tokens, None) == "--":
                 break
         elif root is None:
@@ -526,11 +520,29 @@ def legacy_usage(argv):
         name = " ".join((root, *topic))
         if name == "ledger decide":
             target = LEGACY_DECISIONS.get(action, "grant, gongyu cooldown, or gongyu binding")
-            return root, "decide", f"Use gongyu {target}.", json_output
+            return name, f"Use gongyu {target}."
         if name in LEGACY_COMMANDS:
-            return root, " ".join(topic), f"Use gongyu {LEGACY_COMMANDS[name]}.", json_output
+            return name, f"Use gongyu {LEGACY_COMMANDS[name]}."
         topic.pop()
-    return root, "", "Run gongyu --help for the current command tree.", json_output
+    return root, "Run gongyu --help for the current command tree."
+
+
+def select_command(parser, argv):
+    """Find the requested command for usage errors, even with misplaced output flags."""
+    path = []
+    color_value = False
+    for token in argv:
+        if token in parser.commands:
+            path.append(token)
+            parser = parser.commands[token]
+        elif token == "--color":
+            color_value = True
+            continue
+        elif token not in ("--json", "--no-color") and not token.startswith("--color="):
+            if not color_value or token.startswith("-"):
+                break
+        color_value = False
+    return path, parser
 
 
 def main(argv=None):
@@ -546,38 +558,39 @@ def main(argv=None):
         from . import ui
         ui.overview(ui.Display(sys.stdout), COMMAND_GROUPS)
         return 0
-    cmd = argv[0] if argv[0] in parser.commands else None
-    selected = parser.commands.get(cmd, parser)
-    topic = []
-    if cmd is not None:
-        for token in argv[1:]:
-            if token not in selected.commands:
-                break
-            topic.append(token)
-            selected = selected.commands[token]
-    if cmd is not None and selected.commands and len(argv) == len(topic) + 1:
+    path, selected = select_command(parser, argv)
+    cmd = path[0] if path else None
+    command_path = " ".join(path) or None
+    if path == argv and selected.commands:
         selected.print_help()
         return 0
-    subcommand = " ".join(topic)
     suggestions = []
-    json_output = False
-    fallback_dry_run = False
+    json_output = "--json" in argv
     args = None
     error_hint = None
     error_notes = ()
+    error_code = None
+    retired_color = any(token.partition("=")[0] == "--color" for token in argv)
     migration = legacy_usage(argv)
+    if migration is not None:
+        command_path, error_hint = migration
     try:
+        if retired_color:
+            error_hint = "Use --no-color."
+            raise UsageError("The --color option was removed.")
         if migration is not None:
-            cmd, subcommand, error_hint, json_output = migration
-            raise UsageError(f"The 'gongyu {cmd}' command group was removed.")
+            raise UsageError(f"The 'gongyu {command_path.split()[0]}' command group was removed.")
         args = parser.parse_args(argv)
         if args.command is None:
             raise UsageError("Select a command")
-        json_output = args.json
         cmd = args.command
+        if not args.json and not sys.stdout.isatty():
+            args.verbose = True
         code, data = run(args)
+        if code == 0:
+            json_output = args.json
     except (UsageError, assets.UnknownAsset) as exc:
-        if args is None and migration is None:
+        if args is None and error_hint is None:
             suggestions = selected.suggestions
             # An empty list means a choice failed without a match. Only scan flags for other errors.
             scan_options = suggestions is None
@@ -588,10 +601,6 @@ def main(argv=None):
                     break
                 if index and argv[index - 1] in value_flags:
                     continue
-                if token == "--json":
-                    json_output = True
-                elif token == "--dry-run":
-                    fallback_dry_run = True
                 if not scan_options or suggestions:
                     continue
                 option = token.partition("=")[0]
@@ -603,12 +612,12 @@ def main(argv=None):
         if cmd is not None and cmd not in INSTALL_COMMANDS:
             message = ledger.redact(message)
         error_code = "unknown_asset" if isinstance(exc, assets.UnknownAsset) else "invalid_usage"
-        code, data = 2, {"error": message}
+        code, data = 2, {}
     except ledger.LedgerError as exc:
         code = 2 if exc.code in ("unknown_role", "unknown_capability") else 1
         error_code = exc.code
         message, error_notes = exception_details(exc, cmd, json_output=json_output)
-        data = {"error": message}
+        data = {}
         error_hint = exc.hint
         if exc.code in ("unsupported_schema", "invalid_ledger") and cmd not in INSTALL_COMMANDS and args is not None:
             error_hint = ((error_hint + " ") if error_hint else "") + ledger_recovery_hint(args)
@@ -627,31 +636,45 @@ def main(argv=None):
             if (isinstance(exc, sqlite3.DatabaseError) or getattr(exc, "filename", None) in ledger_files
                     or isinstance(exc, ValueError) and ledger_file_error(exc)):
                 error_hint = ledger_recovery_hint(args)
-        code, data = 1, {"error": message}
-    if subcommand:
-        data["subcommand"] = subcommand
-    advice = guidance(args, data, cmd)
-    if suggestions:
-        advice["hint"] = f"Did you mean {suggestions[0]!r}? " + advice["hint"]
-    if cmd == "uninstall" and json_output and "error" in data:
-        dry_run = args.dry_run if args is not None else fallback_dry_run
-        data = {**data, "actions": [], "issues": [data["error"]], "summary": {
-            "mode": "dry-run" if dry_run else "uninstall", "planned_removals": 0,
-        }}
-    if "error" in data:
-        hint = error_hint or advice["hint"]
-        del advice["hint"]
-        data["error"] = {"code": error_code, "message": data["error"], "hint": hint}
-    report = {"schema_version": 4, "command": cmd, "version": __version__, "exit_code": code, **data, **advice}
+        code, data = 1, {}
+    handled_error = error_code is not None
+    step = None if handled_error else next_step(args, data)
+    if handled_error:
+        hint = error_hint or usage_hint(command_path, unknown_asset=error_code == "unknown_asset")
+        if suggestions:
+            hint = f"Did you mean {suggestions[0]!r}? " + hint
+    elif code:
+        hint = step or usage_hint(command_path)
+        if cmd == "doctor":
+            error_code = "not_converged"
+            state = data["summary"]["state"]
+            message = f"Installation state: {state}."
+            if state == "needs-attention":
+                retry = "doctor --strict" if args.strict else "doctor"
+                hint = "Resolve the reported issues, then run " + follow(args, retry)
+        elif data["issues"]:
+            error_code = "operation_failed"
+            message = "\n".join(data["issues"])
+            hint = step or "Resolve the reported issues."
+        else:
+            error_code = "pending_changes"
+            count = data["summary"]["planned_writes"]
+            changes = "file change is" if count == 1 else "file changes are"
+            message = f"{count} {changes} pending."
+    report = {"schema_version": 5, "command": command_path, "version": __version__, "exit_code": code, **data}
+    if code:
+        report["error"] = {"code": error_code, "message": message, "hint": hint}
+    if step:
+        report["next"] = step
     if json_output:
-        output = json.dumps(report, ensure_ascii=True, indent=2) + "\n"
+        output = json.dumps(report, ensure_ascii=True, separators=(",", ":")) + "\n"
         if hasattr(sys.stdout, "buffer"):
             sys.stdout.buffer.write(output.encode("ascii"))
         else:
             sys.stdout.write(output)
     else:
         from . import ui
-        if "error" in report:
+        if handled_error:
             ui.error(report["error"]["message"], report["error"]["hint"], notes=error_notes)
         else:
             ui.render(args, report, sys.stdout)

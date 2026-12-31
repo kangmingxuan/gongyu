@@ -78,7 +78,8 @@ class HostCase(unittest.TestCase):
         self.assertEqual(rc, code, out.getvalue())
         report = json.loads(out.getvalue())
         self.assertEqual(report["exit_code"], rc)
-        self.assertEqual(report["command"], cmd)
+        command_path = f"{cmd} {args[0]}" if depth and args and args[0] in options.commands else cmd
+        self.assertEqual(report["command"], command_path)
         return report
 
     def put(self, rel, data):

@@ -44,23 +44,23 @@ def follow(args, command):
     return result
 
 
-def overlay_next(args, overlay):
+def overlay_next(args, overlay, command="apply"):
     if overlay["status"] == "unresolved-placeholders":
         step = "Replace the remaining <...> placeholders in "
     else:
         step = "Fix the reported overlay sections in "
-    return step + overlay["path"] + ", then run " + follow(args, "apply")
+    return step + overlay["path"] + ", then run " + follow(args, command)
 
 
 def doctor_next(args, report):
     state, overlay, ledger = report["summary"]["state"], report["overlay"], report["ledger"]
-    if state == "needs-attention":
-        step = "Resolve the reported issues, then run " + follow(args, "doctor")
-    elif state == "needs-onboarding" and overlay["status"] not in ("ok", "missing"):
+    if state in ("converged", "needs-attention"):
+        return
+    if state == "needs-onboarding" and overlay["status"] not in ("ok", "missing"):
         step = overlay_next(args, overlay)
     elif state == "needs-onboarding" and report.get("lead_problems") and overlay["status"] == "ok":
         step = ""
-    elif state != "converged" or not ledger["exists"] and not ledger.get("error"):
+    else:
         drift = [Path(a["path"]) for a in report["actions"] if a["group"] == "core" and a["status"] == "update"]
         preview = follow(args, "apply --dry-run" + (" --update-core" if drift else ""))
         if drift:
@@ -69,14 +69,6 @@ def doctor_next(args, report):
                         for path in drift]
             preview = "Review the differences first with " + ", ".join(commands) + ". Preview with " + preview
         step = preview
-    elif ledger.get("error"):
-        step = ""
-    elif not ledger["matrix_bytes"]:
-        step = follow(args, "matrix --refresh")
-    elif report["selection"]["runtime"] == "herdr" and not report["runtime_session"]["in_herdr_session"]:
-        step = "Open a Herdr GUI terminal and verify permissions before launch."
-    else:
-        step = "Verify permissions and follow the role-load check in gongyu show docs/usage.md."
     if ledger.get("error"):
         step = ("Inspect the invalid ledger before recording new work. " + step).rstrip()
     elif report.get("lead_problems") and (args.strict or state != "fresh"):
@@ -100,77 +92,51 @@ def doctor_next(args, report):
 def changes_next(args, report):
     command = args.command
     mode = report["summary"]["mode"]
+    preview = mode in ("check", "dry-run")
     if report["issues"]:
-        return "Resolve the reported issues, then run " + follow(args, f"{command} --dry-run")
-    if command == "apply" and mode in ("check", "dry-run"):
+        if not preview:
+            return "Resolve the reported issues, then run " + follow(args, f"{command} --dry-run")
+        return
+    if command == "uninstall":
+        if preview and report["summary"]["planned_removals"]:
+            return follow(args, "uninstall")
+        return
+    if preview:
+        if not report["summary"]["planned_writes"]:
+            return
         selection = report["selection"]
         if "auto" in selection["origin"].values():
             args = copy(args)
             args.harnesses = selection["harnesses"] or None
             args.runtime = selection["runtime"]
-    if command == "uninstall":
-        if mode == "dry-run":
-            return follow(args, "uninstall") if report["summary"]["planned_removals"] else "No removal is needed."
-        return follow(args, "doctor")
     if report["overlay"]["status"] in ("unresolved-placeholders", "invalid-sections"):
-        return overlay_next(args, report["overlay"])
-    if mode in ("check", "dry-run") and report["summary"]["planned_writes"]:
-        return follow(args, "apply" if mode == "dry-run" else "apply --dry-run")
+        return overlay_next(args, report["overlay"], "apply" if preview else "apply --dry-run")
+    if preview:
+        return follow(args, "apply")
     return follow(args, "doctor --strict")
 
 
-def ledger_next(args, report):
-    command = args.command
-    operation = getattr(args, "subcommand", None)
-    if command == "agent" and operation == "show":
-        return ("For live launch checks and acceptance verification, run "
-                + follow(args, "doctor --probe-versions") + " with the installation's home flags.")
-    if command == "acceptance":
-        return follow(args, "acceptance list --harness " + args.harness if operation == "add" else "status")
-    if command == "role":
-        return follow(args, "role list" if operation == "add" else "matrix")
-    if command == "note":
-        return follow(args, "matrix" if operation == "list" else "note list --harness " + args.harness)
-    if command in ("harness", "lead", "worker", "capability"):
-        return follow(args, command + " list")
-    if command == "matrix":
-        target = "status" if report["rows"] else "matrix" if args.role else "assign --help"
-    elif command in ("status", "log"):
-        if report.get("missing"):
-            return "No ledger exists yet. Run " + follow(args, "assign --help")
-        if command == "log":
-            target = "status"
-        elif report["assignments"]:
-            target = "assess --help"
-        else:
-            target = "matrix" if report["decisions"] else "assign --help"
-    elif command == "assign":
-        attempt = report["assignment"]["attempt_id"]
-        selector = quote("--attempt-id=" + attempt) if attempt.startswith("-") else "--attempt-id " + quote(attempt)
-        target = (f"assess {selector} --outcome <{'|'.join(OUTCOMES)}> "
-                  "--scope-clean <true|false>")
-    elif command in ("grant", "cooldown"):
-        target = "status" if operation == "list" else command + " list"
-    else:
-        target = "matrix"
-    return follow(args, target)
+def assess_next(args, attempt):
+    selector = quote("--attempt-id=" + attempt) if attempt.startswith("-") else "--attempt-id " + quote(attempt)
+    return follow(args, f"assess {selector} --outcome <{'|'.join(OUTCOMES)}> --scope-clean <true|false>")
 
 
-def guidance(args, report, command):
-    """Return the guidance fields shown by both renderers."""
-    if "error" in report:
-        if command == "show" and report["error"].startswith("Unknown asset ID:"):
-            return {"hint": "Run 'gongyu show' to list assets."}
-        if command == "lead" and "subcommand" not in report:
-            return {"hint": "Use 'gongyu lead list', 'gongyu lead set', or 'gongyu lead remove'."}
-        topic = ["gongyu"] + ([command] if command else [])
-        if "subcommand" in report:
-            topic.append(report["subcommand"])
-        return {"hint": "Run '" + " ".join(topic) + " --help'."}
-    if command == "doctor":
-        return {"next": doctor_next(args, report)}
-    if command in ("apply", "uninstall"):
-        return {"next": changes_next(args, report)}
-    if command == "show":
-        return {"next": "gongyu show docs/setup.md"} if "assets" in report else {}
-    return {"next": ledger_next(args, report)}
+def next_step(args, report):
+    """Return a concrete follow-up for both output formats, when one exists."""
+    if args.command == "doctor":
+        return doctor_next(args, report)
+    if args.command in ("apply", "uninstall"):
+        return changes_next(args, report)
+    if args.command == "status" and report["assignments"]:
+        return assess_next(args, report["assignments"][0]["attempt_id"])
+    if args.command == "assign" and args.assessment_pending:
+        return assess_next(args, report["assignment"]["attempt_id"])
+
+
+def usage_hint(command, *, unknown_asset=False):
+    if unknown_asset:
+        return "Run 'gongyu show' to list assets."
+    if command == "lead":
+        return "Use 'gongyu lead list', 'gongyu lead set', or 'gongyu lead remove'."
+    topic = "gongyu " + command if command else "gongyu"
+    return f"Run '{topic} --help'."

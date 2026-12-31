@@ -592,29 +592,30 @@ class UninstallTests(HostCase):
         before = snapshot(self.home)
         with paths.installation_lock(self.home):
             locked = self.call("uninstall", code=1)
-            self.assertTrue(locked["issues"])
+            self.assertEqual(locked.keys(), {"schema_version", "command", "version", "exit_code", "error"})
+            self.assertTrue(locked["error"]["message"])
             self.assertGreater(self.call("uninstall", "--dry-run")["summary"]["planned_removals"], 0)
         for flags, code in ((("--home", self.root / "missing"), 1), (("--copilot-home", "relative"), 2),
                             (("--copilot-home", "~/home"), 2), (("--codex-home", ""), 2), (("--unknown",), 2)):
             with self.subTest(flags=flags):
                 report = self.call("uninstall", "--dry-run", *flags, code=code)
-                self.assertEqual((report["schema_version"], report["version"]), (4, __version__))
-                self.assertEqual(report["summary"], {"mode": "dry-run", "planned_removals": 0})
-                self.assertEqual(report["actions"], [])
-                self.assertTrue(report["issues"])
+                self.assertEqual((report["schema_version"], report["version"]), (5, __version__))
+                self.assertTrue(report["error"]["message"])
                 if code == 2:
-                    self.assertEqual(report["error"]["message"], report["issues"][0])
+                    self.assertEqual(report.keys(), {"schema_version", "command", "version", "exit_code", "error"})
+                else:
+                    self.assertEqual(report["summary"], {"mode": "dry-run", "planned_removals": 0})
+                    self.assertEqual(report["actions"], [])
+                    self.assertTrue(report["issues"])
         self.assertEqual(snapshot(self.home), before)
 
-    def test_usage_error_mode_counts_dry_run_only_in_option_position(self):
-        for flags, mode in ((("--json", "--", "--dry-run"), "uninstall"),
-                            (("--json", "--codex-home", "--dry-run"), "uninstall"),
-                            (("--copilot-home=--dry-run",), "uninstall"),
-                            (("--json", "--dry-run", "--unknown"), "dry-run"),
-                            (("--dry-run", "--copilot-home", "relative"), "dry-run")):
+    def test_usage_errors_omit_plan_fields_in_all_modes(self):
+        for flags in (("--json", "--", "--dry-run"), ("--json", "--codex-home", "--dry-run"),
+                      ("--copilot-home=--dry-run",), ("--json", "--dry-run", "--unknown"),
+                      ("--dry-run", "--copilot-home", "relative")):
             with self.subTest(flags=flags):
                 result = self.call("uninstall", *flags, code=2)
-                self.assertEqual(result["summary"], {"mode": mode, "planned_removals": 0})
+                self.assertEqual(result.keys(), {"schema_version", "command", "version", "exit_code", "error"})
 
     def test_invalid_ambient_herdr_paths_do_not_block_uninstall(self):
         self.call("apply")

@@ -42,7 +42,7 @@ Remove `--manuals` from saved commands. Run `gongyu doctor --json` and review an
 
 The next successful `gongyu apply` migrates `~/.agents/gongyu.json` from schema 1. It keeps the saved harnesses and runtime unless you override them. It writes schema 2 when there are no recorded Herdr launch assets. **Older Gongyu releases cannot read schema 2.** The installation receipt has a version separate from the [CLI JSON report contract](json.md).
 
-For Herdr launch assets, receipt schema 3 holds template digests and a launcher key list. The first recorded launcher digest upgrades the receipt to schema 4. Gongyu reads receipt schemas 1 through 4. The CLI JSON report uses schema 4.
+For Herdr launch assets, receipt schema 3 holds template digests and a launcher key list. The first recorded launcher digest upgrades the receipt to schema 4. Gongyu reads receipt schemas 1 through 4. The CLI JSON report uses schema 5.
 
 ## Upgrade to v0.21
 

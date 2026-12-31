@@ -886,7 +886,7 @@ assert 'rich' not in sys.modules
             self.assertIn(version, text)
             self.assertIn(f"default/worker: {state}, default/lead: fail", text)
         with patch.object(harnesses, "probe_version", side_effect=harnesses.VersionProbeError("probe failed")):
-            self.assertIn("default/worker: unverified", self.output(*doctor))
+            self.assertIn("default/worker: unverified", " ".join(self.output(*doctor).split()))
 
     def test_config_show_reports_worker_launch_guards(self):
         output = " ".join(self.output("harness", "list", "--home", self.home, "--no-color", "-v").split())

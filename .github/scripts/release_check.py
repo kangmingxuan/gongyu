@@ -1,8 +1,14 @@
-"""Release checks that must hold before and after each irreversible publish step."""
+"""Release checks that must hold before and after each publish step.
+
+Invariant: PyPI and the GitHub Release serve exactly the files that passed the smoke test.
+PyPI never accepts new bytes for a published filename, so both targets are compared
+before the first upload, each upload sends only missing files, and both are read back.
+"""
 
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -11,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 PROJECT = "gongyu"
-PYPI_JSON = "https://pypi.org/pypi/{project}/{version}/json"
+SUMS = "SHA256SUMS.txt"
 
 
 class ReleaseError(Exception):
@@ -21,38 +27,60 @@ class ReleaseError(Exception):
 def dist_files(dist, version):
     """Return {filename: sha256} for the wheel and sdist, checked against SHA256SUMS.txt."""
     names = (f"{PROJECT}-{version}-py3-none-any.whl", f"{PROJECT}-{version}.tar.gz")
-    digests = {}
-    for name in names:
-        with (dist / name).open("rb") as stream:
-            digests[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    digests = {name: digest(dist / name) for name in names}
     expected = "".join(f"{digests[name]}  {name}\n" for name in names)
-    if (dist / "SHA256SUMS.txt").read_text(encoding="ascii") != expected:
-        raise ReleaseError("Release checksums do not match SHA256SUMS.txt.")
+    if (dist / SUMS).read_text(encoding="ascii") != expected:
+        raise ReleaseError(f"Release checksums do not match {SUMS}.")
     return digests
 
 
-def remote_files(payload):
+def release_files(dist, version):
+    """Return the GitHub Release files: the distributions plus SHA256SUMS.txt."""
+    return {**dist_files(dist, version), SUMS: digest(dist / SUMS)}
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def missing_uploads(local, remote, target):
+    """Return the local files a target still needs. Stop on any file it holds with other bytes."""
+    unexpected = sorted(set(remote) - set(local))
+    if unexpected:
+        raise ReleaseError(f"{target} holds unexpected files for this version: {', '.join(unexpected)}.")
+    changed = sorted(name for name in remote if remote[name] != local[name])
+    if changed:
+        raise ReleaseError(f"{target} holds different bytes for {', '.join(changed)}. "
+                           "Stop and compare the builds before any retry.")
+    return sorted(set(local) - set(remote))
+
+
+def pypi_files(payload):
     """Return {filename: sha256} from a PyPI version JSON payload, or {} when the version is absent."""
     if payload is None:
         return {}
     return {entry["filename"]: entry["digests"]["sha256"] for entry in payload["urls"]}
 
 
-def missing_uploads(local, remote):
-    """Return the local files PyPI still needs. Stop on any file PyPI holds with other bytes."""
-    unexpected = sorted(set(remote) - set(local))
-    if unexpected:
-        raise ReleaseError(f"PyPI holds unexpected files for this version: {', '.join(unexpected)}.")
-    changed = sorted(name for name in remote if remote[name] != local[name])
-    if changed:
-        raise ReleaseError(f"PyPI holds different bytes for {', '.join(changed)}. "
-                           "Stop and compare the builds before any retry.")
-    return sorted(set(local) - set(remote))
+def github_files(release):
+    """Return {filename: sha256} for a GitHub release, or {} when none exists. Stop on a draft."""
+    if release is None:
+        return {}
+    if release.get("draft"):
+        raise ReleaseError("A draft GitHub Release exists for this tag. Ask the owner to review it before any retry.")
+    files = {}
+    for asset in release["assets"]:
+        value = asset.get("digest") or ""
+        if not value.startswith("sha256:"):
+            raise ReleaseError(f"GitHub reports no SHA-256 digest for {asset['name']}.")
+        files[asset["name"]] = value.removeprefix("sha256:")
+    return files
 
 
-def fetch(version):
-    url = PYPI_JSON.format(project=PROJECT, version=version)
-    request = urllib.request.Request(url, headers={"Accept": "application/json", "Cache-Control": "no-cache"})
+def get_json(url, headers=None):
+    request = urllib.request.Request(url, headers={"Accept": "application/json", "Cache-Control": "no-cache",
+                                                   **(headers or {})})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
@@ -60,6 +88,27 @@ def fetch(version):
         if exc.code == 404:
             return None
         raise
+
+
+def fetch_pypi(version):
+    return get_json(f"https://pypi.org/pypi/{PROJECT}/{version}/json")
+
+
+def fetch_github(repository, tag):
+    """Return the release for a tag, including a draft that the token can see, or None."""
+    headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GH_TOKEN']}"}
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    page = 1
+    while True:
+        releases = get_json(f"{api}/repos/{repository}/releases?per_page=100&page={page}", headers) or []
+        matches = [release for release in releases if release["tag_name"] == tag]
+        if matches:
+            if len(matches) > 1:
+                raise ReleaseError(f"More than one GitHub Release uses tag {tag}.")
+            return matches[0]
+        if len(releases) < 100:
+            return None
+        page += 1
 
 
 def tag_commit(repository_url, tag):
@@ -71,31 +120,39 @@ def tag_commit(repository_url, tag):
 
 
 def check_tag(repository_url, tag, sha):
-    actual = tag_commit(repository_url, tag)
-    if actual != sha:
+    if tag_commit(repository_url, tag) != sha:
         raise ReleaseError(f"Tag {tag} no longer points to {sha}.")
 
 
-def plan(dist, version, stage, *, get=fetch):
-    """Stage the files PyPI still needs and return their names."""
-    local = dist_files(dist, version)
-    needed = missing_uploads(local, remote_files(get(version)))
-    stage.mkdir(parents=True, exist_ok=True)
-    for name in needed:
-        (stage / name).write_bytes((dist / name).read_bytes())
+def stage(dist, names, target_dir):
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (target_dir / name).write_bytes((dist / name).read_bytes())
+
+
+def plan_pypi(dist, version, stage_dir, release, *, get=fetch_pypi):
+    """Stage what PyPI still needs. First confirm the GitHub Release holds no conflicting files."""
+    missing_uploads(release_files(dist, version), github_files(release), "The GitHub Release")
+    needed = missing_uploads(dist_files(dist, version), pypi_files(get(version)), "PyPI")
+    stage(dist, needed, stage_dir)
     return needed
 
 
-def verify(dist, version, *, get=fetch, attempts=30, delay=10, sleep=time.sleep):
-    """Wait until PyPI serves exactly the local files with the same SHA-256 digests."""
-    local = dist_files(dist, version)
+def plan_github(dist, version, stage_dir, release):
+    """Stage what the GitHub Release still needs and say whether the release must be created."""
+    needed = missing_uploads(release_files(dist, version), github_files(release), "The GitHub Release")
+    stage(dist, needed, stage_dir)
+    return needed, release is None
+
+
+def wait_until_served(local, read, target, *, attempts=30, delay=10, sleep=time.sleep):
+    """Wait until a target lists exactly the local files with matching published SHA-256 digests."""
     for attempt in range(attempts):
-        remote = remote_files(get(version))
-        if not missing_uploads(local, remote):
+        if not missing_uploads(local, read(), target):
             return
         if attempt + 1 < attempts:
             sleep(delay)
-    raise ReleaseError("PyPI does not serve every release file yet. Check the project page before any retry.")
+    raise ReleaseError(f"{target} does not list every release file yet. Check it before any retry.")
 
 
 def main(argv=None):
@@ -105,26 +162,40 @@ def main(argv=None):
     tag.add_argument("--repository-url", required=True)
     tag.add_argument("--tag", required=True)
     tag.add_argument("--sha", required=True)
-    for name in ("pypi-plan", "pypi-verify"):
+    for name in ("pypi-plan", "pypi-verify", "github-plan", "github-verify"):
         command = sub.add_parser(name)
         command.add_argument("--dist", type=Path, required=True)
-        command.add_argument("--version", required=True)
-        if name == "pypi-plan":
+        command.add_argument("--tag", required=True)
+        if name != "pypi-verify":
+            command.add_argument("--repository", required=True, help="OWNER/REPO")
+        if name.endswith("-plan"):
             command.add_argument("--stage", type=Path, required=True)
-            command.add_argument("--output", type=Path, required=True, help="Append upload=true|false here.")
+            command.add_argument("--output", type=Path, required=True, help="Append step outputs here.")
     args = parser.parse_args(argv)
     try:
         if args.command == "tag":
             check_tag(args.repository_url, args.tag, args.sha)
             print(f"Verified tag {args.tag} points to {args.sha}")
-        elif args.command == "pypi-plan":
-            needed = plan(args.dist, args.version, args.stage)
-            with args.output.open("a", encoding="utf-8") as stream:
-                stream.write(f"upload={'true' if needed else 'false'}\n")
-            print("PyPI needs: " + (", ".join(needed) if needed else "nothing; identical files already exist"))
+            return 0
+        version = args.tag.removeprefix("v")
+        if args.command == "pypi-plan":
+            needed = plan_pypi(args.dist, version, args.stage, fetch_github(args.repository, args.tag))
+            outputs = {"upload": bool(needed)}
+        elif args.command == "github-plan":
+            needed, create = plan_github(args.dist, version, args.stage, fetch_github(args.repository, args.tag))
+            outputs = {"create": create, "upload": bool(needed) and not create}
+        elif args.command == "pypi-verify":
+            wait_until_served(dist_files(args.dist, version), lambda: pypi_files(fetch_pypi(version)), "PyPI")
+            print(f"Verified PyPI lists the release files for {version}")
+            return 0
         else:
-            verify(args.dist, args.version)
-            print(f"Verified PyPI serves the release files for {args.version}")
+            wait_until_served(release_files(args.dist, version),
+                              lambda: github_files(fetch_github(args.repository, args.tag)), "The GitHub Release")
+            print(f"Verified the public GitHub Release lists the release files for {args.tag}")
+            return 0
+        with args.output.open("a", encoding="utf-8") as stream:
+            stream.writelines(f"{key}={'true' if value else 'false'}\n" for key, value in outputs.items())
+        print(f"{args.command}: needs " + (", ".join(needed) if needed else "nothing; identical files already exist"))
     except ReleaseError as exc:
         print(exc, file=sys.stderr)
         return 1

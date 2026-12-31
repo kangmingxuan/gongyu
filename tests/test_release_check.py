@@ -28,67 +28,109 @@ def job(name):
     return match.group(1)
 
 
+def step(body, name):
+    match = re.search(rf"^      - name: {re.escape(name)}\n(.*?)(?=^      - |\Z)", body, re.M | re.S)
+    if match is None:
+        raise AssertionError(f"Missing step {name}")
+    return match.group(1)
+
+
 class ReleaseCheckTests(unittest.TestCase):
     def setUp(self):
         self.rc = load()
         self.dist = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.version = "1.2.3"
+        self.wheel, self.sdist = f"gongyu-{self.version}-py3-none-any.whl", f"gongyu-{self.version}.tar.gz"
         self.local = {}
-        for name, data in ((f"gongyu-{self.version}-py3-none-any.whl", b"wheel"),
-                           (f"gongyu-{self.version}.tar.gz", b"sdist")):
+        for name, data in ((self.wheel, b"wheel"), (self.sdist, b"sdist")):
             (self.dist / name).write_bytes(data)
             self.local[name] = hashlib.sha256(data).hexdigest()
-        (self.dist / "SHA256SUMS.txt").write_text("".join(f"{d}  {n}\n" for n, d in self.local.items()),
-                                                 encoding="ascii")
+        sums = "".join(f"{d}  {n}\n" for n, d in self.local.items())
+        (self.dist / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
+        self.release_local = {**self.local, "SHA256SUMS.txt": hashlib.sha256(sums.encode()).hexdigest()}
 
-    def payload(self, files):
+    def pypi(self, files):
         return {"urls": [{"filename": n, "digests": {"sha256": d}} for n, d in files.items()]}
 
-    def test_absent_version_uploads_both_files(self):
-        stage = self.dist / "stage"
-        self.assertEqual(self.rc.plan(self.dist, self.version, stage, get=lambda v: None), sorted(self.local))
-        self.assertEqual(sorted(p.name for p in stage.iterdir()), sorted(self.local))
+    def release(self, files, draft=False):
+        return {"draft": draft, "assets": [{"name": n, "digest": "sha256:" + d} for n, d in files.items()]}
 
-    def test_identical_files_skip_and_partial_upload_resumes(self):
-        stage = self.dist / "stage"
-        self.assertEqual(self.rc.plan(self.dist, self.version, stage, get=lambda v: self.payload(self.local)), [])
-        self.assertEqual(list(stage.iterdir()), [])
-        wheel, sdist = sorted(self.local, key=lambda n: not n.endswith(".whl"))
-        resumed = self.rc.plan(self.dist, self.version, self.dist / "resume",
-                               get=lambda v: self.payload({wheel: self.local[wheel]}))
-        self.assertEqual(resumed, [sdist])
+    def staged(self, stage):
+        return {p.name: p.read_bytes() for p in stage.iterdir()} if stage.exists() else {}
 
-    def test_different_or_unexpected_remote_files_stop(self):
-        name = next(iter(self.local))
-        for remote in ({name: "0" * 64}, {**self.local, "gongyu-1.2.3-cp312-none-any.whl": "1" * 64}):
-            with self.subTest(remote=remote), self.assertRaises(self.rc.ReleaseError):
-                self.rc.plan(self.dist, self.version, self.dist / "stage", get=lambda v, r=remote: self.payload(r))
+    def test_pypi_plan_stages_exact_bytes_for_missing_files_only(self):
+        stage = self.dist / "full"
+        self.assertEqual(self.rc.plan_pypi(self.dist, self.version, stage, None, get=lambda v: None),
+                         sorted(self.local))
+        self.assertEqual(self.staged(stage), {self.wheel: b"wheel", self.sdist: b"sdist"})
+        partial = self.dist / "partial"
+        needed = self.rc.plan_pypi(self.dist, self.version, partial, None,
+                                   get=lambda v: self.pypi({self.wheel: self.local[self.wheel]}))
+        self.assertEqual((needed, self.staged(partial)), ([self.sdist], {self.sdist: b"sdist"}))
+        same = self.dist / "same"
+        self.assertEqual(self.rc.plan_pypi(self.dist, self.version, same, None,
+                                           get=lambda v: self.pypi(self.local)), [])
+        self.assertEqual(self.staged(same), {})
 
-    def test_checksum_mismatch_stops_before_contacting_pypi(self):
-        (self.dist / next(iter(self.local))).write_bytes(b"tampered")
+    def test_pypi_plan_stops_on_conflicts_at_either_target_before_staging(self):
+        cases = (
+            ("PyPI", None, {self.wheel: "0" * 64}),
+            ("PyPI", None, {**self.local, "gongyu-1.2.3-cp312-none-any.whl": "1" * 64}),
+            ("GitHub", self.release({self.wheel: "0" * 64}), {}),
+            ("GitHub", self.release({**self.release_local, "notes.txt": "2" * 64}), {}),
+            ("draft", self.release({}, draft=True), {}),
+            ("digest", {"draft": False, "assets": [{"name": self.wheel, "digest": None}]}, {}),
+        )
+        for label, release, remote in cases:
+            stage = self.dist / f"stage-{label}"
+            with self.subTest(label=label), self.assertRaises(self.rc.ReleaseError):
+                self.rc.plan_pypi(self.dist, self.version, stage, release, get=lambda v, r=remote: self.pypi(r))
+            self.assertEqual(self.staged(stage), {})
+
+    def test_github_plan_creates_resumes_or_skips_without_replacing(self):
+        stage = self.dist / "create"
+        self.assertEqual(self.rc.plan_github(self.dist, self.version, stage, None),
+                         (sorted(self.release_local), True))
+        self.assertEqual(sorted(self.staged(stage)), sorted(self.release_local))
+        resume = self.dist / "resume"
+        existing = {self.wheel: self.local[self.wheel]}
+        needed, create = self.rc.plan_github(self.dist, self.version, resume, self.release(existing))
+        self.assertEqual((sorted(needed), create), (sorted(set(self.release_local) - {self.wheel}), False))
+        self.assertNotIn(self.wheel, self.staged(resume))
+        self.assertEqual(self.rc.plan_github(self.dist, self.version, self.dist / "same",
+                                             self.release(self.release_local)), ([], False))
+
+    def test_checksum_mismatch_stops_before_contacting_a_target(self):
+        (self.dist / self.wheel).write_bytes(b"tampered")
         calls = []
         with self.assertRaisesRegex(self.rc.ReleaseError, "checksums"):
-            self.rc.plan(self.dist, self.version, self.dist / "stage", get=calls.append)
+            self.rc.plan_pypi(self.dist, self.version, self.dist / "stage", None, get=calls.append)
         self.assertEqual(calls, [])
 
-    def test_verify_waits_for_readback_and_then_fails(self):
-        responses = iter([None, self.payload(self.local)])
+    def test_readback_requires_exact_files_and_digests(self):
         sleeps = []
-        self.rc.verify(self.dist, self.version, get=lambda v: next(responses), sleep=sleeps.append, delay=7)
-        self.assertEqual(sleeps, [7])
-        with self.assertRaisesRegex(self.rc.ReleaseError, "does not serve"):
-            self.rc.verify(self.dist, self.version, get=lambda v: None, attempts=3, sleep=sleeps.append)
+        responses = iter([{}, {self.wheel: self.local[self.wheel]}, dict(self.local)])
+        self.rc.wait_until_served(self.local, lambda: next(responses), "PyPI", sleep=sleeps.append, delay=7)
+        self.assertEqual(sleeps, [7, 7])
+        with self.assertRaisesRegex(self.rc.ReleaseError, "does not list"):
+            self.rc.wait_until_served(self.local, lambda: {self.wheel: self.local[self.wheel]}, "PyPI",
+                                      attempts=2, sleep=sleeps.append)
+        for wrong in ({**self.local, self.sdist: "9" * 64}, {**self.local, "extra.whl": "8" * 64}):
+            with self.subTest(wrong=wrong), self.assertRaises(self.rc.ReleaseError):
+                self.rc.wait_until_served(self.local, lambda w=wrong: w, "PyPI", sleep=sleeps.append)
+        with self.assertRaisesRegex(self.rc.ReleaseError, "draft"):
+            self.rc.wait_until_served(self.release_local, lambda: self.rc.github_files(self.release({}, True)),
+                                      "The GitHub Release", sleep=sleeps.append)
 
-    def test_tag_check_accepts_peeled_annotated_tags_only_at_the_release_commit(self):
+    def test_tag_check_uses_the_peeled_commit_of_an_annotated_tag(self):
         sha = "a" * 40
-        lines = {"refs/tags/v1.2.3": "b" * 40, "refs/tags/v1.2.3^{}": sha}
-        output = "".join(f"{s}\t{r}\n" for r, s in lines.items())
+        output = f"{'b' * 40}\trefs/tags/v1.2.3\n{sha}\trefs/tags/v1.2.3^{{}}\n"
         original = self.rc.subprocess.run
         self.rc.subprocess.run = lambda *a, **k: type("R", (), {"stdout": output})()
         try:
             self.rc.check_tag("url", "v1.2.3", sha)
             with self.assertRaises(self.rc.ReleaseError):
-                self.rc.check_tag("url", "v1.2.3", "c" * 40)
+                self.rc.check_tag("url", "v1.2.3", "b" * 40)
         finally:
             self.rc.subprocess.run = original
 
@@ -97,23 +139,54 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def setUp(self):
         if not WORKFLOW.is_file():
             self.skipTest("Source distributions do not include the release workflow.")
+        self.text = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_pypi_publishes_the_smoke_tested_build_before_github(self):
+    def test_every_consumer_uses_the_one_smoke_tested_artifact(self):
+        artifact = "artifact-ids: ${{ needs.build.outputs.artifact-id || '0' }}"
+        self.assertEqual(self.text.count("actions/download-artifact@"), 3)
+        self.assertEqual(self.text.count(artifact), 3)
+        for name in ("smoke", "pypi", "publish"):
+            self.assertIn(artifact, job(name))
+        self.assertIn("SOURCE_DATE_EPOCH", job("build"))
+
+    def test_pypi_runs_after_smoke_and_before_github_with_per_tag_locks(self):
         pypi, publish = job("pypi"), job("publish")
         self.assertRegex(pypi, r"needs: \[prepare, build, smoke\]")
         self.assertRegex(publish, r"needs: \[prepare, build, smoke, pypi\]")
+        self.assertIn("group: release-pypi-${{ needs.prepare.outputs.tag }}", pypi)
+        self.assertIn("group: release-publish-${{ needs.prepare.outputs.tag }}", publish)
         for body in (pypi, publish):
-            self.assertIn("artifact-ids: ${{ needs.build.outputs.artifact-id || '0' }}", body)
-            self.assertIn("release_check.py\" tag" if body is publish else "release_check.py tag", body)
-        self.assertIn("pypi-plan", pypi)
-        self.assertIn("pypi-verify", pypi)
-        self.assertIn("SOURCE_DATE_EPOCH", job("build"))
+            self.assertIn("cancel-in-progress: false", body)
+
+    def test_upload_steps_send_only_what_the_plan_staged(self):
+        pypi = job("pypi")
+        plan = step(pypi, "Verify tag and stage files PyPI still needs")
+        self.assertIn("release_check.py tag", plan)
+        self.assertIn('pypi-plan --dist "$RUNNER_TEMP/release-dist"', plan)
+        self.assertIn('--stage "$RUNNER_TEMP/pypi-dist" --output "$GITHUB_OUTPUT"', plan)
+        self.assertIn("id: plan", plan)
+        upload = step(pypi, "Publish to PyPI")
+        self.assertIn("if: steps.plan.outputs.upload == 'true'", upload)
+        self.assertIn("packages-dir: ${{ runner.temp }}/pypi-dist", upload)
+        self.assertIn("pypi-verify", step(pypi, "Read back PyPI file digests"))
+
+        publish = job("publish")
+        plan = step(publish, "Verify tag and stage files the GitHub Release still needs")
+        self.assertIn("release_check.py tag", plan)
+        self.assertIn('--stage "$RUNNER_TEMP/github-dist" --output "$GITHUB_OUTPUT"', plan)
+        create = step(publish, "Create GitHub Release")
+        self.assertIn("if: steps.plan.outputs.create == 'true'", create)
+        self.assertIn('"$RUNNER_TEMP"/github-dist/* --verify-tag', create)
+        upload = step(publish, "Upload missing GitHub Release files")
+        self.assertIn("if: steps.plan.outputs.upload == 'true'", upload)
+        self.assertIn('gh release upload "$TAG" "$RUNNER_TEMP"/github-dist/*', upload)
+        self.assertIn("github-verify", step(publish, "Read back GitHub Release file digests"))
+        self.assertNotIn("--clobber", self.text)
 
     def test_only_the_pypi_job_can_mint_an_upload_token(self):
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(text.count("id-token: write"), 1)
-        self.assertIn("id-token: write", job("pypi"))
-        uses = re.findall(r"uses: (pypa/gh-action-pypi-publish@\S+)", text)
+        self.assertEqual(len(re.findall(r"id-token\s*:\s*write", self.text)), 1)
+        self.assertRegex(job("pypi"), r"id-token: write")
+        uses = re.findall(r"uses:\s*(pypa/gh-action-pypi-publish@\S+)", self.text)
         self.assertEqual(len(uses), 1)
         self.assertRegex(uses[0], r"@[0-9a-f]{40}$")
 

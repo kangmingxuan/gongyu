@@ -113,7 +113,8 @@ jobs:
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          # A retry must rebuild identical bytes, because PyPI never accepts new bytes for a version.
+          # Reproducible with the same build backend version. Prefer rerunning failed jobs,
+          # which reuse this run's artifact, over a fresh run.
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           DIST="$RUNNER_TEMP/release-dist"
           PACKAGE="gongyu-${TAG#v}"
@@ -239,6 +240,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      SHA: ${{ needs.prepare.outputs.sha }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -255,17 +260,15 @@ jobs:
           path: ${{ runner.temp }}/release-dist
           merge-multiple: true
 
+      # Compare both targets before the first irreversible upload.
       - name: Verify tag and stage files PyPI still needs
         id: plan
         shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           python3 -B .github/scripts/release_check.py tag \
             --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" --tag "$TAG" --sha "$SHA"
-          python3 -B .github/scripts/release_check.py pypi-plan --dist "$RUNNER_TEMP/release-dist" \
-            --version "${TAG#v}" --stage "$RUNNER_TEMP/pypi-dist" --output "$GITHUB_OUTPUT"
+          python3 -B .github/scripts/release_check.py pypi-plan --dist "$RUNNER_TEMP/release-dist" --tag "$TAG" \
+            --repository "$GITHUB_REPOSITORY" --stage "$RUNNER_TEMP/pypi-dist" --output "$GITHUB_OUTPUT"
 
       - name: Publish to PyPI
         if: steps.plan.outputs.upload == 'true'
@@ -273,28 +276,34 @@ jobs:
         with:
           packages-dir: ${{ runner.temp }}/pypi-dist
 
-      - name: Read back PyPI files
+      - name: Read back PyPI file digests
         shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          python3 -B .github/scripts/release_check.py pypi-verify --dist "$RUNNER_TEMP/release-dist" --version "${TAG#v}"
+        run: python3 -B .github/scripts/release_check.py pypi-verify --dist "$RUNNER_TEMP/release-dist" --tag "$TAG"
 
   publish:
     needs: [prepare, build, smoke, pypi]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     # A tag push and a manual run for one tag must not interleave their uploads.
     concurrency:
       group: release-publish-${{ needs.prepare.outputs.tag }}
       cancel-in-progress: false
     permissions:
       contents: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      SHA: ${{ needs.prepare.outputs.sha }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - uses: actions/download-artifact@v4
         with:
@@ -302,25 +311,30 @@ jobs:
           path: ${{ runner.temp }}/release-dist
           merge-multiple: true
 
-      - name: Verify and publish GitHub Release
+      - name: Verify tag and stage files the GitHub Release still needs
+        id: plan
         shell: bash
-        working-directory: ${{ runner.temp }}/release-dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          SHA: ${{ needs.prepare.outputs.sha }}
         run: |
-          PACKAGE="gongyu-${TAG#v}"
-          WHEEL="$PACKAGE-py3-none-any.whl"
-          SDIST="$PACKAGE.tar.gz"
-          sha256sum "$WHEEL" "$SDIST" | cmp SHA256SUMS.txt -
-          python3 -B "$GITHUB_WORKSPACE/.github/scripts/release_check.py" tag \
+          python3 -B .github/scripts/release_check.py tag \
             --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" --tag "$TAG" --sha "$SHA"
+          python3 -B .github/scripts/release_check.py github-plan --dist "$RUNNER_TEMP/release-dist" --tag "$TAG" \
+            --repository "$GITHUB_REPOSITORY" --stage "$RUNNER_TEMP/github-dist" --output "$GITHUB_OUTPUT"
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$WHEEL" "$SDIST" SHA256SUMS.txt --clobber
-          else
-            gh release create "$TAG" "$WHEEL" "$SDIST" SHA256SUMS.txt \
-              --verify-tag --title "$TAG" --generate-notes
-          fi
+      # Upload only missing files. Never replace an existing asset.
+      - name: Create GitHub Release
+        if: steps.plan.outputs.create == 'true'
+        shell: bash
+        run: |
+          gh release create "$TAG" "$RUNNER_TEMP"/github-dist/* --verify-tag --title "$TAG" --generate-notes
+
+      - name: Upload missing GitHub Release files
+        if: steps.plan.outputs.upload == 'true'
+        shell: bash
+        run: |
+          gh release upload "$TAG" "$RUNNER_TEMP"/github-dist/*
+
+      - name: Read back GitHub Release file digests
+        shell: bash
+        run: |
+          python3 -B .github/scripts/release_check.py github-verify --dist "$RUNNER_TEMP/release-dist" --tag "$TAG" \
+            --repository "$GITHUB_REPOSITORY"

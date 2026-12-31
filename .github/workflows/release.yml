@@ -113,6 +113,8 @@ jobs:
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
+          # A retry must rebuild identical bytes, because PyPI never accepts new bytes for a version.
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           DIST="$RUNNER_TEMP/release-dist"
           PACKAGE="gongyu-${TAG#v}"
           SDIST="$PACKAGE.tar.gz"
@@ -223,8 +225,63 @@ jobs:
                   raise SystemExit("Could not read the packaged setup guide")
           print(f"Verified installed Gongyu {version} and its packaged setup guide")
 
-  publish:
+  pypi:
     needs: [prepare, build, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gongyu/
+    # A tag push and a manual run for one tag must not interleave their uploads.
+    concurrency:
+      group: release-pypi-${{ needs.prepare.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id || '0' }}
+          path: ${{ runner.temp }}/release-dist
+          merge-multiple: true
+
+      - name: Verify tag and stage files PyPI still needs
+        id: plan
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          python3 -B .github/scripts/release_check.py tag \
+            --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" --tag "$TAG" --sha "$SHA"
+          python3 -B .github/scripts/release_check.py pypi-plan --dist "$RUNNER_TEMP/release-dist" \
+            --version "${TAG#v}" --stage "$RUNNER_TEMP/pypi-dist" --output "$GITHUB_OUTPUT"
+
+      - name: Publish to PyPI
+        if: steps.plan.outputs.upload == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: ${{ runner.temp }}/pypi-dist
+
+      - name: Read back PyPI files
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python3 -B .github/scripts/release_check.py pypi-verify --dist "$RUNNER_TEMP/release-dist" --version "${TAG#v}"
+
+  publish:
+    needs: [prepare, build, smoke, pypi]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # A tag push and a manual run for one tag must not interleave their uploads.
@@ -234,6 +291,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.build.outputs.artifact-id || '0' }}
@@ -253,14 +315,8 @@ jobs:
           WHEEL="$PACKAGE-py3-none-any.whl"
           SDIST="$PACKAGE.tar.gz"
           sha256sum "$WHEEL" "$SDIST" | cmp SHA256SUMS.txt -
-
-          REF="refs/tags/$TAG"
-          TAG_SHA=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$REF" "$REF^{}" |
-            awk -v ref="$REF" '$2 == ref {tag = $1} $2 == ref "^{}" {peeled = $1} END {print (peeled ? peeled : tag)}')
-          if [ "$TAG_SHA" != "$SHA" ]; then
-            echo "Tag $TAG no longer points to $SHA." >&2
-            exit 1
-          fi
+          python3 -B "$GITHUB_WORKSPACE/.github/scripts/release_check.py" tag \
+            --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" --tag "$TAG" --sha "$SHA"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$WHEEL" "$SDIST" SHA256SUMS.txt --clobber

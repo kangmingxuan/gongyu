@@ -66,7 +66,7 @@ Gongyu targets the **Herdr GUI** app (`herdr-app` together with its bundled `hc`
 | Windows | `%APPDATA%\herdr-core\` | `~/.config/herdr-app/` (or `$HERDR_APP_HOME`) |
 
 1. Read `gongyu show herdr/config.toml`. Copy the setting (`restore_screen = true`) into `<herdr-core-dir>/config.toml` (only if not already present or after owner-approved merge).
-2. In `<herdr-app-dir>/settings.json`, leave `worktrees.directory` unset (defaults to `~/.herdr/worktrees`) or set a machine-appropriate absolute path.
+2. Set `worktrees.directory` in `<herdr-app-dir>/settings.json` if you need a custom [worktree root](usage.md#prepare-a-worker-worktree).
 3. Complete the initial apply from the [installation checklist](setup.md#installation-checklist). Include the lead and worker harnesses in the approved scope. Register each Tech Lead with `gongyu lead set`. Read back the owner-approved launch identities with `gongyu lead list`.
 4. Register the Herdr workers with `gongyu worker add --harness <harness> --model "<model>" --effort <effort>`. To retire an entry, use `gongyu worker remove` with the same harness, model, and effort. Read back the worker list with `gongyu worker list`.
 5. Preview and run `gongyu apply --runtime herdr` with the approved home flags. Supply `--herdr-core-home` or `--herdr-app-home` on apply, doctor, and uninstall when overriding the directories above.

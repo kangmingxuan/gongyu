@@ -242,6 +242,22 @@ To start a fresh ledger after upgrading from 0.12:
 - For worker dispatch, require `selection.runtime: "herdr"` and open a **Herdr GUI** terminal in your workspace.
 - Before dispatching workers, confirm that `herdr-app ls` lists the terminal's `HC_TERMINAL_ID`.
 
+### Prepare a Worker Worktree
+
+Run this command from a trusted repository before you dispatch an isolated writer.
+
+```sh
+gongyu worktree add --repo . --branch feat/example --base HEAD
+```
+
+Choose a new branch and an unambiguous base. A ref such as `refs/heads/main` or a full commit ID identifies the base when a tag and branch share a name. You can pass a directory inside the main checkout or a linked worktree. Gongyu uses the supplied checkout's context to resolve the base. Submodules, bare repositories and their linked worktrees, and separate Git directories are unsupported.
+
+Gongyu creates the checkout at `ROOT/REPO/SLUG`, using the main checkout's directory name for `REPO` and replacing each slash in the branch name with a dash for `SLUG`. It rejects nonportable branch names and collisions. The report gives the verified absolute path, branch, base, and full commit ID. Pass the path to `gongyu assign --worktree` and to the worker. Use `--json` for a structured report. Worktree creation requires Git on PATH and does not access the ledger.
+
+The root comes from `worktrees.directory` in Herdr App's `settings.json`. Gongyu uses `~/.herdr/worktrees` when the settings file or directory option is absent or the directory is null. A configured directory must be absolute or start with `~` as its first path component. The effective home supplies the tilde expansion. `--home DIR` sets that home and ignores `HERDR_APP_HOME`. `--herdr-app-home DIR` takes precedence over `HERDR_APP_HOME` and the default app home `~/.config/herdr-app`.
+
+Herdr checks in `gongyu doctor` now reject duplicate settings keys, nonfinite JSON values, and invalid worktree directories, including relative paths and outer whitespace. Fix the settings before creating a worktree. If Git fails during creation or verification, inspect the reported destination, registration, and branch before retrying. Git hooks and filters can run during checkout. Use a trusted, stable destination directory.
+
 ### Assignment and Assessment
 
 Run `gongyu role list` to choose a declared role. Run `gongyu harness list -v` to check the harness's default route and captured effort choices. For a new attempt, provide `--effort` and `--trust-level`. Use `default` for the harness default. If a value falls outside the harness's captured choices, a new assignment warns and records the supplied effort. Verify the effective value in the harness. New attempts use the configured route. An explicit `--route` must match it.

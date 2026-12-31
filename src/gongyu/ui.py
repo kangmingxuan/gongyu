@@ -1331,6 +1331,10 @@ def render(args, report, stream):
             write(stream, report["content"])
         return
     view = Display(stream, args.no_color)
+    if args.command == "worktree":
+        for field in ("path", "branch", "base", "commit"):
+            view.show(view.text(f"{field.title()}: {report[field]}"), line=True)
+        return
     protect_paths(view, args, report)
     command = args.command
     if command == "log":

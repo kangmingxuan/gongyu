@@ -402,19 +402,27 @@ def render_template(harness, model, effort, permission_mode=None):
     return f"---\n{header}\n---\n{body}"
 
 
-def check_settings(text):
-    settings = json.loads(text)
+def check_settings(text, *, home):
+    try:
+        settings = json.loads(text, object_pairs_hook=unique_keys,
+                              parse_float=Decimal, parse_constant=reject_nonfinite)
+    except InvalidOperation as exc:
+        raise ValueError("unsupported numeric value in settings.json") from exc
     if not isinstance(settings, dict):
         raise ValueError("expected a settings object")
-    worktrees = settings.get("worktrees")
-    if worktrees is not None:
-        if not isinstance(worktrees, dict):
-            raise ValueError("expected an object for worktrees")
-        directory = worktrees.get("directory")
-        if directory is not None and (not isinstance(directory, str) or not directory.strip()):
-            raise ValueError("expected a directory path for worktrees.directory")
-        if directory:
-            check_fields([directory])
+    worktrees = settings.get("worktrees", {})
+    if not isinstance(worktrees, dict):
+        raise ValueError("expected an object for worktrees")
+    directory = worktrees.get("directory")
+    if directory is None:
+        return None
+    if not isinstance(directory, str) or not directory or directory != directory.strip():
+        raise ValueError("expected a directory path without outer whitespace for worktrees.directory")
+    check_fields([directory])
+    try:
+        return paths.absolute(directory, tilde=home)
+    except ValueError as exc:
+        raise ValueError(f"worktrees.directory: {exc}") from exc
 
 
 def read_target(path, *, directory=False):
@@ -435,6 +443,16 @@ def read_target(path, *, directory=False):
     return target
 
 
+def worktree_root(home, app_home):
+    settings = app_home / "settings.json"
+    try:
+        target = read_target(settings)
+        configured = check_settings(target.read_text(encoding="utf-8"), home=home) if target else None
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError(f"{settings}: {exc}") from exc
+    return configured if configured is not None else home / ".herdr/worktrees"
+
+
 def managed_snapshot(path):
     """Inspect link validity, then take one snapshot of an ordinary destination."""
     if read_target(path) is None:
@@ -448,7 +466,8 @@ def managed_snapshot(path):
 
 def inspect(homes, *, warnings=None, managed_templates=(), managed_programs=False):
     issues = []
-    files = [(homes.herdr_core / "config.toml", tomllib.loads), (homes.herdr_app / "settings.json", check_settings)]
+    files = [(homes.herdr_core / "config.toml", tomllib.loads),
+             (homes.herdr_app / "settings.json", lambda text: check_settings(text, home=homes.home))]
     if not managed_programs:
         files.append((homes.herdr_app / "programs.json", check_programs))
     templates = homes.herdr_core / "templates"

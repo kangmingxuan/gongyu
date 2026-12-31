@@ -39,24 +39,23 @@ Example: preview a Codex-only install without worker dispatch, then confirm it i
 
 ```text
 $ gongyu apply --dry-run --harnesses codex --runtime none
-╭─ gongyu apply --dry-run (no files written) ──────────────────────────────────╮
-│ Harnesses  codex (explicit)                                                  │
-│ Runtime    none (no worker dispatch)                                         │
-│                                                                              │
-│  Action     Kind        Path                                                 │
-│  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━           │
-│  [create]   core        ~/.agents/sources/tech-lead.md                       │
-│  [create]   core        ~/.agents/skills/dispatch-brief/SKILL.md             │
-│  [create]   core        ~/.agents/skills/harness-probe/SKILL.md              │
-│  [create]   directory   ~/.agents/local/runs                                 │
-│  [create]   overlay     ~/.agents/local/tech-lead.md                         │
-│  [create]   ledger      ~/.agents/local/ledger.db                            │
-│  [create]   matrix      ~/.agents/local/matrix.md                            │
-│  [create]   role        ~/.codex/tech-lead.config.toml                       │
-│  [create]   scope       ~/.agents/gongyu.json                                │
-│                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
-Plan: 9 to create, 0 to update, 0 conflicts.
+gongyu apply --dry-run  ▲ preview (no files written)
+
+  Harnesses  codex (explicit)
+  Runtime    none (no worker dispatch)
+  Plan: 9 to create, 0 to update, 0 conflicts.
+
+  Action    Kind       Path
+  [create]  core       ~/.agents/sources/tech-lead.md
+  [create]  core       ~/.agents/skills/dispatch-brief/SKILL.md
+  [create]  core       ~/.agents/skills/harness-probe/SKILL.md
+  [create]  directory  ~/.agents/local/runs
+  [create]  overlay    ~/.agents/local/tech-lead.md
+  [create]  ledger     ~/.agents/local/ledger.db
+  [create]  matrix     ~/.agents/local/matrix.md
+  [create]  role       ~/.codex/tech-lead.config.toml
+  [create]  scope      ~/.agents/gongyu.json
+
 Next: gongyu apply --harnesses codex --runtime none
 ```
 
@@ -64,18 +63,19 @@ After the owner approves the plan, run the exact `Next:` command. Register each 
 
 ```text
 $ gongyu doctor --strict
-╭─ gongyu doctor v0.24.2 ──────────────────────────────────────────────────────╮
-│ Status: Ready (converged)                                                    │
-│ Harnesses          codex (saved)                                             │
-│ Runtime            none (no worker dispatch)                                 │
-│ Local config       ok  ~/.agents/local/tech-lead.md                          │
-│ Tech Lead          codex / default / example / high                          │
-│ Routing history    valid  ~/.agents/local/ledger.db | 0 unassessed, 0 active │
-│                    grants/cooldowns                                          │
-│ CLIs               1/1 selected ready (codex)                                │
-│ Files              6 up to date, 0 pending                                   │
-╰──────────────────────────────────────────────────────────────────────────────╯
-Launch: codex --no-daemon -p tech-lead -m "example" -c model_reasoning_effort="high"
+gongyu doctor  ● Ready (converged)  v0.25.0
+
+  Harnesses        codex (saved)
+  Runtime          none (no worker dispatch)
+  Local config     ok  ~/.agents/local/tech-lead.md
+  Tech Lead        codex / default / example / high
+  Routing history  valid  ~/.agents/local/ledger.db
+                   0 unassessed, 0 active grants/cooldowns
+  CLIs             1/1 selected ready (codex)
+  Files            6 up to date, 0 pending (-v to list)
+
+Launch
+  codex --no-daemon -p tech-lead -m "example" -c model_reasoning_effort="high"
 ```
 
 ## Why Gongyu

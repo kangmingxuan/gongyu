@@ -56,9 +56,9 @@ class PhaseCFixTests(HostCase):
             for mode in ('plain', 'color', 'no-rich'):
                 with self.subTest(mode=mode, flags=flags):
                     output = self.tty(['doctor', '--harnesses', 'codex', '--runtime', 'none', *flags], mode, code=1)
-                    self.assertIn(command, output.splitlines())
+                    self.assertIn(command, [line.removeprefix("  ") for line in output.splitlines()])
                     for suggestion in suggestions:
-                        self.assertIn('Suggested command: ' + suggestion, output.splitlines())
+                        self.assertIn('  Suggested command: ' + suggestion, output.splitlines())
                     self.assertTrue(all(len(line) <= 80 for line in output.splitlines()
                                         if command not in line and not any(s in line for s in suggestions)
                                         and str(self.home) not in line and self.home.as_posix() not in line
@@ -100,7 +100,7 @@ class PhaseCFixTests(HostCase):
         for mode in ('plain', 'color', 'no-rich'):
             with self.subTest(mode=mode):
                 output = self.tty(['doctor', '--harnesses', 'codex', '--runtime', 'none', '-v'], mode)
-                self.assertEqual(output.splitlines().count(reference), 1, output)
+                self.assertEqual(output.splitlines().count("  " + reference), 1, output)
 
     def test_action_paths_and_catalog_categories(self):
         self.put('.agents/local/tech-lead.md', OVERLAY)
@@ -124,14 +124,12 @@ class PhaseCFixTests(HostCase):
                                         and not line.startswith('Next: ')), output)
         for mode in ('plain', 'color', 'no-rich'):
             output = self.tty(['show'], mode)
-            self.assertNotRegex(output, r'(?m)^\s*Category:\s*$')
-            pairs = [(line.strip(), output.splitlines()[index + 1].strip())
-                     for index, line in enumerate(output.splitlines()) if line.strip().startswith('Category:')]
-            self.assertTrue(pairs)
-            for category, asset in pairs:
-                expected = {'Category: Docs': 'Asset: docs/', 'Category: Roles': 'Asset: roles/',
-                            'Category: Skills': 'Asset: skills/', 'Category: Herdr Templates': 'Asset: herdr/'}
-                self.assertTrue(asset.startswith(expected[category]), (category, asset))
+            lines = output.splitlines()
+            categories = {'Docs': 'docs/', 'Roles': 'roles/', 'Skills': 'skills/', 'Herdr Templates': 'herdr/'}
+            for category, prefix in categories.items():
+                index = lines.index(category) + 1
+                self.assertRegex(lines[index], r'^  Asset +Description$')
+                self.assertTrue(lines[index + 1].strip().startswith(prefix))
 
     def test_config_compaction_and_scoped_next(self):
         self.call('note', 'set', '--harness', 'codex', '--note', 'Review the diff')
@@ -171,10 +169,11 @@ class PhaseCFixTests(HostCase):
         stream = Terminal()
         with patch.dict(os.environ, COLUMNS='80', NO_COLOR='1'):
             view = Display(stream, no_color=True)
-            block = view.table([], [('Routing history', 'valid ' + 'word ' * 30)], defer=True)
-            view.panel('Status', [block], '')
+            view.heading('doctor', 'status')
+            view.label_rows([('Routing history', 'valid ' + 'word ' * 30)])
         lines = stream.getvalue().splitlines()
-        self.assertTrue(lines[1].startswith('Routing history'))
+        self.assertEqual(lines[1], '  Routing history')
+        self.assertGreater(len(lines), 3)
         self.assertTrue(all(line.startswith('  ') for line in lines[2:]), lines)
 
     def test_direct_stacked_table_keeps_spaced_path_intact(self):
@@ -188,6 +187,13 @@ class PhaseCFixTests(HostCase):
             lines = SGR.sub('', stream.getvalue()).splitlines()
             self.assertIn(path, lines)
             self.assertTrue(all(len(line) <= 80 for line in lines if line != path), lines)
+
+    def test_records_stack_values_when_the_column_heading_does_not_fit(self):
+        from gongyu.ui import Display
+        stream = Terminal()
+        with patch.dict(os.environ, COLUMNS='14', NO_COLOR='1'):
+            Display(stream).records(('Harness', 'Flags'), [('codex', '-')])
+        self.assertEqual(stream.getvalue().splitlines(), ['  Harness', '  codex', '    Flags: -'])
 
     def test_only_paths_that_can_split_are_isolated(self):
         from gongyu.ui import Display
@@ -205,7 +211,7 @@ class PhaseCFixTests(HostCase):
                     self.assertEqual(sum(path in line for line in lines), 1, lines)
 
     @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
-    def test_panel_keeps_spaced_or_overwide_grid_path_intact(self):
+    def test_label_rows_keep_spaced_or_overwide_grid_path_intact(self):
         from gongyu.ui import Display
         for path in ('/tmp/has spaces', '/tmp/' + 'x' * 70, '/tmp/' + '\u4e2d' * 28):
             with self.subTest(path=path), patch.dict(
@@ -213,9 +219,9 @@ class PhaseCFixTests(HostCase):
                 stream = Terminal()
                 view = Display(stream)
                 view.paths.add(path)
-                view.panel('Status', [view.table([], [('Routing history', 'valid ' + path + ' word ' * 12)])], '')
+                view.label_rows([('Routing history', 'valid ' + path + ' word ' * 12)])
                 lines = SGR.sub('', stream.getvalue()).splitlines()
-                self.assertNotIn('╭', lines[0])
+                self.assertEqual(lines[0], '  Routing history')
                 self.assertEqual(sum(path in line for line in lines), 1, lines)
 
     def test_continuation_indent_keeps_boundary_width_paths_intact(self):
@@ -244,7 +250,7 @@ class PhaseCFixTests(HostCase):
         self.assertIn(token, stream.getvalue().splitlines())
 
     @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
-    def test_panel_protects_quoted_boundary_paths(self):
+    def test_label_rows_and_prose_protect_quoted_boundary_paths(self):
         from gongyu.ui import Display
         for grid in (False, True):
             path = '/tmp/' + 'x' * ((57 if grid else 76) - 5)
@@ -255,22 +261,18 @@ class PhaseCFixTests(HostCase):
                     stream = Terminal()
                     view = Display(stream)
                     view.paths.add(path)
-                    block = view.table([], [('Routing history  ', 'valid ' + token)]) if grid else view.text('Message ' + token)
-                    view.panel('Status', [block], '')
+                    if grid:
+                        view.label_rows([('Routing history', 'valid ' + token)])
+                    else:
+                        view.line('Message ' + token, continuation='  ')
                     lines = SGR.sub('', stream.getvalue()).splitlines()
-                    self.assertNotIn('╭', lines[0])
                     self.assertEqual(sum(token in line for line in lines), 1, lines)
 
-    @skipUnless(importlib.util.find_spec('rich'), 'Rich rendering requires rich')
-    def test_panel_does_not_protect_prefix_of_unrelated_token(self):
-        from gongyu.ui import Display
+    def test_path_tokens_do_not_match_prefix_of_unrelated_token(self):
+        from gongyu.ui import path_tokens
         path = '/tmp/' + 'x' * 65
-        with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
-            stream = Terminal()
-            view = Display(stream)
-            view.paths.add(path)
-            view.panel('Status', [view.text('Message ' + path + '-unrelated')], '')
-        self.assertIn('╭', SGR.sub('', stream.getvalue()).splitlines()[0])
+        self.assertEqual(list(path_tokens('Message ' + path + '-unrelated', path)), [])
+        self.assertEqual(len(list(path_tokens('Message ' + path, path))), 1)
 
     def test_protected_path_does_not_split_a_longer_token(self):
         from gongyu.ui import Display
@@ -448,7 +450,7 @@ class PhaseCFixTests(HostCase):
         role = 'role-' + 'x' * 90
         with patch.dict(os.environ, COLUMNS='80', TERM='xterm-256color', NO_COLOR=''):
             view = Display(stream)
-            view.records(('Role', 'State'), [(role, view.text('trial', 'bold yellow'))], wrap_column='State')
+            view.records(('Role', 'State'), [(role, view.text('trial', 'bold yellow'))])
         raw = stream.getvalue()
         self.assertIn(role, SGR.sub('', raw).splitlines())
         state_line = next(line for line in raw.splitlines() if 'trial' in line)

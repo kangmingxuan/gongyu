@@ -589,13 +589,17 @@ class HerdrAssetTests(HostCase):
                     self.assertNotIn("<rich.", plain)
                     self.assertIn("Harnesses", plain)
                     self.assertRegex(plain, r"Runtime\s+herdr")
-                    lines = [line.strip(" │") for line in plain.splitlines()]
+                    lines = [line.strip() for line in plain.splitlines()]
                     if not stream.isatty():
                         harnesses_row = next(i for i, line in enumerate(lines) if line.startswith("Harnesses"))
                         self.assertRegex(lines[harnesses_row + 1], r"^Runtime\s+herdr$", plain)
-                    row = next(i for i, line in enumerate(lines) if self.template.name in line)
                     commands = [(i, line) for i, line in enumerate(lines)
                                 if line.startswith(("- ", "+ ", "command unchanged;"))]
+                    if stream.isatty():
+                        row = commands[0][0] - 1
+                        self.assertTrue(lines[row].endswith(self.template.name), plain)
+                    else:
+                        row = next(i for i, line in enumerate(lines) if self.template.name in line)
                     self.assertEqual(commands, list(enumerate(expected, row + 1)))
                     if not stream.isatty() and expected[0].startswith("command unchanged;"):
                         self.assertEqual(lines[row + 2], command)

@@ -123,7 +123,11 @@ class JsonContractTests(HostCase):
             if "next" in report:
                 report["next"] = report["next"].replace(quote(str(self.home)), "<home>")
             if "error" in report:
-                report["error"]["hint"] = report["error"]["hint"].replace(quote(str(self.home)), "<home>")
+                hint = report["error"]["hint"]
+                if "overlay" in report:
+                    overlay = report["overlay"]["path"]
+                    hint = hint.replace(overlay, overlay.replace(str(self.home), "<home>").replace("\\", "/"))
+                report["error"]["hint"] = hint.replace(quote(str(self.home)), "<home>")
             if "overlay" in report:
                 report["overlay"]["path"] = report["overlay"]["path"].replace(str(self.home), "<home>").replace("\\", "/")
             for suggestion in report.get("legacy_suggestions", []):

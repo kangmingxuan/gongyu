@@ -144,7 +144,9 @@ class ApplyTests(HostCase):
         self.assertGreater(count, 1)
         self.assertEqual(report["error"]["message"], f"{count} file changes are pending.")
         self.call("apply")
-        (self.home / ".codex/tech-lead.config.toml").unlink()
+        role = self.home / ".codex/tech-lead.config.toml"
+        role.chmod(0o600)  # Role files are read-only; Windows refuses to delete them otherwise.
+        role.unlink()
         report = self.call("apply", "--check", code=1)
         self.assertEqual(report["summary"]["planned_writes"], 1)
         self.assertEqual(report["error"]["message"], "1 file change is pending.")

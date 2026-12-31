@@ -56,6 +56,7 @@ class HerdrTests(HostCase):
                 self.assertIn("--update-core", " ".join(preview["issues"]))
                 self.assertNotIn("next", preview)
                 self.assertEqual(preview["error"]["code"], "operation_failed")
+                self.assertEqual(preview["error"]["hint"], "Resolve the reported issues.")
 
     def test_only_single_line_frontmatter_fields_are_accepted(self):
         header = "---\nname: worker\ncommand: example\n"

@@ -48,7 +48,11 @@ Update scripts and saved commands using this table. Old commands exit with code 
 
 For `harness set`, pass `--route`, repeat `--capability` for each tag in the replacement set, or use `--clear-capabilities` to empty the set. You can change both the route and the set in one call. Use `grant list` or `cooldown list` to find the full decision ID for revocation.
 
-Update JSON consumers to [schema v5](json.md). Read the full command path from `command` and remove dependencies on `subcommand`. Parse one compact JSON line per invocation. Every handled failure includes `error`. Uninstall usage errors omit the plan fields. Read `next` only when present.
+Update JSON consumers to [schema v5](json.md). Read the full command path from `command` and remove dependencies on `subcommand`. Parse one compact JSON line per invocation. Every handled failure includes `error`. Read `next` only when present.
+
+Uninstall usage errors (exit 2) and runtime exceptions without a diagnostic plan (exit 1) return only the common fields and `error`. An uninstall diagnostic plan with blocking issues includes its plan fields alongside `error`.
+
+Redirected text includes full IDs, paths, reasons, commands, and records by default. Update scripts that parse redirected text. The `-v` flag changes only the terminal view.
 
 Remove `--color auto` and `--color always` from saved commands. Replace `--color never` with `--no-color`. For redirected Markdown from `matrix`, read the `markdown` field from `matrix --json`.
 

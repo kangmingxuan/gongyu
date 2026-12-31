@@ -54,10 +54,12 @@ In `apply --dry-run` and `apply --check`, `herdr-template` actions with status `
 | `show` | `assets` is an array of objects with string `id` and `description`. |
 | `show ASSET` | String `id` and `content`. |
 | `apply`, `apply --check`, `apply --dry-run` | `selection`, `actions`, `issues`, `legacy_manuals`, `overlay` with string `path` and `status`, `summary` with string `mode` and nonnegative integer `planned_writes`, and optional string arrays `notes` and `warnings`. Issues return 1. In check mode pending file actions also return 1. |
-| `uninstall`, `uninstall --dry-run` | `actions`, `issues`, optional string array `warnings` for edited launch assets and launcher entries without a digest that are skipped, and `summary` with string `mode` and nonnegative integer `planned_removals`. Issues return 1. Usage errors use the common fields and error object. |
+| `uninstall`, `uninstall --dry-run` | `actions`, `issues`, optional string array `warnings` for edited launch assets and launcher entries without a digest that are skipped, and `summary` with string `mode` and nonnegative integer `planned_removals`. |
 | `doctor`, `doctor --strict` | `selection`, `actions`, `issues`, `legacy_manuals`, `shadows`, and the diagnostic fields below. Ordinary doctor returns 1 for `needs-attention`. Strict doctor returns 1 for any state other than `converged`. |
 
 Apply notes are informational. The preview and check report planned catalog synchronization for an existing valid ledger and the v2 to v3 migration when applicable. On SQLite older than 3.27, apply reports that it skips that sync. Sync does not contribute to `planned_writes` or the check exit code.
+
+Uninstall failures without a diagnostic plan return only the common fields and `error`. This includes usage errors (exit 2) and runtime exceptions such as an unavailable installation lock (exit 1). A diagnostic plan with blocking issues returns exit 1 and includes its plan fields alongside `error`.
 
 Doctor diagnostic objects:
 

@@ -652,9 +652,12 @@ def main(argv=None):
         elif data["issues"]:
             error_code = "operation_failed"
             message = "\n".join(data["issues"])
+            hint = step or "Resolve the reported issues."
         else:
             error_code = "pending_changes"
-            message = f"{data['summary']['planned_writes']} file changes are pending."
+            count = data["summary"]["planned_writes"]
+            changes = "file change is" if count == 1 else "file changes are"
+            message = f"{count} {changes} pending."
     report = {"schema_version": 5, "command": command_path, "version": __version__, "exit_code": code, **data}
     if code:
         report["error"] = {"code": error_code, "message": message, "hint": hint}

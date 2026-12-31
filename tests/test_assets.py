@@ -10,7 +10,7 @@ from gongyu.cli import main
 
 
 class AssetTests(unittest.TestCase):
-    def test_json_is_an_option_only_in_option_position(self):
+    def test_usage_errors_use_json_for_any_standalone_json_token(self):
         for args in (["apply", "--codex-home=--json"],):
             with self.subTest(args=args):
                 stdout, stderr = io.StringIO(), io.StringIO()

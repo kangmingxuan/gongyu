@@ -520,9 +520,45 @@ assert 'rich' not in sys.modules
         self.assertIn("[issue]", blocked)
         self.assertNotIn("Removed", blocked)
         self.assertNotIn("Preserved:", blocked)
+        write_report = self.call("uninstall", code=1)
+        self.assertEqual(write_report["error"]["code"], "operation_failed")
+        self.assertEqual(write_report["error"]["hint"], write_report["next"])
+        self.assertIn("Resolve the reported issues, then run gongyu uninstall --dry-run", write_report["next"])
+        self.assertIn("Next: " + write_report["next"], blocked.splitlines())
         preview = self.output("uninstall", "--home", self.home, "--dry-run", code=1)
         self.assertIn("Preview blocked", preview)
         self.assertNotIn("Preserved:", preview)
+        self.assertNotIn("Next:", preview)
+        preview_report = self.call("uninstall", "--dry-run", code=1)
+        self.assertEqual(preview_report["error"]["code"], "operation_failed")
+        self.assertEqual(preview_report["error"]["hint"], "Resolve the reported issues.")
+        self.assertNotIn("next", preview_report)
+        self.assertTrue(preview_report["issues"])
+
+    def test_redirected_assessment_and_decision_receipts_preserve_details(self):
+        attempt = "review01-" + "a" * 80
+        target = "Exact operation with " + "a long target " * 6 + "spaces"
+        expiry = "2026-12-31T06:00:00.000000Z"
+        self.call("assign", "--attempt-id", attempt, "--task-id", "work", "--role", "code-review",
+                  "--harness", "codex", "--model", "example", "--effort", "default", "--trust-level", "trusted")
+        selector = ("--attempt-id", attempt[:8])
+        cases = (
+            (("assess", *selector, "--outcome", "pass", "--scope-clean", "true"),
+             [f"  Attempt: {attempt}"]),
+            (("grant", "add", *selector, "--actor", "owner", "--target", target, "--expires-at", expiry,
+              "--reason", "approved"),
+             ["  Actor: owner", f"  Attempt: {attempt}", f"  Target: {target}", f"  Expires: {expiry}"]),
+            (("cooldown", "add", *selector, "--actor", "tech-lead", "--expires-at", expiry, "--reason", "review"),
+             ["  Actor: tech-lead", f"  Attempt: {attempt}", f"  Expires: {expiry}"]),
+        )
+        with patch.object(ledger, "now", return_value=datetime(2026, 12, 31, tzinfo=timezone.utc)), \
+                patch.dict(os.environ, COLUMNS="40", FORCE_COLOR="1"):
+            for command, fields in cases:
+                with self.subTest(command=command[0]):
+                    receipt = self.output(*command, "--home", self.home, stream=io.StringIO())
+                    self.assertNotIn("\x1b", receipt)
+                    for field in fields:
+                        self.assertIn(field, receipt.splitlines())
 
     def test_uninstall_without_local_state_omits_preserved_path(self):
         for mode in ((), ("--dry-run",)):
@@ -1304,7 +1340,8 @@ assert 'rich' not in sys.modules
         assign = ("--attempt-id", oldest, "--task-id", "work", "--role", "code-review", "--harness", "codex",
                   "--model", "example", "--effort", "default", "--trust-level", "trusted")
         step = "gongyu assess --attempt-id " + oldest + " --outcome <pass|material_failure|inconclusive> --scope-clean <true|false>"
-        compare("assign", *home, *assign, expected=step)
+        original = compare("assign", *home, *assign, expected=step)
+        self.assertEqual(self.call("assign", *assign), original)
         self.call("assign", *assign[:1], "a-newer-attempt", *assign[2:])
         compare("status", *home, expected=step)
         for attempt in (oldest, "a-newer-attempt"):

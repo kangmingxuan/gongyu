@@ -420,7 +420,7 @@ class PhaseCFixTests(HostCase):
                     self.assertTrue(all(cell_width(line) <= 80 for line in lines), lines)
                     self.assertEqual(sum(line.count('\u4e2d') for line in lines), 45)
 
-    def test_decision_receipt_shows_resolved_attempt_only_on_tty(self):
+    def test_decision_receipt_shows_resolved_attempt_on_tty_and_pipes(self):
         attempt = 'attempt-for-decision-1234'
         self.call('assign', '--harness', 'codex', '--model', 'example', '--role', 'code-review',
                   '--task-id', 'task', '--attempt-id', attempt, '--effort', 'default', '--trust-level', 'trusted')
@@ -436,7 +436,7 @@ class PhaseCFixTests(HostCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = main([*decision, '--home', str(self.home), '--no-color'])
         self.assertEqual((code, err.getvalue()), (0, ''))
-        self.assertNotIn('  Attempt:', out.getvalue())
+        self.assertIn('  Attempt: ' + attempt, out.getvalue().splitlines())
         grant = self.tty(['grant', 'add', '--actor', 'owner',
                           '--target', 'exact operation', '--expires-in', '1h', '--reason', 'review'], 'plain')
         self.assertNotIn('  Attempt:', grant)

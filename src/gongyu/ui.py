@@ -841,19 +841,17 @@ def receipt(view, args, report):
         note_lines(view, report["notes"], indent="  ")
     elif args.command == "assess":
         view.line(f"Assessment {report['assessment_id']} | state: {report['state']} (matrix.md updated)", "bold green")
-        if view.stream.isatty():
-            view.field("  Attempt: ", report["attempt_id"])
+        view.field("  Attempt: ", report["attempt_id"])
     else:
         action = report["action"]
         view.line(f"Decision {report['decision_id']} | action: {action} (matrix.md updated)", "bold green")
-        if view.stream.isatty():
-            view.line(f"  Actor: {report['actor']}")
-            if report['attempt_id'] is not None:
-                view.field("  Attempt: ", report['attempt_id'])
-            if report['target'] is not None:
-                view.field("  Target: ", report['target'])
-            if report['expires_at'] is not None:
-                view.line(f"  Expires: {report['expires_at']}")
+        view.line(f"  Actor: {report['actor']}")
+        if report['attempt_id'] is not None:
+            view.field("  Attempt: ", report['attempt_id'])
+        if report['target'] is not None:
+            view.field("  Target: ", report['target'])
+        if report['expires_at'] is not None:
+            view.line(f"  Expires: {report['expires_at']}")
         if action == "revoke":
             view.line(f"  Revoked decision #{report['revoked_decision_id']}")
         if report.get("scope") == "agent":

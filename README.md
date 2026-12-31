@@ -76,7 +76,6 @@ $ gongyu doctor --strict
 │ Files              6 up to date, 0 pending                                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 Launch: codex --no-daemon -p tech-lead -m "example" -c model_reasoning_effort="high"
-Next: Verify permissions and follow the role-load check in gongyu show docs/usage.md.
 ```
 
 ## Why Gongyu

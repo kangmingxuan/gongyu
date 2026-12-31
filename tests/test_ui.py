@@ -8,6 +8,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -604,6 +605,7 @@ class UITests(HostCase):
     def test_payloads_help_and_version_never_load_rich(self):
         script = """
 import sys
+import tomllib
 class BlockRich:
     def find_spec(self, fullname, path=None, target=None):
         if fullname == 'rich' or fullname.startswith('rich.'):
@@ -1075,8 +1077,8 @@ assert 'rich' not in sys.modules
             self.assertIn("--decision-id", revoke)
             self.assertIn("--expires-in", help_for(command, "add"))
         self.assertIn("--model example --effort default --trust-level trusted", assign)
-        self.assertEqual(__version__, "0.26.0")
-        self.assertIn('version = "0.26.0"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        with (ROOT / "pyproject.toml").open("rb") as project:
+            self.assertEqual(__version__, tomllib.load(project)["project"]["version"])
         self.assertIn("--raw", help_for("show"))
         for spelling in ("material_failure", "material-failure"):
             self.assertIn(spelling, help_for("assess"))

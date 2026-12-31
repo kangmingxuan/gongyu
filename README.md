@@ -113,8 +113,11 @@ flowchart LR
 Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/) (or `pipx`). Works on macOS, Linux, and Windows (no Windows Developer Mode required):
 
 ```sh
-# Install directly from GitHub (or install a release .whl from Releases)
-uv tool install git+https://github.com/kangmingxuan/gongyu.git
+# Install the latest release from PyPI (or: pipx install gongyu)
+uv tool install gongyu
+
+# Upgrade later
+uv tool upgrade gongyu
 
 # Inspect host readiness
 gongyu doctor

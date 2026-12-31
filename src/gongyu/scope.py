@@ -76,6 +76,9 @@ class Scope:
         except (ValueError, OSError, RecursionError) as exc:
             saved = None
             error = f"Cannot use {homes.record}: {exc}"
+            if not isinstance(exc, OSError):
+                error += (". Preserve this file. Use the Gongyu version that wrote it, "
+                          "or restore a verified backup.")
         origin = {}
 
         def select(key, explicit, default):

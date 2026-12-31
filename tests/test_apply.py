@@ -202,6 +202,20 @@ class ApplyTests(HostCase):
         self.assertEqual(diag["summary"]["state"], "needs-attention")
         self.assertEqual(len([s for s in diag["issues"] if "missing from PATH" in s]), 2)
 
+    def test_unsupported_receipt_gives_recovery_step_and_stays_unchanged(self):
+        self.call("apply")
+        scope = self.home / ".agents/gongyu.json"
+        data = json.loads(scope.read_bytes())
+        data["schema_version"] = 99
+        scope.write_text(json.dumps(data), encoding="utf-8")
+        before = scope.read_bytes()
+        for args in (("apply", "--dry-run"), ("apply",), ("doctor",)):
+            report = self.call(*args, code=1)
+            text = json.dumps(report)
+            self.assertIn("invalid installation record version", text)
+            self.assertIn("restore a verified backup", text)
+            self.assertEqual(scope.read_bytes(), before)
+
     def test_readonly_scope_conflict_blocks_other_writes(self):
         self.call("apply")
         scope = self.home / ".agents/gongyu.json"

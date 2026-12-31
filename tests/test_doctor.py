@@ -37,9 +37,34 @@ class DoctorTests(HostCase):
         self.call("apply", "--harnesses", "codex")
         self.which.side_effect = lambda name: None
         unavailable = self.call("doctor", "--strict", code=1)
-        self.assertIn("gongyu lead", unavailable["next"])
+        self.assertNotIn("next", unavailable)
         self.assertEqual(unavailable["lead_problems"], [{"harness": "codex", "message": "Tech Lead CLI codex is missing from PATH."}])
         self.assertNotIn("launch_commands", unavailable)
+
+    def test_needs_attention_hint_reruns_doctor_with_same_scope(self):
+        codex_home = self.root / "custom codex"
+        seed_permissions(codex_home, "codex")
+        scope = ("--codex-home", codex_home, "--copilot-home", self.root / "custom copilot",
+                 "--herdr-core-home", self.root / "Herdr Core", "--herdr-app-home", self.root / "Herdr App",
+                 "--harnesses", "codex", "--runtime", "none")
+        flags = ("--home", self.home, *scope)
+        suffix = "".join(f" {flag} {quote(str(value))}" for flag, value in zip(flags[::2], flags[1::2]))
+        self.put(".agents/local/tech-lead.md", OVERLAY)
+        self.call("apply", *scope)
+        self.set_lead()
+        self.call("doctor", "--strict", *scope)
+        with patch("shutil.which", return_value=None), patch("gongyu.harnesses.resolve_executable", return_value=None):
+            self.assertEqual(self.call("apply", "--dry-run", *scope)["issues"], [])
+            for options in ((), ("--strict",)):
+                with self.subTest(options=options):
+                    report = self.call("doctor", *options, *scope, code=1)
+                    self.assertEqual(report["summary"]["state"], "needs-attention")
+                    self.assertIn("Selected harness is missing from PATH: codex", report["issues"])
+                    self.assertTrue(report["permissions"]["issues"])
+                    self.assertNotIn("next", report)
+                    command = " ".join(("gongyu", "doctor", *options)) + suffix
+                    self.assertEqual(report["error"]["hint"], "Resolve the reported issues, then run " + command)
+        self.call("doctor", "--strict", *scope)
 
     def test_doctor_joins_overlay_and_lead_guidance_as_sentences(self):
         self.put(".agents/local/tech-lead.md", "## Active Matrix\n")
@@ -277,12 +302,16 @@ class DoctorTests(HostCase):
         database.write_bytes(b"corrupt")
         report = self.call("doctor", "--strict", code=1)
         self.assertFalse(report["ledger"]["valid"])
-        self.assertTrue(report["ledger"]["error"])
-        self.assertIn("invalid ledger", report["next"])
+        self.assertIn(f"{database}: {report['ledger']['error']}", report["issues"])
+        self.assertEqual(report["summary"]["state"], "needs-attention")
+        self.assertNotIn("next", report)
+        self.assertIn("then run gongyu doctor --strict", report["error"]["hint"])
         self.put(".agents/local/tech-lead.md", OVERLAY + "\nChanged overlay.\n")
         report = self.call("doctor", code=1)
         self.assertEqual(report["summary"]["state"], "needs-attention")
-        self.assertIn("invalid ledger", report["next"])
+        self.assertTrue(report["ledger"]["error"])
+        self.assertNotIn("next", report)
+        self.assertIn("then run gongyu doctor", report["error"]["hint"])
 
     def test_v06_assigned_installation_without_dynamic_files_reuses_agy_skill_link(self):
         self.which.side_effect = lambda name: name

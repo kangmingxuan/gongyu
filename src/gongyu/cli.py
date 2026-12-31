@@ -9,7 +9,7 @@ from difflib import get_close_matches
 from pathlib import Path
 
 from . import __version__, apply, assets, doctor, harnesses, ledger, ledger_values, uninstall
-from .guidance import next_step, usage_hint
+from .guidance import follow, next_step, usage_hint
 from .paths import Homes, absolute, installation_lock
 from .scope import HARNESSES, Scope, UsageError, harness_list
 
@@ -414,7 +414,6 @@ def exception_details(exc, command, *, json_output):
 
 
 def ledger_recovery_hint(args):
-    from .guidance import follow
     home = Path(args.home).expanduser() if args.home else Path.home()
     path = home / ".agents/local/ledger.db"
     return (f"Ledger may be damaged or unreadable: {path}. Stop writers and back up the ledger "
@@ -648,7 +647,11 @@ def main(argv=None):
         hint = step or usage_hint(command_path)
         if cmd == "doctor":
             error_code = "not_converged"
-            message = f"Installation state: {data['summary']['state']}."
+            state = data["summary"]["state"]
+            message = f"Installation state: {state}."
+            if state == "needs-attention":
+                retry = "doctor --strict" if args.strict else "doctor"
+                hint = "Resolve the reported issues, then run " + follow(args, retry)
         elif data["issues"]:
             error_code = "operation_failed"
             message = "\n".join(data["issues"])

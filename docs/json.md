@@ -33,13 +33,15 @@ Gongyu emits `next` in these cases. Text output shows the same step as `Next:`.
 
 | Command and condition | Follow-up |
 | --- | --- |
-| `doctor` reports a state other than `converged` | Preview the required apply, fix the overlay, or review the lead setup, according to the diagnosis. If issues block installation, resolve them before running the preview. |
+| `doctor` reports `fresh`, `needs-onboarding`, or `needs-apply` and has a follow-up | Preview the required apply, fix the overlay, or review the lead setup, according to the diagnosis. |
 | `apply --dry-run` or `apply --check` reports pending changes and no blocking issues | Run apply after reviewing the plan. Resolve any reported overlay problems first. |
 | `apply` completes | Run strict doctor to verify the installation, or correct the reported overlay problems and preview the changes. |
 | A write with `apply` or `uninstall` produces a report with blocking issues | Resolve the issues, then preview the write. |
 | `uninstall --dry-run` reports pending removals and no blocking issues | Run uninstall after reviewing the plan. |
 | `status` reports unassessed assignments | Assess the oldest unassessed assignment in event order. The command includes its full attempt ID and placeholders for the required judgment flags. |
 | `assign` records or replays an unassessed assignment | Assess that assignment after verifying its result. |
+
+When `doctor` reports `needs-attention`, `error.hint` asks you to resolve the reported issues and rerun `doctor` to verify the fix. The command preserves explicit home and scope flags and `--strict` when supplied. Text output shows this instruction as `Hint:`.
 
 ## Installation and Assets
 

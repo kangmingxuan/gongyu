@@ -590,6 +590,9 @@ class HerdrAssetTests(HostCase):
                     self.assertIn("Harnesses", plain)
                     self.assertRegex(plain, r"Runtime\s+herdr")
                     lines = [line.strip(" │") for line in plain.splitlines()]
+                    if not stream.isatty():
+                        harnesses_row = next(i for i, line in enumerate(lines) if line.startswith("Harnesses"))
+                        self.assertRegex(lines[harnesses_row + 1], r"^Runtime\s+herdr$", plain)
                     row = next(i for i, line in enumerate(lines) if self.template.name in line)
                     commands = [(i, line) for i, line in enumerate(lines)
                                 if line.startswith(("- ", "+ ", "command unchanged;"))]

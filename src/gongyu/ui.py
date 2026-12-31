@@ -244,8 +244,8 @@ class Display:
         self.show(self.table(headers, rows, rounded=True, fixed=fixed, padding=padding, defer=False))
 
     def panel(self, title, blocks, style, subtitle=""):
-        commands = any(isinstance(block, DeferredTable) and has_command_rows(block.rows) for block in blocks)
-        if self.stream.isatty() or commands:
+        if self.stream.isatty():
+            commands = any(isinstance(block, DeferredTable) and has_command_rows(block.rows) for block in blocks)
             width = self.console.width if commands and self.console else shutil.get_terminal_size((80, 24)).columns
             def needs_flat(block):
                 if isinstance(block, CommandBlock):
@@ -540,6 +540,8 @@ def doctor(view, args, report):
         view.line("Warning: Routing history could not be verified.", "bold yellow")
     for command in report.get("launch_commands", {}).values():
         view.command("Launch: " + command)
+    if state == "needs-attention":
+        view.command("Hint: " + report["error"]["hint"], "bold cyan")
 
 
 def matrix(view, args, report):

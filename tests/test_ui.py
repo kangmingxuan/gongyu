@@ -212,7 +212,7 @@ class UITests(HostCase):
             text = SGR.sub("", raw)
             self.assertIn("╭", text)
             self.assertIn(f"Status: {labels[state]} ({state})", text)
-            self.assertEqual(text.count("Next:"), int(state != "converged"))
+            self.assertEqual(text.count("Next:"), int(state not in ("converged", "needs-attention")))
             self.assertEqual("Launch:" in text, state == "converged")
             return text
 
@@ -252,6 +252,11 @@ class UITests(HostCase):
         self.put(".agents/gongyu.json", "[]")
         blocked = doctor("needs-attention")
         self.assertLess(blocked.index("[issue]"), blocked.index("Harnesses"))
+        hint = self.call("doctor", code=1)["error"]["hint"]
+        self.assertIn("Hint: " + hint, blocked.splitlines())
+        redirected = self.output("doctor", "--home", self.home, stream=io.StringIO(), code=1)
+        self.assertNotIn("Next:", redirected)
+        self.assertIn("Hint: " + hint, redirected.splitlines())
 
     @has_rich
     def test_converged_doctor_uses_panel_at_80_columns(self):

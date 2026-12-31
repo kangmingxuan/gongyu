@@ -54,11 +54,9 @@ def overlay_next(args, overlay, command="apply"):
 
 def doctor_next(args, report):
     state, overlay, ledger = report["summary"]["state"], report["overlay"], report["ledger"]
-    if state == "converged":
+    if state in ("converged", "needs-attention"):
         return
-    if state == "needs-attention":
-        step = "Resolve the reported issues, then run " + follow(args, "apply --dry-run")
-    elif state == "needs-onboarding" and overlay["status"] not in ("ok", "missing"):
+    if state == "needs-onboarding" and overlay["status"] not in ("ok", "missing"):
         step = overlay_next(args, overlay)
     elif state == "needs-onboarding" and report.get("lead_problems") and overlay["status"] == "ok":
         step = ""

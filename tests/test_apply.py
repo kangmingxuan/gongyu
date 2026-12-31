@@ -224,6 +224,11 @@ class ApplyTests(HostCase):
                     if "unsupported" not in reason:
                         self.assertNotIn("Gongyu release", issue)
                     self.assertEqual(scope.read_bytes(), before)
+            with self.subTest(reason=reason, args="lead set"):
+                error = self.call("lead", "set", "--actor", "owner", "--harness", "codex", "--route", "default",
+                                  "--model", "example", "--effort", "default", code=1)["error"]["message"]
+                self.assertIn(f"Cannot use {scope}: {reason}", error)
+                self.assertIn(step, error)
 
     def test_redirected_receipt_gets_no_restore_advice(self):
         self.call("apply")

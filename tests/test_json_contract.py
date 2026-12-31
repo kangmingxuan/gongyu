@@ -1,6 +1,7 @@
 import ast
 import io
 import json
+import os
 import re
 import sqlite3
 from contextlib import redirect_stderr, redirect_stdout
@@ -87,7 +88,16 @@ class JsonContractTests(HostCase):
         capture("assign error", *assign, "--role", "implementatio", "--attempt-id", "bad", code=2)
         capture("note set", "note", "set", "--harness", "codex", "--note", "Check test output")
         capture("note list", "note", "list")
-        capture("status", "status")
+        plain_status = capture("status", "status")
+        self.assertNotIn("terminal", plain_status["assignments"][0])
+        with patch.dict(os.environ, HC_TERMINAL_ID=""):
+            terminal_status = self.call("status", "--terminals")
+        terminal = terminal_status["assignments"][0].pop("terminal")
+        self.assertEqual(terminal, {
+            "lookup": "unavailable", "address": None, "parent": None, "state": None,
+            "status": None, "exit_code": None, "reason": None, "error": "outside_herdr",
+        })
+        self.assertEqual(terminal_status, plain_status)
         capture("note remove", "note", "remove", "--harness", "codex")
         capture("agent remove error", "agent", "remove", "--actor", "owner", "--reason", "Withdrawn",
                 "--harness", "codex", "--model", "example", "--route", "edge", "--effort", "default", code=1)

@@ -117,7 +117,7 @@ Use `gongyu log` to find assessment IDs, lessons, and past decisions. It shows t
 Each log assessment shows whether work stayed in scope and whether a guardrail breach occurred. Historical assessments can show unknown scope. On `matrix` and `log`, an unknown role returns exit code 2 with a catalog hint.
 
 ```sh
-# Session start, resume, or post-compaction recovery (does not rebuild matrix.md)
+# Read unassessed assignments and active decisions (does not rebuild matrix.md)
 gongyu status
 
 # Read the last five events for a task
@@ -252,13 +252,17 @@ Pass `--scope-clean true` or `--scope-clean false` on every new assessment, incl
 
 An assessment correction must refer to the same task and binding. Guardrail breach assessments cannot be superseded. For `assess`, decisions that accept `--attempt-id`, and `log`, use the exact ID or a unique prefix of at least eight characters. Exact matches win. The compact terminal view of `status` displays full IDs when an eight-character prefix is shared, including by an assessed attempt. For full IDs on a terminal, use `-v` or `--json`. Redirected text shows full IDs by default.
 
+From a Herdr terminal, run `gongyu status --terminals` during session recovery. For each unassessed assignment, Gongyu queries the current Herdr instance by the full attempt ID. At worker launch, pass `--label "gongyu.attempt=ATTEMPT_ID"` to `hc run`. Substitute the full ID returned by `gongyu assign` and pass the entire label value as one argument. Prefer generated IDs or choose custom IDs that are unique across your ledgers.
+
+A `Herdr:` line shows one matching terminal, no labeled terminal, multiple matches, or an unavailable lookup. The existing `Terminal:` field shows the recorded ID. Verify the launch record, parent, and task scope before acting on a match. Assess each attempt manually. The query uses a read-only Herdr listing and runs only when `HC_TERMINAL_ID` is set and there are unassessed assignments. A normal `hc` invocation can wake a stopped core. Plain `gongyu status` reads only the ledger.
+
 `assign` probes the harness CLI version for each new attempt. If the probe fails, pass `--harness-version` with the version number you observed, for example `1.2.3`. Exact replay returns the original version without probing.
 
 ```sh
 # Register an attempt before launch (does not rebuild matrix.md; always pass --trust-level)
 gongyu assign --task-id fix-retry --role implementation \
   --harness codex --model "<codex-primary-model>" --effort high \
-  --mode primary --trust-level trusted --terminal-id t12 --worktree "<worktree-path>"
+  --mode primary --trust-level trusted --worktree "<worktree-path>"
 
 # Score outcome after reading result + verifying git status --porcelain (rebuilds matrix.md)
 # Optional correction/metric flags: --assessor <name> --reason "<why>" --evidence <path>

@@ -32,27 +32,37 @@ def saved_record(path):
     return parse_record(path.read_bytes())
 
 
+DAMAGED_RECORD = "Preserve this file and restore a verified backup of this installation record."
+UNSUPPORTED_RECORD = ("Preserve this file. Use a Gongyu release that supports this record and the ledger, "
+                      "or restore a verified backup of this installation record.")
+
+
 def parse_record(raw):
-    data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"unreadable installation record ({exc}). {DAMAGED_RECORD}") from exc
     version = data.get("schema_version") if isinstance(data, dict) else None
-    if type(version) is not int or version not in (1, 2, 3, 4):
-        raise ValueError("invalid installation record version")
+    if type(version) is not int:
+        raise ValueError(f"invalid installation record version. {DAMAGED_RECORD}")
+    if version not in (1, 2, 3, 4):
+        raise ValueError(f"unsupported installation record version {version}. {UNSUPPORTED_RECORD}")
     keys = {"schema_version", "gongyu_version", "harnesses", "runtime"}
     if version == 1:
         keys.add("manuals")
     if version >= 3:
         keys.add("herdr_assets")
     if set(data) != keys:
-        raise ValueError("unexpected or missing installation record fields")
+        raise ValueError(f"unexpected or missing installation record fields. {DAMAGED_RECORD}")
     names = data["harnesses"]
     if (not isinstance(data["gongyu_version"], str)
             or not re.fullmatch(r"\d+\.\d+\.\d+", data["gongyu_version"])
             or not isinstance(names, list) or not names or any(n not in HARNESSES for n in names)
             or len(names) != len(set(names)) or data["runtime"] not in ("herdr", "none")):
-        raise ValueError("invalid installation record values")
+        raise ValueError(f"invalid installation record values. {DAMAGED_RECORD}")
     if version == 1 and (data["manuals"] not in ("generate", "existing")
                          or (data["runtime"] == "none" and data["manuals"] != "existing")):
-        raise ValueError("invalid installation record values")
+        raise ValueError(f"invalid installation record values. {DAMAGED_RECORD}")
     if version >= 3:
         herdr.validate_ownership(data["herdr_assets"], with_program_digests=version == 4)
     return data

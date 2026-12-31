@@ -202,6 +202,47 @@ class ApplyTests(HostCase):
         self.assertEqual(diag["summary"]["state"], "needs-attention")
         self.assertEqual(len([s for s in diag["issues"] if "missing from PATH" in s]), 2)
 
+    def test_unusable_receipt_gives_cause_specific_recovery_and_stays_unchanged(self):
+        self.call("apply")
+        scope = self.home / ".agents/gongyu.json"
+        data = json.loads(scope.read_bytes())
+        cases = (
+            (json.dumps(dict(data, schema_version=99)), "unsupported installation record version 99",
+             "Use a Gongyu release that supports this record"),
+            ('{"schema_version": 2,', "unreadable installation record", "restore a verified backup"),
+            (json.dumps(dict(data, runtime="other")), "invalid installation record values", "restore a verified backup"),
+        )
+        for content, reason, step in cases:
+            scope.write_text(content, encoding="utf-8")
+            before = scope.read_bytes()
+            for args in (("apply", "--dry-run"), ("apply",), ("doctor",), ("uninstall", "--dry-run")):
+                with self.subTest(reason=reason, args=args):
+                    issue = next(i for i in self.call(*args, code=1)["issues"] if str(scope) in i)
+                    self.assertIn(reason, issue)
+                    self.assertIn(step, issue)
+                    self.assertNotIn("..", issue)
+                    if "unsupported" not in reason:
+                        self.assertNotIn("Gongyu release", issue)
+                    self.assertEqual(scope.read_bytes(), before)
+            with self.subTest(reason=reason, args="lead set"):
+                error = self.call("lead", "set", "--actor", "owner", "--harness", "codex", "--route", "default",
+                                  "--model", "example", "--effort", "default", code=1)["error"]["message"]
+                self.assertIn(f"Cannot use {scope}: {reason}", error)
+                self.assertIn(step, error)
+
+    def test_redirected_receipt_gets_no_restore_advice(self):
+        self.call("apply")
+        scope = self.home / ".agents/gongyu.json"
+        target = self.home / "elsewhere.json"
+        target.write_bytes(scope.read_bytes())
+        if os.name == "nt" and not paths.can_create_symlinks():
+            self.skipTest("Host cannot create symlinks")
+        scope.unlink()
+        scope.symlink_to(target)
+        report = self.call("apply", "--dry-run", code=1)
+        self.assertTrue(report["issues"])
+        self.assertNotIn("verified backup", json.dumps(report))
+
     def test_readonly_scope_conflict_blocks_other_writes(self):
         self.call("apply")
         scope = self.home / ".agents/gongyu.json"

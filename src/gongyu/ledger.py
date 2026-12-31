@@ -1578,7 +1578,11 @@ def run(home, args):
         if command == "lead_remove" and database_info(path) is None:
             return write_lead(None, args, None)
         if command in ("worker_add", "lead_set"):
-            receipt = saved_record(home / ".agents/gongyu.json")
+            record = home / ".agents/gongyu.json"
+            try:
+                receipt = saved_record(record)
+            except ValueError as exc:
+                raise ValueError(f"Cannot use {record}: {exc}") from exc
             selected = receipt["harnesses"] if receipt else []
             if args.harness not in selected:
                 if command == "lead_set":

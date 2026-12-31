@@ -34,6 +34,18 @@ class ScopeTests(HostCase):
             with self.subTest(record=record), self.assertRaises(ValueError):
                 parse_record(json.dumps(record).encode())
 
+    def test_record_errors_name_a_cause_specific_recovery(self):
+        record = dict(schema_version=2, gongyu_version="1.0.0", harnesses=["codex"], runtime="none")
+        with self.assertRaisesRegex(ValueError, "unsupported installation record version 5. .*supports this record"):
+            parse_record(json.dumps(dict(record, schema_version=5)).encode())
+        for raw in (b"\xff", b"[]", b"{", json.dumps(dict(record, extra=1)).encode()):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "restore a verified backup") as caught:
+                parse_record(raw)
+            self.assertNotIn("Gongyu release", str(caught.exception))
+        with self.assertRaises(ValueError) as caught:
+            parse_record(json.dumps(dict(record, schema_version=3, herdr_assets={"templates": 1})).encode())
+        self.assertNotIn("Preserve this file", str(caught.exception))
+
     def test_absolute_home_without_ambient_user_profile(self):
         self.seed_permission_baseline("codex")
         with patch.object(Path, "home", side_effect=RuntimeError("no ambient home")):

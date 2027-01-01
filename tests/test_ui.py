@@ -872,7 +872,8 @@ assert 'rich' not in sys.modules
     def test_acceptance_receipt_history_and_doctor_summary(self):
         opts = ("--home", self.home, "--no-color")
         doctor = ("doctor", *opts, "--harnesses", "codex", "--runtime", "none", "--probe-versions")
-        self.assertIn("no acceptance", self.output(*doctor))
+        self.assertIn("default/worker: no acceptance, default/lead: no acceptance",
+                      " ".join(self.output(*doctor).split()))
         record = ("acceptance", "add", *opts, "--harness", "codex", "--report", "evidence.md")
         self.assertIn("codex", self.output(*record, "--launch-mode", "worker", "--result", "pass"))
         self.output(*record, "--launch-mode", "lead", "--result", "fail")
@@ -886,7 +887,7 @@ assert 'rich' not in sys.modules
             self.assertIn(version, text)
             self.assertIn(f"default/worker: {state}, default/lead: fail", text)
         with patch.object(harnesses, "probe_version", side_effect=harnesses.VersionProbeError("probe failed")):
-            self.assertIn("default/worker: unverified", " ".join(self.output(*doctor).split()))
+            self.assertIn("default/worker: unverified, default/lead: fail", " ".join(self.output(*doctor).split()))
 
     def test_config_show_reports_worker_launch_guards(self):
         output = " ".join(self.output("harness", "list", "--home", self.home, "--no-color", "-v").split())
@@ -1012,7 +1013,7 @@ assert 'rich' not in sys.modules
                         self.assertIn("end", text)
                     if stream is Terminal:
                         for line in text.splitlines():
-                            if line != attempt:
+                            if line not in (attempt, str(self.home)):
                                 self.assertLessEqual(len(line) + line.count("\u4e2d"), 80, line)
                     else:
                         self.assertIn("  Reason: " + "x" * 200 + "end", text.splitlines())

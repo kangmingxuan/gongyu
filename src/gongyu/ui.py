@@ -1332,8 +1332,11 @@ def render(args, report, stream):
         return
     view = Display(stream, args.no_color)
     if args.command == "worktree":
-        for field in ("path", "branch", "base", "commit"):
-            view.show(view.text(f"{field.title()}: {report[field]}"), line=True)
+        fields = (("path", "branch", "base", "commit") if args.operation == "add"
+                  else ("path", "branch", "commit", "worktree", "branch_ref"))
+        for field in fields:
+            label = field.replace("_", " ").capitalize()
+            view.show(view.text(f"{label}: {report[field]}"), line=True)
         return
     protect_paths(view, args, report)
     command = args.command

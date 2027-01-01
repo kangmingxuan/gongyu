@@ -915,7 +915,7 @@ def render(rows, notice=""):
 
 def open_items(db, at, *, abbreviate=False):
     # Prefix resolution includes closed assignments and gives exact IDs precedence.
-    rows = db.execute("""WITH collisions AS (
+    rows = db.execute(f"""WITH collisions AS (
             SELECT substr(attempt_id, 1, :length) AS prefix FROM assignments
             WHERE :abbreviate GROUP BY prefix HAVING COUNT(*) > 1
         )
@@ -926,7 +926,7 @@ def open_items(db, at, *, abbreviate=False):
         FROM assignments a JOIN events e ON e.id=a.event_id JOIN bindings b ON b.id=e.binding_id
         JOIN agents g ON g.id=b.agent_id
         LEFT JOIN collisions ON collisions.prefix=substr(a.attempt_id, 1, :length)
-        WHERE NOT EXISTS (SELECT 1 FROM assessments s WHERE s.attempt_id=a.attempt_id) ORDER BY e.id""",
+        WHERE {PENDING} ORDER BY e.id""",
         {"abbreviate": abbreviate, "length": MIN_PREFIX})
     assignments = []
     for row in rows:

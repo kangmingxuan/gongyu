@@ -123,9 +123,15 @@ class HarnessRegistryTests(unittest.TestCase):
                        "verify that the sole push destination is the PR's source repository.",
                        "verify that no worktree has the branch checked out.",
                        "Stop on a mismatch or doubt.",
-                       "delete this task's merged branches under the Step 4 cleanup rule, "
-                       "and skip each ref that is already gone;"):
+                       "Use `gongyu worktree remove` for the local compare-and-delete and checkout check",
+                       "perform remote deletion and the sole-push-destination check manually.",
+                       "Apply the Step 4 cleanup rule and run "
+                       "`gongyu worktree remove --repo DIR --branch BRANCH --commit PR_HEAD_OID`.",
+                       "Use `--keep-branch` to remove a clean checkout whose branch must stay.",
+                       "Workers never run cleanup."):
             self.assertIn(clause, role)
+        self.assertIn("After final acceptance and `gongyu assess`, clean up only this session's "
+                      "task-owned workers with `hc kill T`, then `hc rm T`.", role)
 
     def test_lead_program_launch_arguments(self):
         programs = json.loads(assets.read("herdr/programs.json.template"))["programs"]

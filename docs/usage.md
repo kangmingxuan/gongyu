@@ -258,6 +258,22 @@ The root comes from `worktrees.directory` in Herdr App's `settings.json`. Gongyu
 
 Herdr checks in `gongyu doctor` now reject duplicate settings keys, nonfinite JSON values, and invalid worktree directories, including relative paths and outer whitespace. Fix the settings before creating a worktree. If Git fails during creation or verification, inspect the reported destination, registration, and branch before retrying. Git hooks and filters can run during checkout. Use a trusted, stable destination directory.
 
+### Remove a Worker Worktree
+
+After final acceptance and assessment, verify the task owns the checkout and branch. For a merged task, verify the merge, the PR head commit at merge, and that no open PR targets the branch. Exclude default, protected, release, and shared branches. Stop and remove the task-owned worker terminals before you run cleanup.
+
+Run the command from inside the owning Herdr session and outside the target checkout. Use the dispatch home and the same Herdr worktree root you used for creation. Replace `PR_HEAD_OID` with the verified full lowercase commit ID.
+
+```sh
+gongyu worktree remove --repo . --branch feat/example --commit PR_HEAD_OID
+```
+
+Gongyu checks the local checkout, branch tip, index, and files, including ignored files. It refuses if the complete Herdr listing reports a live or finished terminal in the checkout or the ledger has an overlapping unassessed attempt. These checks establish local state. Task ownership, PR state, and remote branch cleanup require separate verification.
+
+Gongyu removes the clean checkout, then deletes its local branch only if the branch still points to the supplied commit. Use `--keep-branch` when the branch must stay, such as before a PR merges or after deciding to preserve a shadow branch. If the checkout is already absent, the same branch checks apply before branch deletion. If both are absent, the command succeeds without a change.
+
+The home lock serializes cooperating Gongyu writers that use the same home. Git, Herdr, and other processes can still change state. Keep the target idle through cleanup. The two writes are not atomic. If cleanup fails after a write, inspect the reported paths, registration, and local ref.
+
 ### Assignment and Assessment
 
 Run `gongyu role list` to choose a declared role. Run `gongyu harness list -v` to check the harness's default route and captured effort choices. For a new attempt, provide `--effort` and `--trust-level`. Use `default` for the harness default. If a value falls outside the harness's captured choices, a new assignment warns and records the supplied effort. Verify the effective value in the harness. New attempts use the configured route. An explicit `--route` must match it.

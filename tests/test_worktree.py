@@ -20,7 +20,7 @@ class Terminal(io.StringIO):
         return True
 
 
-class WorktreeTests(unittest.TestCase):
+class WorktreeFixture(unittest.TestCase):
     def setUp(self):
         self.executable = harnesses.resolve_executable("git")
         self.assertIsNotNone(self.executable, "Git is required for worktree tests")
@@ -43,13 +43,18 @@ class WorktreeTests(unittest.TestCase):
         self.git("add", "file")
         self.git("commit", "-qm", "fixture")
         self.oid = self.git("rev-parse", "HEAD")
-        self.enterContext(patch("gongyu.cli.ledger.run", side_effect=AssertionError("Unexpected ledger access")))
 
     def git(self, *args, repo=None):
         process = subprocess.run([self.executable, "-C", str(repo or self.repo), *map(str, args)],
                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
         self.assertEqual(process.returncode, 0, process.stderr.decode("utf-8", "replace"))
         return os.fsdecode(process.stdout).rstrip("\r\n")
+
+
+class WorktreeTests(WorktreeFixture):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("gongyu.cli.ledger.run", side_effect=AssertionError("Unexpected ledger access")))
 
     def call(self, *, repo=None, branch="feat/example", base="HEAD", home=True, flags=(), code=0,
              as_json=True, terminal=False):

@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from concurrent.futures import Future, wait
+from pathlib import Path
 from threading import Thread
 from time import monotonic
 
@@ -13,6 +14,7 @@ from .text import unique_keys
 
 
 OUTPUT_LIMIT = 64 * 1024
+FULL_LIST_LIMIT = 512 * 1024
 QUERY_TIMEOUT = 2
 TOTAL_TIMEOUT = 5
 LABEL = "gongyu.attempt="
@@ -23,7 +25,7 @@ class OutputTooLarge(Exception):
     pass
 
 
-def capture_listing(argv, timeout):
+def capture_listing(argv, timeout, *, limit=OUTPUT_LIMIT):
     deadline = monotonic() + timeout
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, shell=False)
@@ -32,7 +34,7 @@ def capture_listing(argv, timeout):
     def read_stdout():
         try:
             with proc.stdout as stream:
-                data = stream.read(OUTPUT_LIMIT + 1)
+                data = stream.read(limit + 1)
             output.set_result(data)
         except Exception as exc:
             output.set_exception(exc)
@@ -44,7 +46,7 @@ def capture_listing(argv, timeout):
         if not completed:
             raise subprocess.TimeoutExpired(argv, timeout)
         data = output.result()
-        if len(data) > OUTPUT_LIMIT:
+        if len(data) > limit:
             raise OutputTooLarge()
         return proc.wait(timeout=max(0, deadline - monotonic())), data
     finally:
@@ -62,9 +64,13 @@ def terminal_result(lookup, *, error=None, row=None):
     }
 
 
+def decode_listing(data):
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=reject_nonfinite)
+
+
 def parse_listing(data):
     try:
-        payload = json.loads(data.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=reject_nonfinite)
+        payload = decode_listing(data)
     except (ValueError, RecursionError):
         return terminal_result("unavailable", error="bad_response")
     rows = payload.get("terminals") if isinstance(payload, dict) else None
@@ -81,6 +87,29 @@ def parse_listing(data):
     if len(rows) > 1:
         return terminal_result("ambiguous")
     return terminal_result("found", row=rows[0])
+
+
+def parse_full_listing(data):
+    payload = decode_listing(data)
+    rows = payload.get("terminals") if isinstance(payload, dict) else None
+    hidden = payload.get("hidden_finished", 0) if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or type(hidden) is not int or hidden != 0:
+        raise ValueError("expected a complete terminal list")
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("address"), str) or not row["address"]
+                or row.get("state") not in ("live", "finished")
+                or not isinstance(row.get("cwd"), str) or "\0" in row["cwd"]
+                or not Path(row["cwd"]).is_absolute()):
+            raise ValueError("expected a terminal address, state, and absolute cwd")
+    return rows
+
+
+def resolve_hc():
+    executable = harnesses.resolve_executable("hc")
+    if (executable and os.path.isabs(executable)
+            and (os.name != "nt" or executable.lower().endswith(".exe"))):
+        return executable
+    return None
 
 
 def probe(executable, attempt_id, timeout):
@@ -110,9 +139,8 @@ def enrich(assignments):
     deadline = monotonic() + TOTAL_TIMEOUT
     stop = None
     try:
-        executable = harnesses.resolve_executable("hc")
-        if (not executable or not os.path.isabs(executable)
-                or (os.name == "nt" and not executable.lower().endswith(".exe"))):
+        executable = resolve_hc()
+        if executable is None:
             stop = "hc_not_found"
     except Exception:
         stop = "exec_failed"

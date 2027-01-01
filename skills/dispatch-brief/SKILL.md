@@ -44,7 +44,7 @@ If the task needs a capability, name it and include “Report blocked at once if
 ## Naming & copyable skeletons
 
 - **Paths**: `~/.agents/local/runs/<YYYY>/<MM>/<YYYY-MM-DD>-<topic>/`; files `brief-<worker>-r<round>.md`, `result-<worker>-r<round>.md`, `contract.md`. Use lowercase kebab-case for the topic. Give distinct tasks distinct IDs. Keep the same task ID across retries. For a shared `brief.md`, put each worker's `attempt_id`, result path, and literal `done`/`blocked` commands in its launch pointer and mark those fields `see launch pointer`.
-- **Branch & worktree**: Use `<type>/<short-topic>` (lowercase kebab-case) unless repository conventions differ. Run `gongyu worktree add --repo DIR --branch TYPE/SHORT-TOPIC --base REF` to create and verify the worktree.
+- **Branch & worktree**: Use `<type>/<short-topic>` (lowercase kebab-case) unless repository conventions differ. Run `gongyu worktree add --repo DIR --branch TYPE/SHORT-TOPIC --base REF` to create and verify the worktree. The Tech Lead uses `gongyu worktree remove --repo DIR --branch BRANCH --commit PR_HEAD_OID` for verified cleanup under Step 4.
 - **Callback (one line, wakeup only)**: `hc send <parent-id> "<done|blocked|progress>: <task_id> [<round, worker, or milestone>] — <result file name>"` (interpolate `$HC_TERMINAL_ID`; put any milestone in `[...]` and keep the result filename suffix). The Tech Lead reads the result file in full and checks `git status --porcelain`.
 
 **Brief skeleton:**

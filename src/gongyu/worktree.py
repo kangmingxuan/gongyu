@@ -231,7 +231,7 @@ def release_empty(path, original):
 def same_path(first, second):
     try:
         return os.path.samestat(first.stat(), second.stat())
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return paths.identity(first) == paths.identity(second)
 
 

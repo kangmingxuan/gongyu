@@ -270,7 +270,11 @@ gongyu worktree remove --repo . --branch feat/example --commit PR_HEAD_OID
 
 Gongyu checks the local checkout, branch tip, index, and files, including ignored files. It refuses if the complete Herdr listing reports a live or finished terminal in the checkout or the ledger has an overlapping unassessed attempt. These checks establish local state. Task ownership, PR state, and remote branch cleanup require separate verification.
 
-Gongyu removes the clean checkout, then deletes its local branch only if the branch still points to the supplied commit. Use `--keep-branch` when the branch must stay, such as before a PR merges or after deciding to preserve a shadow branch. If the checkout is already absent, the same branch checks apply before branch deletion. If both are absent, the command succeeds without a change.
+An unassessed attempt with an unverifiable worktree path also blocks cleanup. Verify the result of the named attempt before you assess it.
+
+Git's ref listing omits dangling symbolic refs. Gongyu checks configured remote HEADs directly. With the files backend, it also inspects loose branch, remote HEAD, and worktree-private refs. With reftable, it requires a clean, read-only Git connectivity check to detect refs omitted from the listing. A broken ref elsewhere in the checked store, failed check, or unsupported backend blocks removal.
+
+Gongyu removes the clean checkout, then deletes its local branch only if the branch still points to the supplied commit. Use `--keep-branch` when the branch must stay, such as before a PR merges or after deciding to preserve a shadow branch. If the checkout is already absent, the same branch checks apply before branch deletion. If both are absent and the checks pass, the command succeeds without a change.
 
 The home lock serializes cooperating Gongyu writers that use the same home. Git, Herdr, and other processes can still change state. Keep the target idle through cleanup. The two writes are not atomic. If cleanup fails after a write, inspect the reported paths, registration, and local ref.
 

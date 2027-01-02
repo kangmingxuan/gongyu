@@ -127,6 +127,10 @@ class HarnessRegistryTests(unittest.TestCase):
                        "perform remote deletion and the sole-push-destination check manually.",
                        "Apply the Step 4 cleanup rule and run "
                        "`gongyu worktree remove --repo DIR --branch BRANCH --commit PR_HEAD_OID`.",
+                       "For a merged task branch without a worktree, run the same command after the same PR checks.",
+                       "It reports `worktree: absent`.",
+                       "Delete the remote branch manually under Step 4.",
+                       "Skip each ref that is already gone.",
                        "Use `--keep-branch` to remove a clean checkout whose branch must stay.",
                        "Workers never run cleanup."):
             self.assertIn(clause, role)

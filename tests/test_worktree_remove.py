@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from tests import test_worktree
 
-from gongyu import paths, terminal_activity, worktree
+from gongyu import paths, terminal_activity, worktree, worktree_remove
 from gongyu.cli import main
 
 
@@ -29,7 +29,6 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
         self.git("add", ".gitignore", "tracked/file")
         self.git("commit", "-qm", "fixture layout")
         self.oid = self.git("rev-parse", "HEAD")
-        self.configured_path = self.output / "source/feat-example"
         self.make_checkout()
         self.fake = self.root / ("hc.exe" if os.name == "nt" else "hc")
         self.fake.touch()
@@ -78,8 +77,8 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
         files = {str(file.relative_to(self.path)): file.read_bytes() for file in self.path.rglob("*")
                  if file.is_file()}
         index = self.admin / "index"
-        info = index.stat()
-        signature = info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, index.read_bytes()
+        info = paths.entry(index)
+        signature = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, index.read_bytes()) if info else None
         refs = self.git("for-each-ref", "--format=%(refname) %(objectname) %(symref)")
         # The listing omits dangling symrefs, so also snapshot the loose branch files.
         heads = self.repo / ".git/refs/heads"
@@ -129,6 +128,20 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
         self.assertEqual((result["worktree"], result["branch_ref"]), ("absent", "deleted"))
         self.assertNotIn(self.ref, self.git("show-ref"))
 
+    def test_branch_only_kept(self):
+        self.git("worktree", "remove", self.path)
+        result = self.remove(flags=("--keep-branch",))
+        self.assertEqual((result["worktree"], result["branch_ref"]), ("absent", "kept"))
+        self.assertEqual(self.git("rev-parse", self.ref), self.oid)
+
+    def test_branch_only_refuses_moved_or_symbolic_ref(self):
+        self.git("worktree", "remove", self.path)
+        self.git("commit", "--allow-empty", "-qm", "advanced")
+        self.git("update-ref", self.ref, "HEAD")
+        self.refused("moved from the pinned commit")
+        self.git("symbolic-ref", self.ref, "refs/heads/main")
+        self.refused("is symbolic")
+
     def test_dirty_paths(self):
         fixtures = ("untracked", "local-file", "local-dir/file", "local-dir/nested", "tracked", "file")
         for name in fixtures:
@@ -166,7 +179,7 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
                 file = self.path / "file"
                 file.write_bytes(b"only copy")
                 self.assertEqual(self.git("--no-optional-locks", "status", "--porcelain", repo=self.path), "")
-                self.refused("index")
+                self.refused("unsupported flag")
                 file.write_bytes(b"fixture\n")
                 self.git("update-index", "--no-" + flag, "file", repo=self.path)
 
@@ -176,7 +189,16 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
         result = subprocess.run([self.executable, "-C", str(self.path), "update-index", "--index-info"],
                                 input=f"100644 {oid} 1\tfile\n".encode(), capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.refused("dirty")
+        self.refused("dirty status records")
+        run = worktree.Git.run
+
+        def clean_status(git, *args, **kwargs):
+            if args[0] == "status":
+                return subprocess.CompletedProcess(args, 0, b"", b"")
+            return run(git, *args, **kwargs)
+
+        with patch.object(worktree.Git, "run", clean_status):
+            self.refused("an unmerged entry at 'file'")
 
     def test_initialized_submodule(self):
         self.git("worktree", "remove", self.path)
@@ -252,6 +274,76 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
         self.git("symbolic-ref", remote + "HEAD", remote + self.branch)
         self.refused("remote HEAD")
 
+    def use_reftable_checkout(self):
+        self.repo = self.root / "reftable"
+        args = [self.executable, "init", "-q", "--template=", "-b", "main",
+                "--object-format=sha256", "--ref-format=reftable", str(self.repo)]
+        result = subprocess.run(args, capture_output=True, timeout=30)
+        if result.returncode and b"unknown option" in result.stderr:
+            self.skipTest("Git does not support reftable")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.git("commit", "--allow-empty", "-qm", "reftable fixture")
+        self.oid = self.git("rev-parse", "HEAD")
+        self.make_checkout()
+
+    def test_dangling_private_ref_files(self):
+        ref = "refs/worktree/private/saved"
+        self.git("symbolic-ref", ref, "refs/heads/missing", repo=self.path)
+        self.refused("private refs under refs/worktree")
+        self.assertEqual(self.git("symbolic-ref", ref, repo=self.path), "refs/heads/missing")
+
+    def test_dangling_private_ref_reftable(self):
+        self.use_reftable_checkout()
+        ref = "refs/worktree/private/saved"
+        self.git("symbolic-ref", ref, "refs/heads/missing", repo=self.path)
+        self.refused("reftable refs")
+        self.assertEqual(self.git("symbolic-ref", ref, repo=self.path), "refs/heads/missing")
+
+    def test_unconfigured_dangling_remote_head_files(self):
+        remote = "refs/remotes/team/upstream/"
+        self.git("symbolic-ref", remote + "HEAD", remote + self.branch)
+        self.refused("matches remote HEAD")
+        self.assertEqual(self.git("symbolic-ref", remote + "HEAD"), remote + self.branch)
+
+    def test_configured_dangling_remote_head_reftable(self):
+        self.use_reftable_checkout()
+        remote = "refs/remotes/team/upstream/"
+        self.git("remote", "add", "team/upstream", self.root / "unused")
+        self.git("symbolic-ref", remote + "HEAD", remote + self.branch)
+        self.refused("matches remote HEAD")
+        self.assertEqual(self.git("symbolic-ref", remote + "HEAD"), remote + self.branch)
+
+    def test_unconfigured_dangling_remote_head_reftable(self):
+        self.use_reftable_checkout()
+        remote = "refs/remotes/team/upstream/"
+        self.git("symbolic-ref", remote + "HEAD", remote + self.branch)
+        self.refused("reftable refs")
+        self.assertEqual(self.git("symbolic-ref", remote + "HEAD"), remote + self.branch)
+
+    def test_dangling_case_alias_files(self):
+        alias = "refs/heads/FEAT/example"
+        if (self.repo / ".git" / alias).exists():
+            # Case-insensitive volumes cannot store both names at once.
+            self.git("worktree", "remove", self.path)
+            self.git("branch", "-D", self.branch)
+        self.git("symbolic-ref", alias, "refs/heads/missing")
+        self.refused("only in case")
+        self.assertEqual(self.git("symbolic-ref", alias), "refs/heads/missing")
+
+    def test_dangling_case_alias_reftable(self):
+        self.use_reftable_checkout()
+        alias = "refs/heads/FEAT/example"
+        self.git("symbolic-ref", alias, "refs/heads/missing")
+        self.refused("reftable refs")
+        self.assertEqual(self.git("symbolic-ref", alias), "refs/heads/missing")
+
+    def test_clean_reftable_remove_and_repeat(self):
+        self.use_reftable_checkout()
+        result = self.remove()
+        self.assertEqual((result["worktree"], result["branch_ref"]), ("removed", "deleted"))
+        result = self.remove()
+        self.assertEqual((result["worktree"], result["branch_ref"]), ("absent", "absent"))
+
     def test_detached_rebase_elsewhere_reserves_branch(self):
         elsewhere = self.root / "elsewhere"
         self.git("worktree", "add", "-q", "--detach", elsewhere, self.oid)
@@ -269,9 +361,9 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
 
     def test_target_registered_to_another_branch_or_detached(self):
         self.git("switch", "-qc", "other", repo=self.path)
-        self.refused("registered")
+        self.refused("registered to another branch or detached")
         self.git("switch", "-q", "--detach", repo=self.path)
-        self.refused("registered")
+        self.refused("registered to another branch or detached")
 
     def test_unregistered_directory_and_branch_elsewhere(self):
         original = self.path
@@ -317,7 +409,8 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
             with patch.object(terminal_activity, "capture_listing", side_effect=exc):
                 self.refused("terminal listing")
         with patch.dict(os.environ, HC_TERMINAL_ID=""):
-            self.refused("Herdr")
+            error = self.refused("owning Herdr session")
+            self.assertIn("owning Herdr GUI session", error["hint"])
         with patch.object(worktree.harnesses, "resolve_executable", return_value="hc"):
             self.refused("absolute")
 
@@ -346,6 +439,7 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
                 self.record_attempt(name, attempt)
                 error = self.refused(attempt)
                 self.assertIn("fixture-task", error["message"])
+                self.assertIn("Assess the attempt after you verify its result", error["hint"])
                 self.assess_attempt(attempt)
 
     def test_assessed_attempt_is_ignored(self):
@@ -445,6 +539,17 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
         self.assertIn("remove it by hand", error["hint"])
         self.assertEqual((self.path / "leftover").read_bytes(), b"only copy")
 
+    def test_removal_timeout_has_single_sentence_boundary(self):
+        run = worktree.Git.run
+
+        def time_out(git, *args, **kwargs):
+            if args[:2] == ("worktree", "remove"):
+                raise worktree.WorktreeError("Git timed out.")
+            return run(git, *args, **kwargs)
+
+        with patch.object(worktree.Git, "run", time_out):
+            self.refused("Git timed out. Worktree: unverified")
+
     def test_ref_write_failure_reports_that_worktree_was_removed(self):
         run = worktree.Git.run
 
@@ -472,6 +577,89 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
             self.skipTest("This volume distinguishes composed and decomposed names")
         self.listing(self.terminal_row(alias / "tracked"))
         self.refused("t101", branch="feat/caf\u00e9")
+
+    @unittest.skipUnless(sys.platform == "darwin", "Requires macOS Unicode path comparison")
+    def test_mac_terminal_unicode_alias_when_checkout_absent(self):
+        branch = "feat/caf\u00e9"
+        self.make_checkout(branch)
+        alias = self.path.with_name("feat-cafe\u0301")
+        self.git("worktree", "remove", self.path)
+        self.listing(self.terminal_row(alias / "tracked"))
+        self.refused("t101 (live)", branch=branch)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Requires macOS Unicode path comparison")
+    def test_mac_ledger_unicode_alias_when_checkout_absent(self):
+        branch = "feat/caf\u00e9"
+        self.make_checkout(branch)
+        alias = self.path.with_name("feat-cafe\u0301")
+        self.git("worktree", "remove", self.path)
+        database = self.record_attempt(str(alias))
+        before = database.read_bytes()
+        self.refused("fixture-attempt' for task 'fixture-task' overlaps", branch=branch)
+        self.assertEqual(database.read_bytes(), before)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Requires macOS Unicode path comparison")
+    def test_mac_existing_unicode_ancestor_when_checkout_absent(self):
+        root = self.root / "caf\u00e9"
+        root.mkdir()
+        alias = self.root / "cafe\u0301"
+        if not alias.exists():
+            self.skipTest("This volume distinguishes composed and decomposed names")
+        self.git("worktree", "remove", self.path)
+        self.settings.write_text(json.dumps({"worktrees": {"directory": str(root)}}), encoding="utf-8")
+        old_path = alias / self.repo.name / self.path.name
+        self.record_attempt(str(old_path))
+        self.listing(self.terminal_row(old_path / "tracked"))
+        self.refused("t101 (live)")
+        self.listing()
+        self.refused("fixture-attempt' for task 'fixture-task' overlaps")
+
+    @unittest.skipUnless(sys.platform == "darwin", "Requires macOS Unicode path comparison")
+    def test_mac_prunable_unicode_registration_when_checkout_absent(self):
+        self.path = self.path.with_name("feat-cafe\u0301")
+        self.git("worktree", "add", "-q", "--detach", self.path)
+        self.admin = Path(self.git("rev-parse", "--absolute-git-dir", repo=self.path))
+        shutil.rmtree(self.path)
+        self.git("branch", "feat/caf\u00e9")
+        self.refused("prunable", branch="feat/caf\u00e9")
+
+    def test_unrelated_terminal_below_a_file(self):
+        parent = self.root / "former terminal directory"
+        parent.touch()
+        self.listing(self.terminal_row(parent / "child", "finished"))
+        self.assertEqual(self.remove()["worktree"], "removed")
+
+    def test_unrelated_prunable_registration_below_a_file(self):
+        parent = self.root / "former checkout directory"
+        parent.mkdir()
+        elsewhere = parent / "child"
+        self.git("worktree", "add", "-q", "--detach", elsewhere)
+        admin = Path(self.git("rev-parse", "--absolute-git-dir", repo=elsewhere))
+        shutil.rmtree(parent)
+        parent.touch()
+        self.assertEqual(self.remove()["worktree"], "removed")
+        self.assertTrue(admin.exists())
+
+    def test_ordinary_file_in_worktree_admin_parent(self):
+        metadata = self.admin.parent / ".DS_Store"
+        metadata.write_bytes(b"fixture")
+        self.assertEqual(self.remove()["worktree"], "removed")
+        self.assertEqual(metadata.read_bytes(), b"fixture")
+
+    def test_link_in_worktree_admin_parent_is_refused(self):
+        target = self.root / "unrelated"
+        target.mkdir()
+        link = self.admin.parent / "linked"
+        if os.name == "nt":
+            paths.create_junction(link, target)
+        else:
+            link.symlink_to(target, target_is_directory=True)
+        self.refused("Cannot verify worktree reservations through a link")
+
+    def test_nested_git_case_variant_is_refused(self):
+        (self.path / "tracked/.GIT").mkdir()
+        with self.assertRaisesRegex(worktree.WorktreeError, "nested Git data"):
+            worktree_remove.check_nested_git(self.path)
 
     def test_text_and_help(self):
         for tty in (False, True):

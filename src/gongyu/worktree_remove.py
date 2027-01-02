@@ -3,6 +3,8 @@
 import os
 import stat
 import subprocess
+import sys
+import unicodedata
 from pathlib import Path
 
 from . import ledger, paths, terminal_activity
@@ -21,23 +23,51 @@ OPERATION_FILES = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "AUTO_MERGE", "
 RESERVATION_FILES = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
 LEFTOVER_HINT = "Inspect the unregistered directory and remove it by hand before retrying."
 TERMINAL_HINT = "Check the owning Herdr session and verify its full terminal listing."
+ASSESS_HINT = "Assess the attempt after you verify its result."
 
 
-def inside(candidate, directory):
-    """Match normalized paths and filesystem aliases of existing ancestors."""
-    if paths.identity(candidate).is_relative_to(paths.identity(directory)):
-        return True
-    try:
-        original = directory.stat()
-    except FileNotFoundError:
-        return False
-    resolved = candidate.resolve()
-    for ancestor in (resolved, *resolved.parents):
+def existing_ancestors(path):
+    for ancestor in (path, *path.parents):
         try:
-            if os.path.samestat(ancestor.stat(), original):
-                return True
-        except FileNotFoundError:
+            yield ancestor, ancestor.stat()
+        except (FileNotFoundError, NotADirectoryError):
             continue
+
+
+def resolve_for_comparison(path):
+    try:
+        return path.resolve()
+    except NotADirectoryError:
+        # Some Windows path resolvers reject descendants of a regular file.
+        for ancestor, _ in existing_ancestors(path):
+            return ancestor.resolve() / path.relative_to(ancestor)
+        raise
+
+
+def comparable_parts(parts, fold_case):
+    if fold_case:
+        parts = tuple(part.casefold() for part in parts)
+    if sys.platform == "darwin":
+        parts = tuple(unicodedata.normalize("NFC", part) for part in parts)
+    return parts
+
+
+def inside(candidate, directory, *, exact=False):
+    """Compare the directory's nearest existing ancestor and its missing tail."""
+    target = resolve_for_comparison(directory)
+    base = next(existing_ancestors(target), None)
+    if base is None:
+        raise WorktreeError(f"Could not verify any existing ancestor of {directory}.")
+    ancestor, original = base
+    tail = target.relative_to(ancestor).parts
+    resolved = resolve_for_comparison(candidate)
+    for anchor, info in existing_ancestors(resolved):
+        if os.path.samestat(info, original):
+            parts = resolved.relative_to(anchor).parts
+            if exact and len(parts) != len(tail):
+                return False
+            fold_case = os.name == "nt" or paths.is_volume_case_insensitive(ancestor)
+            return comparable_parts(parts[:len(tail)], fold_case) == comparable_parts(tail, fold_case)
     return False
 
 
@@ -75,21 +105,75 @@ def symbolic_target(git, ref, *, recurse=False):
     raise WorktreeError(f"Git could not verify whether {ref!r} is symbolic.")
 
 
-def check_default_branch(git, ref):
+def ref_storage(git):
+    result = checked_output(git, "rev-parse", "--show-ref-format",
+                            message="Git could not identify the ref storage backend.")
+    storage = line(result)
+    if storage == b"--show-ref-format":
+        # Git before --show-ref-format echoes the unknown option.
+        setting = git.run("config", "--local", "--get", "extensions.refStorage")
+        if setting.returncode == 1 and not setting.stdout and not setting.stderr:
+            return b"files"
+    if storage not in (b"files", b"reftable"):
+        raise WorktreeError("Git did not identify a supported ref storage backend.")
+    return storage
+
+
+def loose_refs(root):
+    """Yield loose ref names without following links in the namespace."""
+    if paths.directory_info(root) is None:
+        return
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                item = Path(entry.path)
+                if stat.S_ISLNK(info.st_mode) or paths.is_reparse_point(info):
+                    raise WorktreeError(f"Cannot verify loose refs through a link: {item}.", INSPECT_RESIDUE)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(item)
+                else:
+                    yield item.relative_to(root).as_posix()
+
+
+def verify_reftable_refs(git, directory=None):
+    # A successful connectivity check rules out unresolved refs that for-each-ref
+    # omits. Run in the checkout to include its private ref store when present.
+    error = "Git could not verify reftable refs."
+    hint = "Inspect the repository for broken or dangling refs with 'git fsck' before retrying."
+    try:
+        result = git.run("fsck", "--connectivity-only", "--no-reflogs", "--no-dangling", "--no-progress",
+                         directory=directory)
+    except WorktreeError as exc:
+        raise WorktreeError(error, hint) from exc
+    if result.returncode or result.stderr or result.stdout:
+        raise WorktreeError(error, hint)
+
+
+def check_default_branch(git, common, storage, ref):
     branch = ref.removeprefix(HEADS).casefold()
     main_branch = symbolic_target(git, "HEAD", recurse=True)
     if main_branch is not None and main_branch.casefold() == ref.casefold():
         raise WorktreeError(f"Branch {ref!r} is checked out in the main checkout.")
-    for remote_ref, target in ref_rows(git, REMOTES, "symref"):
-        if remote_ref.endswith("/HEAD") and target:
-            prefix = remote_ref.removesuffix("HEAD")
-            # for-each-ref resolves symref chains. Check HEAD's immediate target too.
-            direct = symbolic_target(git, remote_ref)
-            if direct is None:
-                raise WorktreeError(f"Remote HEAD {remote_ref!r} changed during inspection.")
-            if any(name.startswith(prefix) and name.removeprefix(prefix).casefold() == branch
-                   for name in (direct, target)):
-                raise WorktreeError(f"Branch {ref!r} matches remote HEAD {remote_ref!r}.")
+    listed = {name: target for name, target in ref_rows(git, REMOTES, "symref")
+              if name.endswith("/HEAD") and target}
+    remotes = checked_output(git, "remote", message="Git could not list configured remotes.")
+    candidates = set(listed)
+    candidates.update(f"{REMOTES}{os.fsdecode(line(name))}/HEAD"
+                      for name in remotes.splitlines(keepends=True) if line(name))
+    if storage == b"files":
+        candidates.update(REMOTES + name for name in loose_refs(common / REMOTES) if name.endswith("/HEAD"))
+    for remote_ref in sorted(candidates):
+        prefix = remote_ref.removesuffix("HEAD")
+        # for-each-ref resolves symref chains. A direct lookup also sees dangling HEADs.
+        direct = symbolic_target(git, remote_ref)
+        if direct is None and remote_ref in listed:
+            raise WorktreeError(f"Remote HEAD {remote_ref!r} changed during inspection.")
+        targets = (direct or "", listed.get(remote_ref, ""))
+        if any(name.startswith(prefix) and name.removeprefix(prefix).casefold() == branch for name in targets):
+            raise WorktreeError(f"Branch {ref!r} matches remote HEAD {remote_ref!r}.")
 
 
 def exact_ref_is_absent(git, ref):
@@ -100,12 +184,18 @@ def exact_ref_is_absent(git, ref):
     return symbolic_target(git, ref) is None and result.returncode == 1
 
 
-def check_branch_ref(git, ref, oid):
+def check_branch_ref(git, common, storage, ref, oid):
     exists = False
+    folded = ref.casefold()
+    if storage == b"files":
+        for name in loose_refs(common / HEADS):
+            full = HEADS + name
+            if full != ref and full.casefold() == folded:
+                raise WorktreeError(f"Local branch {full!r} differs from {ref!r} only in case.")
     for name, object_id, target in ref_rows(git, HEADS, "objectname", "symref"):
         if not FULL_OID.fullmatch(os.fsencode(object_id)):
             raise WorktreeError("Git reported a malformed local branch object ID.")
-        if name.casefold() != ref.casefold():
+        if name.casefold() != folded:
             continue
         if name != ref:
             raise WorktreeError(f"Local branch {name!r} differs from {ref!r} only in case.")
@@ -123,7 +213,7 @@ def check_registrations(git, path, ref, oid):
     match = None
     for entry in worktree_list(git):
         same_branch = entry.branch.casefold() == ref.casefold()
-        same_directory = same_path(entry.path, path)
+        same_directory = inside(entry.path, path, exact=True)
         if not same_branch and not same_directory:
             continue
         if same_branch and entry.branch != ref:
@@ -148,7 +238,14 @@ def check_reservations(common, ref):
     root = common / "worktrees"
     admins = [common]
     if paths.directory_info(root):
-        admins.extend(admin for admin in root.iterdir() if paths.directory_info(admin))
+        for admin in root.iterdir():
+            info = paths.entry(admin)
+            if info is None:
+                continue
+            if stat.S_ISLNK(info.st_mode) or paths.is_reparse_point(info):
+                raise WorktreeError(f"Cannot verify worktree reservations through a link: {admin}.", INSPECT_RESIDUE)
+            if stat.S_ISDIR(info.st_mode):
+                admins.append(admin)
     for admin in admins:
         for marker in RESERVATION_FILES:
             file = admin / marker
@@ -214,8 +311,10 @@ def check_index(git, path):
         if not FULL_OID.fullmatch(oid):
             raise WorktreeError("Git reported a malformed index object ID.")
         display = ascii(os.fsdecode(name))
-        if tag != b"H" or stage != b"0":
-            raise WorktreeError(f"The index contains an unsupported flag or an unmerged entry at {display}.")
+        if stage != b"0":
+            raise WorktreeError(f"The index contains an unmerged entry at {display}.")
+        if tag != b"H":
+            raise WorktreeError(f"The index contains an unsupported flag at {display}.")
         if mode == b"160000" and paths.entry(path / os.fsdecode(name) / ".git") is not None:
             raise WorktreeError(f"The worktree has an initialized submodule at {display}.")
 
@@ -227,8 +326,8 @@ def check_nested_git(path):
         directory = pending.pop()
         with os.scandir(directory) as entries:
             for entry in entries:
-                if entry.name.casefold() == ".git" and paths.entry(directory / ".git") is not None:
-                    if directory != path:
+                if entry.name.casefold() == ".git":
+                    if directory != path or entry.name != ".git":
                         raise WorktreeError(f"The worktree contains nested Git data at {ascii(entry.path)}.")
                     continue
                 info = entry.stat(follow_symlinks=False)
@@ -236,7 +335,7 @@ def check_nested_git(path):
                     pending.append(Path(entry.path))
 
 
-def check_clean(git, path, admin):
+def check_clean(git, path, admin, storage):
     for marker in OPERATION_FILES:
         if paths.entry(admin / marker) is not None:
             raise WorktreeError(f"The worktree has unfinished Git operation state: {marker}.")
@@ -252,9 +351,12 @@ def check_clean(git, path, admin):
         raise WorktreeError(f"The worktree has {count} dirty status records: {', '.join(examples)}.")
     check_index(git, path)
     check_nested_git(path)
-    if checked_output(git, "for-each-ref", "refs/worktree", directory=path,
-                      message="Git could not inspect worktree-private refs."):
+    if (checked_output(git, "for-each-ref", "refs/worktree", directory=path,
+                       message="Git could not inspect worktree-private refs.")
+            or (storage == b"files" and next(loose_refs(admin / "refs/worktree"), None) is not None)):
         raise WorktreeError("The worktree has private refs under refs/worktree.")
+    if storage == b"reftable":
+        verify_reftable_refs(git, path)
 
 
 def check_terminals(hc, path):
@@ -295,17 +397,15 @@ def check_ledger(home, path):
                     selected = home.joinpath(*selected.parts[1:])
                 if not selected.is_absolute() or "\0" in raw:
                     raise ValueError
-                overlaps = (paths.overlap(paths.identity(selected), paths.identity(path))
-                            or inside(selected, path) or inside(path, selected))
+                overlaps = inside(selected, path) or inside(path, selected)
             except (OSError, TypeError, ValueError, RuntimeError):
-                raise WorktreeError(f"{attempt} has a worktree path that cannot be verified.") from None
+                raise WorktreeError(f"{attempt} has a worktree path that cannot be verified.", ASSESS_HINT) from None
             if overlaps:
-                raise WorktreeError(f"{attempt} overlaps the worktree: {path}.",
-                                    "Assess the attempt after you verify its result.")
+                raise WorktreeError(f"{attempt} overlaps the worktree: {path}.", ASSESS_HINT)
 
 
 def path_registered(git, path, registered_path):
-    return any(same_path(entry.path, path) or entry.path == registered_path for entry in worktree_list(git))
+    return any(entry.path == registered_path or inside(entry.path, path, exact=True) for entry in worktree_list(git))
 
 
 def removal_failure(git, stage, path, ref, oid, *, worktree_state, registered_path=None):
@@ -313,7 +413,7 @@ def removal_failure(git, stage, path, ref, oid, *, worktree_state, registered_pa
     registered = observe(lambda: path_registered(git, path, registered_path))
     branch_exists = observe(lambda: not exact_ref_is_absent(git, ref))
     hint = LEFTOVER_HINT if (path_exists, registered) == ("yes", "no") else INSPECT_RESIDUE
-    return WorktreeError(f"{stage}. Worktree: {worktree_state}. Intended path: {path}. "
+    return WorktreeError(f"{stage.removesuffix('.')}. Worktree: {worktree_state}. Intended path: {path}. "
                          f"Branch: {ref.removeprefix(HEADS)}. Pinned commit: {oid}. "
                          f"Residue — path exists: {path_exists}, worktree registered: {registered}, "
                          f"{ref} exists: {branch_exists}.", hint)
@@ -331,22 +431,23 @@ def remove_checkout(git, path, ref, oid, registered_path):
                               registered_path=registered_path) from exc
 
 
-def delete_branch(git, common, path, ref, oid, worktree_state):
+def delete_branch(git, common, path, ref, oid, worktree_state, storage):
     try:
-        check_default_branch(git, ref)
-        if not check_branch_ref(git, ref, oid):
+        check_default_branch(git, common, storage, ref)
+        if not check_branch_ref(git, common, storage, ref, oid):
             raise WorktreeError("The branch disappeared before deletion")
         if check_registrations(git, path, ref, oid) is not None:
             raise WorktreeError("The branch is now checked out")
         check_reservations(common, ref)
+        if storage == b"reftable":
+            verify_reftable_refs(git)
         result = git.run("update-ref", "--no-deref", "-d", ref, oid)
         if result.returncode:
             raise WorktreeError(f"git update-ref failed (exit {result.returncode})")
         if not exact_ref_is_absent(git, ref):
             raise WorktreeError("Git branch deletion readback did not match")
     except (OSError, RuntimeError, ValueError) as exc:
-        raise removal_failure(git, str(exc).removesuffix("."), path, ref, oid,
-                              worktree_state=worktree_state) from exc
+        raise removal_failure(git, str(exc), path, ref, oid, worktree_state=worktree_state) from exc
 
 
 def remove(args):
@@ -358,7 +459,8 @@ def remove(args):
     if not FULL_OID.fullmatch(os.fsencode(oid)):
         raise UsageError("--commit requires a full lowercase Git object ID (40 or 64 hex digits).")
     if not os.environ.get("HC_TERMINAL_ID"):
-        raise WorktreeError("Run worktree remove inside the owning Herdr session.")
+        raise WorktreeError("Could not verify the owning Herdr session.",
+                            "Run the command from a terminal inside the owning Herdr GUI session.")
     hc = terminal_activity.resolve_hc()
     if hc is None:
         raise WorktreeError("Could not find an absolute Herdr executable on PATH.")
@@ -391,14 +493,17 @@ def remove(args):
         raise WorktreeError("The current working directory must be outside the worktree being removed.")
 
     ref = HEADS + args.branch
-    check_default_branch(git, ref)
-    branch_exists = check_branch_ref(git, ref, oid)
+    storage = ref_storage(git)
+    check_default_branch(git, common, storage, ref)
+    branch_exists = check_branch_ref(git, common, storage, ref, oid)
     registration = check_registrations(git, path, ref, oid)
     check_reservations(common, ref)
     if registration is not None:
         if original is None:
             raise WorktreeError(f"The registered worktree directory is missing: {path}.")
-        check_clean(git, path, linked_admin(git, path, common, ref, oid))
+        check_clean(git, path, linked_admin(git, path, common, ref, oid), storage)
+    elif storage == b"reftable":
+        verify_reftable_refs(git)
     check_terminals(hc, path)
 
     worktree_state = "absent"
@@ -406,20 +511,20 @@ def remove(args):
     with paths.installation_lock(home, timeout=5):
         check_ledger(home, path)
         if registration is not None:
-            if check_branch_ref(git, ref, oid) != branch_exists:
+            if check_branch_ref(git, common, storage, ref, oid) != branch_exists:
                 raise WorktreeError("The local branch changed during inspection.")
             current = check_registrations(git, path, ref, oid)
             if current is None:
                 raise WorktreeError("The worktree registration disappeared during inspection.")
             check_reservations(common, ref)
-            check_clean(git, path, linked_admin(git, path, common, ref, oid))
+            check_clean(git, path, linked_admin(git, path, common, ref, oid), storage)
             check_terminals(hc, path)
             if not reserved_directory(path, original):
                 raise WorktreeError(f"The worktree directory changed during inspection: {path}.")
             remove_checkout(git, path, ref, oid, current.path)
             worktree_state = "removed"
         if branch_exists and not args.keep_branch:
-            delete_branch(git, common, path, ref, oid, worktree_state)
+            delete_branch(git, common, path, ref, oid, worktree_state, storage)
             branch_state = "deleted"
     return {"path": str(path), "branch": args.branch, "commit": oid,
             "worktree": worktree_state, "branch_ref": branch_state}

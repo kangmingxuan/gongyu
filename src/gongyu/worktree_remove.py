@@ -45,10 +45,14 @@ def resolve_for_comparison(path):
 
 
 def comparable_parts(parts, fold_case):
+    macos = sys.platform == "darwin"
+    if macos:
+        # Canonical ordering must precede folding, which can turn a mark into a letter.
+        parts = tuple(unicodedata.normalize("NFC", part) for part in parts)
     if fold_case:
         parts = tuple(part.casefold() for part in parts)
-    if sys.platform == "darwin":
-        parts = tuple(unicodedata.normalize("NFC", part) for part in parts)
+        if macos:
+            parts = tuple(unicodedata.normalize("NFC", part) for part in parts)
     return parts
 
 
@@ -145,9 +149,10 @@ def verify_reftable_refs(git, directory=None):
     hint = "Inspect the repository for broken or dangling refs with 'git fsck' before retrying."
     try:
         result = git.run("fsck", "--connectivity-only", "--no-reflogs", "--no-dangling", "--no-progress",
-                         directory=directory)
+                         directory=directory, timeout=120)
     except WorktreeError as exc:
-        raise WorktreeError(error, hint) from exc
+        raise WorktreeError(f"{error} {exc}",
+                            "Check that Git can complete the connectivity check before retrying.") from exc
     if result.returncode or result.stderr or result.stdout:
         raise WorktreeError(error, hint)
 
@@ -502,8 +507,6 @@ def remove(args):
         if original is None:
             raise WorktreeError(f"The registered worktree directory is missing: {path}.")
         check_clean(git, path, linked_admin(git, path, common, ref, oid), storage)
-    elif storage == b"reftable":
-        verify_reftable_refs(git)
     check_terminals(hc, path)
 
     worktree_state = "absent"

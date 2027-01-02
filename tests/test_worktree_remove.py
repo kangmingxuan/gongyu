@@ -337,6 +337,46 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
         self.refused("reftable refs")
         self.assertEqual(self.git("symbolic-ref", alias), "refs/heads/missing")
 
+    def test_branch_only_refuses_dangling_case_alias_reftable(self):
+        self.use_reftable_checkout()
+        self.git("worktree", "remove", self.path)
+        alias = "refs/heads/FEAT/example"
+        self.git("symbolic-ref", alias, "refs/heads/missing")
+        self.refused("reftable refs")
+        self.assertEqual(self.git("rev-parse", self.ref), self.oid)
+        self.assertEqual(self.git("symbolic-ref", alias), "refs/heads/missing")
+
+    def test_reftable_no_write_outcomes_with_unrelated_dangling_ref(self):
+        self.use_reftable_checkout()
+        self.git("worktree", "remove", self.path)
+        dangling = "refs/tags/unrelated"
+        self.git("symbolic-ref", dangling, "refs/heads/missing")
+        for branch_state in ("kept", "absent"):
+            with self.subTest(branch_state=branch_state):
+                if branch_state == "absent":
+                    self.git("branch", "-D", self.branch)
+                before = self.snapshot()
+                flags = ("--keep-branch",) if branch_state == "kept" else ()
+                result = self.remove(flags=flags)
+                self.assertEqual((result["worktree"], result["branch_ref"]), ("absent", branch_state))
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.git("symbolic-ref", dangling), "refs/heads/missing")
+
+    def test_reftable_timeout_reports_cause(self):
+        self.use_reftable_checkout()
+        run = subprocess.run
+        timeouts = []
+
+        def time_out(argv, **kwargs):
+            if "fsck" in argv:
+                timeouts.append(kwargs["timeout"])
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return run(argv, **kwargs)
+
+        with patch.object(worktree.subprocess, "run", side_effect=time_out):
+            self.refused("Git timed out.")
+        self.assertEqual(timeouts, [120])
+
     def test_clean_reftable_remove_and_repeat(self):
         self.use_reftable_checkout()
         result = self.remove()
@@ -577,6 +617,15 @@ class WorktreeRemoveTests(test_worktree.WorktreeFixture):
             self.skipTest("This volume distinguishes composed and decomposed names")
         self.listing(self.terminal_row(alias / "tracked"))
         self.refused("t101", branch="feat/caf\u00e9")
+
+    def test_mac_casefold_preserves_canonical_equivalence(self):
+        noncanonical = "feat-\u03b1\u0345\u0301"
+        precomposed = "feat-\u1fb4"
+        with patch.object(worktree_remove.sys, "platform", "darwin"):
+            self.assertEqual(
+                worktree_remove.comparable_parts((noncanonical,), fold_case=True),
+                worktree_remove.comparable_parts((precomposed,), fold_case=True),
+            )
 
     @unittest.skipUnless(sys.platform == "darwin", "Requires macOS Unicode path comparison")
     def test_mac_terminal_unicode_alias_when_checkout_absent(self):

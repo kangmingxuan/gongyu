@@ -272,7 +272,9 @@ Gongyu checks the local checkout, branch tip, index, and files, including ignore
 
 An unassessed attempt with an unverifiable worktree path also blocks cleanup. Verify the result of the named attempt before you assess it.
 
-Git's ref listing omits dangling symbolic refs. Gongyu checks configured remote HEADs directly. With the files backend, it also inspects loose branch, remote HEAD, and worktree-private refs. With reftable, it requires a clean, read-only Git connectivity check to detect refs omitted from the listing. A broken ref elsewhere in the checked store, failed check, or unsupported backend blocks removal.
+Git's ref listing omits dangling symbolic refs. Gongyu checks configured remote HEADs directly. With the files backend, it also inspects loose branch, remote HEAD, and worktree-private refs. Before a write in a reftable repository, Gongyu requires a clean, read-only Git connectivity check to detect refs omitted from the listing. Each connectivity check has a 120-second timeout. An unrelated broken ref or a failed connectivity check blocks the write. An unsupported backend blocks the command.
+
+On macOS, ref comparisons assume Git's default Unicode precomposition, so inspect decomposed ref names by hand before cleanup when `core.precomposeunicode=false`.
 
 Gongyu removes the clean checkout, then deletes its local branch only if the branch still points to the supplied commit. Use `--keep-branch` when the branch must stay, such as before a PR merges or after deciding to preserve a shadow branch. If the checkout is already absent, the same branch checks apply before branch deletion. If both are absent and the checks pass, the command succeeds without a change.
 
